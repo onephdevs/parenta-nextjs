@@ -87,7 +87,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       data: result,
-      message: `Saved utilities for ${updates.length} unit${updates.length === 1 ? '' : 's'}`,
+      message:
+        result.cleared > 0
+          ? `Saved utilities for ${updates.length} unit${updates.length === 1 ? '' : 's'} (${result.cleared} bill${result.cleared === 1 ? '' : 's'} removed)`
+          : `Saved utilities for ${updates.length} unit${updates.length === 1 ? '' : 's'}`,
     });
   } catch (err) {
     console.error('POST /api/reports/apartment-records/utilities error:', err);

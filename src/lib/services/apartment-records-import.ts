@@ -326,7 +326,7 @@ export async function commitApartmentRecordsImport(params: {
   preview: ApartmentImportPreview;
   startDate: string;
   endDate: string;
-}): Promise<{ created: number; updated: number; units: number }> {
+}): Promise<{ created: number; updated: number; cleared: number; units: number }> {
   const updates: ApartmentUtilityUpdate[] = params.preview.rows
     .filter((row) => row.matched && row.roomId)
     .map((row) => ({

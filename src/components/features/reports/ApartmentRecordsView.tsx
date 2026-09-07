@@ -9,6 +9,7 @@ import {
   Pencil,
   Plus,
   Printer,
+  Trash2,
   Upload,
   Zap,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import {
   Dialog,
   FileDropzone,
   FormField,
+  IconButton,
   Input,
   Select,
   Tab,
@@ -33,6 +35,7 @@ import {
 } from '@/components/ui';
 import { formatCurrency } from '@/lib/utils/formatCurrency';
 import { useNotifications } from '@/hooks/useNotifications';
+import { useAppDialog } from '@/hooks/useAppDialog';
 import type {
   ApartmentBuildingSheet,
   ApartmentExpenseItem,
@@ -125,10 +128,6 @@ function utilityUnpaid(unit: ApartmentUnitBlock, kind: 'electric' | 'water'): bo
   return Boolean(unit.lines.find((row) => row.kind === kind)?.unpaid);
 }
 
-function utilityPaidLocked(unit: ApartmentUnitBlock, kind: 'electric' | 'water'): boolean {
-  return unitUtilityAmount(unit, kind) != null && !utilityUnpaid(unit, kind);
-}
-
 function draftFromUnit(unit: ApartmentUnitBlock): UtilityDraft {
   const electric = unitUtilityAmount(unit, 'electric');
   const water = unitUtilityAmount(unit, 'water');
@@ -154,6 +153,7 @@ interface UtilityDraft {
 export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsData }) {
   const router = useRouter();
   const { showNotification } = useNotifications();
+  const { confirm, dialog } = useAppDialog();
   const [activeTab, setActiveTab] = useState<string>('');
   const [bulkMode, setBulkMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -168,6 +168,7 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
   const [openingPeriod, setOpeningPeriod] = useState(false);
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [savingExpense, setSavingExpense] = useState(false);
+  const [deletingExpenseId, setDeletingExpenseId] = useState<string | null>(null);
   const [expenseAmount, setExpenseAmount] = useState('');
   const [expenseDescription, setExpenseDescription] = useState('');
   const [expenseCategory, setExpenseCategory] = useState<ExpenseCategory>('other');
@@ -272,46 +273,31 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
 
   const saveBulk = async () => {
     const updates = selectedIds
-      .map((roomId) => {
-        const unit = unitsById.get(roomId);
-        return {
-          roomId,
-          electric:
-            unit && utilityPaidLocked(unit, 'electric')
-              ? null
-              : parseDraftAmount(drafts[roomId]?.electric ?? ''),
-          water:
-            unit && utilityPaidLocked(unit, 'water')
-              ? null
-              : parseDraftAmount(drafts[roomId]?.water ?? ''),
-        };
-      })
+      .map((roomId) => ({
+        roomId,
+        electric: parseDraftAmount(drafts[roomId]?.electric ?? ''),
+        water: parseDraftAmount(drafts[roomId]?.water ?? ''),
+      }))
       .filter((row) => row.electric != null || row.water != null);
 
     if (updates.length === 0) {
-      const onlyPaid = selectedIds.some((roomId) => {
-        const unit = unitsById.get(roomId);
-        return unit && (utilityPaidLocked(unit, 'electric') || utilityPaidLocked(unit, 'water'));
-      });
       showNotification({
         type: 'warning',
-        title: onlyPaid ? 'Paid bills locked' : 'Amount required',
-        message: onlyPaid
-          ? 'Paid electric and water cannot be edited. Tick unpaid units, or units with no bill yet.'
-          : 'Enter an electric or water amount on at least one selected unit.',
+        title: 'Amount required',
+        message: 'Enter an electric or water amount on at least one selected unit. Type 0 to remove a bill.',
       });
       return;
     }
 
     const invalid = updates.find(
       (row) =>
-        (row.electric != null && row.electric <= 0) || (row.water != null && row.water <= 0)
+        (row.electric != null && row.electric < 0) || (row.water != null && row.water < 0)
     );
     if (invalid) {
       showNotification({
         type: 'warning',
         title: 'Amount required',
-        message: 'Electric and water amounts must be greater than zero.',
+        message: 'Electric and water amounts cannot be negative. Type 0 to remove a bill.',
       });
       return;
     }
@@ -534,6 +520,39 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
     }
   };
 
+  const deleteExpenseRow = async (item: ApartmentExpenseItem) => {
+    const ok = await confirm({
+      title: 'Delete expense?',
+      message: `Delete “${item.description}”? This cannot be undone.`,
+      confirmText: 'Delete',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    setDeletingExpenseId(item.id);
+    try {
+      const response = await fetch(`/api/expenses/${item.id}`, { method: 'DELETE' });
+      const json = await response.json().catch(() => ({}));
+      if (!response.ok || json.success === false) {
+        throw new Error(json.error || json.details || 'Failed to delete expense');
+      }
+      showNotification({
+        type: 'success',
+        title: 'Expense deleted',
+        message: `${item.description} removed from ${data.periodShortLabel}`,
+      });
+      router.refresh();
+    } catch (err) {
+      showNotification({
+        type: 'error',
+        title: 'Could not delete expense',
+        message: err instanceof Error ? err.message : 'Failed to delete expense',
+      });
+    } finally {
+      setDeletingExpenseId(null);
+    }
+  };
+
   const s = showBuildingTabs && activeSheet ? sheetPeriodSummary(activeSheet) : data.summary;
   const summaryLabel = showBuildingTabs && activeSheet
     ? `${activeSheet.shortName} · ${data.periodLabel}`
@@ -706,7 +725,9 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
             items={data.expenses}
             showBuilding={!data.buildingId && data.buildings.length > 1}
             total={data.summary.expenses}
+            deletingId={deletingExpenseId}
             onAdd={() => setExpenseOpen(true)}
+            onDelete={(item) => void deleteExpenseRow(item)}
           />
           <TableCard title="Period summary" description={summaryLabel}>
             <SummaryRow label="Total collection" value={s.collection} />
@@ -956,6 +977,7 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
           ) : null}
         </div>
       </Dialog>
+      {dialog}
     </div>
   );
 }
@@ -1031,7 +1053,7 @@ function TenantListToolbar({
       </div>
       {bulkMode ? (
         <p className="pt-2 text-sm text-gray-600">
-          Tick units on the left. Unpaid electric and water become amount fields. Paid bills stay locked.
+          Tick units on the left. Electric and water become amount fields. Type 0 to remove a bill.
         </p>
       ) : null}
     </div>
@@ -1209,7 +1231,7 @@ function UnitRecordRow({
             label={`Electric for ${unit.unit}`}
             amount={unitUtilityAmount(unit, 'electric')}
             unpaid={utilityUnpaid(unit, 'electric')}
-            editing={selected && !utilityPaidLocked(unit, 'electric')}
+            editing={selected}
             value={draft?.electric ?? ''}
             onChange={(value) => onDraftChange(unit.roomId, 'electric', value)}
           />
@@ -1217,7 +1239,7 @@ function UnitRecordRow({
             label={`Water for ${unit.unit}`}
             amount={unitUtilityAmount(unit, 'water')}
             unpaid={utilityUnpaid(unit, 'water')}
-            editing={selected && !utilityPaidLocked(unit, 'water')}
+            editing={selected}
             value={draft?.water ?? ''}
             onChange={(value) => onDraftChange(unit.roomId, 'water', value)}
           />
@@ -1348,13 +1370,17 @@ function ExpensePanel({
   items,
   showBuilding,
   total,
+  deletingId,
   onAdd,
+  onDelete,
 }: {
   periodLabel: string;
   items: ApartmentExpenseItem[];
   showBuilding: boolean;
   total: number;
+  deletingId: string | null;
   onAdd: () => void;
+  onDelete: (item: ApartmentExpenseItem) => void;
 }) {
   const unique = useMemo(() => {
     const seen = new Set<string>();
@@ -1393,6 +1419,7 @@ function ExpensePanel({
             showStatus={false}
             showDate={false}
             showMeta={false}
+            showActions
             showTrailing={false}
             extra={
               <>
@@ -1431,6 +1458,19 @@ function ExpensePanel({
                     {formatCurrency(item.amount)}
                   </span>
                 </>
+              }
+              actions={
+                <IconButton
+                  label={`Delete ${item.description}`}
+                  variant="danger"
+                  size="sm"
+                  className="print:hidden"
+                  isDisabled={deletingId === item.id}
+                  isLoading={deletingId === item.id}
+                  onClick={() => onDelete(item)}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </IconButton>
               }
               dotTone={expenseCategoryTone(item.category)}
             />

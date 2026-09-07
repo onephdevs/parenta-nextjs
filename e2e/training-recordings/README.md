@@ -75,7 +75,7 @@ Each spec records a **1920×1080** webm. Comments in the older specs (`// --- Ma
 | `utility-bill.spec.ts` | utility-bill |
 | `bills-module.spec.ts` | record-expense, bills-expenses-reports, enter-meter-readings, split-metered-bill |
 | `documents-module.spec.ts` | file-documents, document-categories |
-| `reports-module.spec.ts` | open-dashboard, check-collections, close-month, pull-report, financial-dashboard, export-data |
+| `reports-module.spec.ts` | open-dashboard, check-collections, apartment-records, close-month, pull-report, financial-dashboard, export-data |
 | `maintenance-module.spec.ts` | work-repair, staff-portal |
 | `office-module.spec.ts` | office-settings, add-office-login, change-office-password, look-up-activity, import-history |
 

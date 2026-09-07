@@ -262,7 +262,7 @@ export function WorkItemHeader({
           {extra}
         </div>
       ) : null}
-      {showActions ? <div className="w-5 shrink-0" aria-hidden /> : null}
+      {showActions ? <div className="w-8 shrink-0" aria-hidden /> : null}
       {showTrailing ? <div className="w-6 shrink-0" aria-hidden /> : null}
     </div>
   );

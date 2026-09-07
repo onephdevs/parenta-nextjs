@@ -104,6 +104,8 @@ export async function getExpenses(
       values.push(`%${filters.vendor}%`);
     }
 
+    conditions.push(`COALESCE(e.expense_status, 'pending') IS DISTINCT FROM 'cancelled'`);
+
     // Date range filters
     if (filters.dateFrom) {
       paramCount++;
@@ -381,14 +383,16 @@ export async function updateExpense(
 }
 
 /**
- * Delete an expense (soft delete)
+ * Delete an expense (soft delete — cancelled, excluded from apartment records and lists)
  */
 export async function deleteExpense(id: string): Promise<void> {
   try {
     const query = `
       UPDATE expenses
-      SET updated_at = NOW()
+      SET expense_status = 'cancelled',
+          updated_at = NOW()
       WHERE id = $1
+        AND COALESCE(expense_status, 'pending') IS DISTINCT FROM 'cancelled'
     `;
     
     const result = await pool.query(query, [id]);

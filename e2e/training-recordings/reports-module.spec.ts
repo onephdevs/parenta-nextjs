@@ -4,6 +4,7 @@ import {
   clickNamed,
   expect,
   gotoSettled,
+  hoverIfVisible,
   loginAsAdmin,
   openNav,
   pause,
@@ -67,6 +68,113 @@ test.describe('Reports module recordings', () => {
       await pause(page, 1800);
       await page.getByText(/Paid|Unpaid|Partial|Vacant/i).first().hover().catch(() => undefined);
       await pause(page, 1000);
+    });
+  });
+
+  test('apartment-records training recording', async ({ page }, testInfo) => {
+    await runRecording(page, testInfo, 'apartment-records', async () => {
+      await loginAsAdmin(page);
+      await openNav(page, 'Payments', 'Apartment records');
+      if (!page.url().includes('apartment-records')) {
+        await gotoSettled(page, '/admin/reports/apartment-records');
+      }
+      await expect(page.getByRole('heading', { name: /Apartment records/i }).first()).toBeVisible({
+        timeout: 20_000,
+      });
+      await pause(page, 1000);
+
+      // --- Choose apartment ---
+      await clickIfVisible(page.getByRole('button', { name: /^See all$/i }));
+      await pause(page, 800);
+      await clickIfVisible(page.getByRole('button', { name: /^Balibago$/i }));
+      await pause(page, 900);
+      await clickIfVisible(page.getByRole('button', { name: /^Villasol$/i }));
+      await pause(page, 900);
+      await clickIfVisible(page.getByRole('button', { name: /^See all$/i }));
+      await pause(page, 800);
+      await clickByName(page, /^Balibago$/i);
+      await pause(page, 800);
+      await clickByName(page, /^Villasol$/i);
+      await pause(page, 800);
+
+      // --- Billing period ---
+      const period = page.getByLabel(/Billing period/i).first();
+      if (await period.isVisible().catch(() => false)) {
+        await period.hover();
+        await pause(page, 700);
+      }
+
+      // --- Add next period (show dialog, do not open) ---
+      await clickIfVisible(page.getByRole('button', { name: /Add next period/i }));
+      await pause(page, 1200);
+      await page.getByText(/rent invoices|electric and water|Collect rent/i).first().hover().catch(
+        () => undefined,
+      );
+      await pause(page, 1000);
+      await clickIfVisible(page.getByRole('button', { name: /^Cancel$/i }));
+      await pause(page, 800);
+
+      // --- Import CSV (show dialog, do not import) ---
+      await clickIfVisible(page.getByRole('button', { name: /Import CSV/i }));
+      await pause(page, 1200);
+      await page.getByText(/Download CSV template|Drop the apartment records/i).first().hover().catch(
+        () => undefined,
+      );
+      await pause(page, 1000);
+      await clickIfVisible(page.getByRole('button', { name: /^Cancel$/i }));
+      await pause(page, 800);
+
+      // --- Edit bulk (enter and leave without saving) ---
+      await clickIfVisible(page.getByRole('button', { name: /Edit bulk/i }));
+      await pause(page, 1000);
+      await page.getByText(/Tick units on the left|Type 0 to remove/i).first().hover().catch(() => undefined);
+      await pause(page, 800);
+      await hoverIfVisible(page.getByRole('checkbox').nth(1)).catch(() => false);
+      await pause(page, 700);
+      await page.getByLabel(/Bill status/i).first().hover().catch(() => undefined);
+      await pause(page, 700);
+      await page.getByRole('button', { name: /Save utilities/i }).hover().catch(() => undefined);
+      await pause(page, 800);
+      await clickIfVisible(page.getByRole('button', { name: /^Done$/i }));
+      await pause(page, 800);
+
+      // --- Add expense (show dialog, then close) ---
+      await clickIfVisible(page.getByRole('button', { name: /Add expense/i }));
+      const expenseDialog = page.getByRole('dialog', { name: /Add expense/i });
+      await expenseDialog.waitFor({ state: 'visible', timeout: 8_000 }).catch(() => undefined);
+      await pause(page, 900);
+      await expenseDialog.locator('#apartment-expense-amount').hover().catch(() => undefined);
+      await pause(page, 500);
+      await expenseDialog.locator('#apartment-expense-description').hover().catch(() => undefined);
+      await pause(page, 500);
+      await expenseDialog.locator('#apartment-expense-category').hover().catch(() => undefined);
+      await pause(page, 500);
+      await clickIfVisible(expenseDialog.getByRole('button', { name: /^Cancel$/i }));
+      if (await expenseDialog.isVisible().catch(() => false)) {
+        await clickIfVisible(expenseDialog.getByRole('button', { name: /^Close$/i }));
+      }
+      if (await expenseDialog.isVisible().catch(() => false)) {
+        await page.keyboard.press('Escape');
+        await pause(page, 400);
+      }
+      await expenseDialog.waitFor({ state: 'hidden', timeout: 8_000 }).catch(() => undefined);
+      await pause(page, 800);
+
+      // --- Delete expense (hover only) ---
+      const deleteExpense = page.getByRole('button', { name: /^Delete /i }).first();
+      if (await deleteExpense.isVisible().catch(() => false)) {
+        await deleteExpense.hover();
+        await pause(page, 900);
+      }
+
+      await page.getByText(/Period summary|Total collection|Grand total/i).first().hover().catch(
+        () => undefined,
+      );
+      await pause(page, 1000);
+      await page.getByRole('button', { name: /^Print$/i }).hover().catch(() => undefined);
+      await pause(page, 900);
+      await page.getByRole('link', { name: /View all/i }).first().hover().catch(() => undefined);
+      await pause(page, 800);
     });
   });
 

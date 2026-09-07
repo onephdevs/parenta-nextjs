@@ -31,6 +31,7 @@ export const KNOWLEDGE_YOUTUBE_IDS: Record<string, string> = {
   'add-office-login': 'qkrJzz6_RcY',
   'add-tenant': 'Ew_3RyOXWM0',
   'add-unit': 'McvsuAgrukw',
+  'apartment-records': 'UnoXLo2l17U',
   'bills-expenses-reports': 'lX0GBdtqz2c',
   'change-office-password': '6NvK8EMpE7U',
   'chase-payments': 'bvdTolTx12I',
@@ -824,26 +825,27 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     when: "During the month or at month close, to review one building or all buildings like the apartment Excel ledger. At cycle start, open the next 16th–15th period and enter electric, water, and expenses.",
     replaces: "The APARTMENT-1 / APARTMENT-2 rental sheets (unit, due date, amount paid, date paid, electric, water, expenses, collection total).",
     href: "/admin/reports/apartment-records",
-    hasVideo: false,
-    videoSrc: null,
+    hasVideo: true,
+    videoSrc: "/knowledge-base/videos/apartment-records.webm",
     steps: [
-      "Sidebar **Payments** → **Apartment records**, or **Reports** → **Apartment records**.",
-      "Pick **See all** or a building (Balibago, Villasol). Set **Billing period** (16th–15th cycle).",
-      "To start the following cycle: **Add next period**. That opens the next 16th–15th dates and creates rent invoices for occupied units that do not already have that month (future months stay draft).",
-      "To load electric and water from the APRT. RECORDS spreadsheet: **Import CSV**, drop the `.xlsx` or CSV, check the preview, then **Import**. Rent and expenses are not imported.",
-      "To change electric or water for several units: **Edit bulk**, tick units on the left, type amounts in the Electric and Water columns, choose Unpaid or Paid, **Save utilities**.",
-      "To add a period expense: **Add expense** on the expenses list. Date must fall in the cycle on screen.",
+      "Sidebar **Payments** → **Apartment records** (`/admin/reports/apartment-records`). Same page from **Reports** → **Apartment records**. Use **See all** for both buildings (then the **Balibago** / **Villasol** tabs), or pick one chip. Set **Billing period** (16th–15th cycle).",
+      "At cycle start, if **Add next period** is visible: click it → **Open {dates}**. That creates missing rent invoices for occupied units (future months stay draft). Do not use this to record cash. To look at a period already opened, only change **Billing period**.",
+      "Electric and water: **Import CSV** if you have the APRT. RECORDS file (drop `.xlsx` / CSV, check **Matched** vs **No room**, **Import {n} units**). Rent and expenses are not imported. Or **Edit bulk** → tick units → type amounts → **Unpaid** or **Paid** → **Save utilities** → **Done**. Type **0** to remove electric or water. Leave a field blank to leave that bill unchanged.",
+      "On the right, **Add expense** for a cost in this cycle (**Amount**, **Description**, **Category**, **Date** inside the 16th–15th; **Apartment** if **See all**). **Save expense**. Trash **Delete** on a row removes a mistaken line (confirm **Delete expense?**). Rent cash is still **Collect rent** (click a tenant row, or **Payments**). Optional: **Print**.",
     ],
-    doneWhen: "Each unit shows rent, due date (from the lease, or date paid once collected), electric, water, and paid/unpaid status. The next billing period can be opened from this page. Collection, electric, water, and expenses match the period you selected.",
-    watchOut: "Use **Collect rent** to record a rent payment. Vacant meter amounts are not tenant collection. Import, bulk electric/water, and **Add expense** update the billing period on screen. You can only open one period ahead of the current cycle.",
+    doneWhen: "Each unit shows rent, due date (from the lease, or date paid once collected), electric, water, and paid/unpaid status. A mistaken expense can be deleted from this page. Electric or water typed as **0** is gone after refresh. Collection, electric, water, and expenses match the period you selected.",
+    watchOut: "Use **Collect rent** to record a rent payment — there is no rent amount field here. Vacant meter amounts are not tenant collection. Import, bulk electric/water, and **Add expense** update the billing period on screen. You can only open one period ahead of the current cycle. **Save utilities** before **Done**, or typed amounts are lost. Type **0** in Electric or Water to remove that bill; leave the field blank to leave it unchanged. Expense **Date** outside the cycle on screen will not save. **Delete expense** cannot be undone from this screen.",
     alsoOnThisPage: [
-      "**See all** uses Balibago then Villasol tabs. One building shows that list only.",
-      "**Add next period** opens the following 16th–15th cycle and creates missing rent invoices for occupied units.",
-      "**Import CSV** accepts the APRT. RECORDS workbook (Balibago left, Villasol right) or a `building,unit,electric,water` CSV.",
-      "**Edit bulk** turns Electric and Water into amount fields for ticked rows.",
-      "**Add expense** records a cost dated inside the cycle on screen.",
-      "**Monthly expenses** list and **Period summary** (collection − expenses, then allowance and cheque).",
-      "**Print** is on this page. Related: **Unit × Month Collections**, **Disbursement / Cash-flow**.",
+      "**Which button when**",
+      "**See all** / **Balibago** / **Villasol** — choose the ledger. **See all** shows building tabs.",
+      "**Billing period** — switch an already-open 16th–15th cycle. Does not create invoices.",
+      "**Add next period** — open the following cycle and create missing occupied-unit rent invoices. Hidden when that period is already open or more than one cycle ahead. Dialog: **Open {dates}** / **Cancel**.",
+      "**Import CSV** — electric and water only. APRT. RECORDS workbook or `building,unit,electric,water` CSV. **Download CSV template**. Preview **Matched** / **No room**. **Import {n} units** needs at least one match.",
+      "**Edit bulk** → **Done**. Tick units (header = select all). Amount fields for electric and water. Type **0** to remove a bill; leave blank to leave it unchanged. **Unpaid** / **Paid** then **Save utilities**.",
+      "**Add expense** — **Amount**, **Description**, **Category**, **Date** in this cycle, **Apartment** if **See all**, **Save expense**. Trash **Delete** on the row (confirm **Delete expense?**). **View all** opens the Expenses list.",
+      "Unit row — occupied tenant profile, or vacant room. Off during **Edit bulk**. Expense row — expense detail (**Edit Expense** / **Delete**).",
+      "**Print** — browser print. **All reports** — reports hub. No search, sort, pagination, or Excel export.",
+      "**Period summary** — collection, electric, water, less expenses, net income, grand total. Related: **Unit × Month Collections**, **Disbursement / Cash-flow**, **Collect rent**.",
     ],
   },
   {
@@ -1424,7 +1426,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
 ];
 
 for (const article of KNOWLEDGE_ARTICLES) {
-  if (article.slug === 'caretaker' || article.slug === 'apartment-records') {
+  if (article.slug === 'caretaker') {
     article.hasVideo = false;
     article.videoSrc = null;
     article.youtubeId = null;

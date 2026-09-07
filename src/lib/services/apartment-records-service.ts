@@ -849,44 +849,63 @@ export interface ApartmentUtilityUpdate {
   waterStatus?: 'pending' | 'paid';
 }
 
+export type ApartmentUtilityKind = 'electricity' | 'water';
+
+export interface ApartmentUtilityWrite {
+  roomId: string;
+  kind: ApartmentUtilityKind;
+  action: 'upsert' | 'clear';
+  amount: number;
+  status: 'pending' | 'paid';
+}
+
+/** 0 clears the bill; null / empty is skipped; negative is ignored. */
+export function apartmentUtilityWrites(
+  updates: ApartmentUtilityUpdate[],
+  defaultStatus: 'pending' | 'paid'
+): ApartmentUtilityWrite[] {
+  const writes: ApartmentUtilityWrite[] = [];
+  for (const row of updates.filter((item) => item.roomId).slice(0, 120)) {
+    const pairs: Array<
+      [ApartmentUtilityKind, number | null | undefined, 'pending' | 'paid' | undefined]
+    > = [
+      ['electricity', row.electric, row.electricStatus],
+      ['water', row.water, row.waterStatus],
+    ];
+    for (const [kind, amount, status] of pairs) {
+      if (amount == null || !Number.isFinite(amount) || amount < 0) continue;
+      const nextStatus =
+        status === 'paid' ? 'paid' : status === 'pending' ? 'pending' : defaultStatus;
+      writes.push({
+        roomId: row.roomId,
+        kind,
+        action: amount === 0 ? 'clear' : 'upsert',
+        amount,
+        status: nextStatus,
+      });
+    }
+  }
+  return writes;
+}
+
 export async function bulkUpsertApartmentUtilities(params: {
   startDate: string;
   endDate: string;
   billStatus?: 'pending' | 'paid';
   notes?: string;
   updates: ApartmentUtilityUpdate[];
-}): Promise<{ created: number; updated: number }> {
-  const { createRoomUtilityBill, updateRoomUtilityBill } = await import(
+}): Promise<{ created: number; updated: number; cleared: number }> {
+  const { createRoomUtilityBill, updateRoomUtilityBill, deleteRoomUtilityBill } = await import(
     '@/lib/api/room-utility-bills'
   );
 
   const defaultStatus = params.billStatus === 'paid' ? 'paid' : 'pending';
-  const updates = params.updates
-    .filter((row) => row.roomId)
-    .slice(0, 120)
-    .map((row) => ({
-      roomId: row.roomId,
-      types: (
-        [
-          ['electricity', row.electric, row.electricStatus],
-          ['water', row.water, row.waterStatus],
-        ] as Array<['electricity' | 'water', number | null | undefined, 'pending' | 'paid' | undefined]>
-      )
-        .filter((entry): entry is ['electricity' | 'water', number, 'pending' | 'paid' | undefined] => {
-          const amount = entry[1];
-          return amount != null && Number.isFinite(amount) && amount > 0;
-        })
-        .map(([kind, amount, status]) => ({
-          kind,
-          amount,
-          status: status === 'paid' ? 'paid' : status === 'pending' ? 'pending' : defaultStatus,
-        })),
-    }))
-    .filter((row) => row.types.length > 0);
-
-  const roomIds = [...new Set(updates.map((row) => row.roomId))];
+  const writes = apartmentUtilityWrites(params.updates, defaultStatus);
+  const roomIds = [...new Set(writes.map((row) => row.roomId))];
   if (roomIds.length === 0) {
-    throw new Error('Enter an electric or water amount for at least one selected unit');
+    throw new Error(
+      'Enter an electric or water amount for at least one selected unit, or 0 to remove a bill'
+    );
   }
 
   const roomsRes = await pool.query(
@@ -911,8 +930,7 @@ export async function bulkUpsertApartmentUtilities(params: {
     )
       ub.id,
       ub.room_id,
-      ub.utility_type,
-      ub.bill_status
+      ub.utility_type
     FROM utility_bills ub
     WHERE ub.room_id = ANY($1::uuid[])
       AND ub.parent_bill_id IS NULL
@@ -931,56 +949,58 @@ export async function bulkUpsertApartmentUtilities(params: {
     [roomIds, params.startDate, params.endDate]
   );
 
-  const existingByKey = new Map<string, { id: string; paid: boolean }>();
+  const existingByKey = new Map<string, string>();
   for (const row of existingRes.rows as Array<{
     id: string;
     room_id: string;
     utility_type: string;
-    bill_status: string;
   }>) {
     const kind = normalizeUtilityKind(String(row.utility_type));
     if (!kind) continue;
-    existingByKey.set(`${row.room_id}:${kind}`, {
-      id: String(row.id),
-      paid: isPaidStatus(row.bill_status),
-    });
+    existingByKey.set(`${row.room_id}:${kind}`, String(row.id));
   }
 
   let created = 0;
   let updated = 0;
+  let cleared = 0;
 
-  for (const update of updates) {
-    for (const row of update.types) {
-      const existing = existingByKey.get(`${update.roomId}:${row.kind}`);
-      if (existing?.paid) continue;
-      if (existing) {
-        await updateRoomUtilityBill(existing.id, {
-          amount: row.amount,
-          billStatus: row.status,
-          billingPeriodStart: params.startDate,
-          billingPeriodEnd: params.endDate,
-          dueDate: params.endDate,
-        });
-        updated += 1;
-      } else {
-        await createRoomUtilityBill({
-          roomId: update.roomId,
-          utilityType: row.kind,
-          amount: row.amount,
-          billingPeriodStart: params.startDate,
-          billingPeriodEnd: params.endDate,
-          dueDate: params.endDate,
-          billStatus: row.status,
-          allocationMethod: 'SUBMETERED',
-          notes: params.notes || '[apartment-records-bulk]',
-          distributeAcrossUnits: false,
-        });
-        created += 1;
+  for (const write of writes) {
+    const existingId = existingByKey.get(`${write.roomId}:${write.kind}`);
+    if (write.action === 'clear') {
+      if (existingId) {
+        await deleteRoomUtilityBill(existingId);
+        existingByKey.delete(`${write.roomId}:${write.kind}`);
+        cleared += 1;
       }
+      continue;
+    }
+    if (existingId) {
+      await updateRoomUtilityBill(existingId, {
+        amount: write.amount,
+        billStatus: write.status,
+        billingPeriodStart: params.startDate,
+        billingPeriodEnd: params.endDate,
+        dueDate: params.endDate,
+      });
+      updated += 1;
+    } else {
+      await createRoomUtilityBill({
+        roomId: write.roomId,
+        utilityType: write.kind,
+        amount: write.amount,
+        billingPeriodStart: params.startDate,
+        billingPeriodEnd: params.endDate,
+        dueDate: params.endDate,
+        billStatus: write.status,
+        allocationMethod: 'SUBMETERED',
+        notes: params.notes || '[apartment-records-bulk]',
+        distributeAcrossUnits: false,
+      });
+      created += 1;
     }
   }
 
-  return { created, updated };
+  return { created, updated, cleared };
 }
 
 export interface OpenApartmentPeriodResult {

@@ -36,6 +36,7 @@ Start with buildings and rooms, then tenants, then **Create Invoice**, then paym
 ## Month close and reports
 
 - [ ] [Check who paid this month (unit × month)](./check-collections.md)
+- [ ] [See who paid by apartment](./apartment-records.md)
 - [ ] [Close the month (disbursement / grand total)](./close-month.md)
 - [ ] [Export this month’s bills and expenses](./bills-expenses-reports.md)
 - [ ] [Pull a collections or occupancy report](./pull-report.md)
