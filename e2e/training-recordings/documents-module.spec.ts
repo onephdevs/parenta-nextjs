@@ -3,6 +3,8 @@ import {
   clickNamed,
   fillLabeled,
   gotoSettled,
+  hoverIfVisible,
+  labeled,
   loginAsAdmin,
   openNav,
   pause,
@@ -29,11 +31,11 @@ test.describe('Documents module recordings', () => {
       });
       await pause(page, 800);
       const dialog = page.getByRole('dialog');
-      const name = dialog.getByLabel(/Document name/i).or(page.getByLabel(/Document name/i)).first();
+      const name = labeled(page, 'Document name').first();
       if (await name.isVisible().catch(() => false)) {
         await name.fill(`Recording ID ${stamp()}`);
       }
-      await selectIfVisible(page.getByLabel(/^Category/i).first());
+      await selectIfVisible(labeled(page, 'Category'));
       await clickIfVisible(dialog.getByRole('button', { name: /^Upload/i }));
       await clickIfVisible(page.getByRole('button', { name: /Upload \d+ files/i }));
       await pause(page, 1400);
@@ -54,16 +56,13 @@ test.describe('Documents module recordings', () => {
       await pause(page, 900);
       await clickNamed(page, /New Category/i);
       await fillLabeled(page, 'Category Name', `Recording files ${stamp()}`);
-      const desc = page.getByLabel(/Description/i).first();
-      if (await desc.isVisible().catch(() => false)) {
-        await desc.fill('Training walkthrough category');
-      }
-      await page.getByLabel(/Parent Category/i).first().hover().catch(() => undefined);
+      await fillLabeled(page, 'Description', 'Training walkthrough category');
+      await hoverIfVisible(labeled(page, 'Parent Category'));
       await pause(page, 700);
       await clickNamed(page, /Create Category/i);
       await pause(page, 1400);
       await gotoSettled(page, '/admin/documents');
-      await page.getByLabel(/^Category$/i).first().hover().catch(() => undefined);
+      await hoverIfVisible(labeled(page, 'Category'));
       await pause(page, 1000);
     });
   });

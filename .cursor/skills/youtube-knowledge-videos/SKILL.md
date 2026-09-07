@@ -68,6 +68,9 @@ node scripts/youtube-upload-knowledge-videos.mjs
 
 # one lesson
 node scripts/youtube-upload-knowledge-videos.mjs add-unit
+
+# replace an existing slug (new unlisted video; updates the id map)
+node scripts/youtube-upload-knowledge-videos.mjs --replace create-invoice record-expense
 ```
 
 Uploads use `privacyStatus: unlisted` and title `Parenta — {slug with spaces}`.

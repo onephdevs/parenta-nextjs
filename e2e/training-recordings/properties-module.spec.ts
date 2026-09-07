@@ -1,5 +1,6 @@
 import {
   clickByName,
+  clickFormSection,
   clickIfVisible,
   clickNamed,
   expect,
@@ -51,13 +52,15 @@ test.describe('Properties module recordings', () => {
       await pause(page, 800);
       const name = `Recording Chair ${stamp()}`;
       await fillLabeled(page, 'Asset Name', name);
+      const brand = labeled(page, 'Brand').first();
+      if (await brand.isVisible().catch(() => false)) {
+        await brand.fill('Recording');
+      }
+      await clickFormSection(page, 'Type');
+      await pause(page, 600);
       const type = labeled(page, 'Asset Type').first();
       if (await type.isVisible().catch(() => false)) {
         await selectFirstRealOption(type, { prefer: /Furniture|Appliance|Chair/i });
-      }
-      const brand = page.getByLabel(/^Brand/i).first();
-      if (await brand.isVisible().catch(() => false)) {
-        await brand.fill('Recording');
       }
       await clickIfVisible(page.getByRole('button', { name: /Save Asset/i }));
       await pause(page, 1200);

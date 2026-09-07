@@ -1,5 +1,6 @@
 import {
   clickByName,
+  clickFormSection,
   clickIfVisible,
   clickNamed,
   expect,
@@ -26,18 +27,18 @@ test.describe('Bills & utilities module recordings', () => {
       await clickNamed(page, /Record Expense/i);
       await pause(page, 800);
       await fillLabeled(page, 'Amount', '350');
-      await selectIfVisible(labeled(page, 'Category').first(), {
+      await clickFormSection(page, 'Category');
+      await pause(page, 600);
+      await selectIfVisible(labeled(page, 'Category'), {
         prefer: /Cleaning|Maintenance|Fuel|Other/i,
       });
-      const desc = page.getByLabel(/Description/i).first();
-      if (await desc.isVisible().catch(() => false)) {
-        await desc.fill(`Recording walkthrough ${stamp()}`);
-      }
-      const date = page.getByLabel(/Expense Date/i).first();
-      if (await date.isVisible().catch(() => false)) {
-        await date.fill(todayIso());
-      }
-      await selectIfVisible(page.getByLabel(/^Building/i).first(), {
+      await fillLabeled(page, 'Description', `Recording walkthrough ${stamp()}`);
+      await clickFormSection(page, 'Date');
+      await pause(page, 600);
+      await fillLabeled(page, 'Expense Date', todayIso());
+      await clickFormSection(page, 'Location');
+      await pause(page, 600);
+      await selectIfVisible(labeled(page, 'Building'), {
         prefer: /BALIBAGO|VILLASOL|Recording/i,
       });
       await clickNamed(page, /Record Expense/i);
@@ -97,19 +98,13 @@ test.describe('Bills & utilities module recordings', () => {
       await selectIfVisible(page.locator('#meter-utility-type'), {
         prefer: /Electricity|Water/i,
       });
-      const date = page.getByLabel(/Reading Date/i).first();
-      if (await date.isVisible().catch(() => false)) {
-        await date.fill(todayIso());
-      }
-      const value = page.getByLabel(/Reading Value/i).first();
-      if (await value.isVisible().catch(() => false)) {
-        await value.fill('1200');
-      }
-      const meter = page.getByLabel(/Meter Number/i).first();
+      await fillLabeled(page, 'Reading Date', todayIso());
+      await fillLabeled(page, 'Reading Value', '1200');
+      const meter = labeled(page, 'Meter Number').first();
       if (await meter.isVisible().catch(() => false)) {
         await meter.fill(`REC-${stamp()}`);
       }
-      const notes = page.getByLabel(/Notes/i).first();
+      const notes = labeled(page, 'Notes').first();
       if (await notes.isVisible().catch(() => false)) {
         await notes.fill('Training walkthrough reading');
       }

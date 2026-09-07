@@ -5,6 +5,7 @@ import {
   expect,
   fillLabeled,
   gotoSettled,
+  hoverIfVisible,
   loginAsAdmin,
   openNav,
   pause,
@@ -57,10 +58,16 @@ test.describe('Office setup module recordings', () => {
       await expect(page.getByText(/Admin Profile|Change Password/i).first()).toBeVisible({
         timeout: 20_000,
       });
-      await page.getByLabel(/Current password|Current Password/i).first().hover().catch(() => undefined);
+      await clickIfVisible(page.getByRole('button', { name: /Change Password/i }));
       await pause(page, 800);
-      await page.getByRole('button', { name: /Change Password/i }).hover();
-      await pause(page, 1000);
+      await hoverIfVisible(page.locator('#current-password'));
+      await pause(page, 700);
+      await hoverIfVisible(page.locator('#new-password'));
+      await pause(page, 700);
+      await hoverIfVisible(page.getByRole('button', { name: /^Change Password$/i }));
+      await pause(page, 800);
+      await clickIfVisible(page.getByRole('button', { name: /^Cancel$/i }));
+      await pause(page, 800);
     });
   });
 

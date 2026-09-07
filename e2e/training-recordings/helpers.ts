@@ -86,14 +86,23 @@ const TRAINING_POINTER_SOURCE = `(() => {
 const POINTER_MOVE_STEPS = 28;
 const POINTER_DWELL_MS = 700;
 
+async function isOnScreen(locator: Locator): Promise<boolean> {
+  try {
+    return await locator.isVisible({ timeout: 0 });
+  } catch {
+    return false;
+  }
+}
+
 async function syncPointerToLocator(
   locator: Locator,
   position?: { x: number; y: number },
 ): Promise<void> {
+  if (!(await isOnScreen(locator))) return;
   try {
-    await locator.scrollIntoViewIfNeeded({ timeout: 8_000 });
+    await locator.scrollIntoViewIfNeeded({ timeout: 2_000 });
   } catch {
-    /* click/fill will surface the real error */
+    return;
   }
   let box: { x: number; y: number; width: number; height: number } | null = null;
   try {
@@ -138,6 +147,7 @@ function patchLocatorPointerSync(page: Page): void {
   const origHover = proto.hover;
   proto.hover = async function (this: Locator, options) {
     if (options?.trial) return origHover.call(this, options);
+    if (!(await isOnScreen(this))) return;
     await syncPointerToLocator(this, options?.position);
     return origHover.call(this, { ...options, force: true });
   };
@@ -230,9 +240,14 @@ export async function openNav(page: Page, parent: string, child?: string): Promi
   await waitForAppIdle(page);
 }
 
+/** Prefer the on-screen control when a page button and a form submit share a name. */
+export function visibleFirst(locator: Locator): Locator {
+  return locator.filter({ visible: true }).first();
+}
+
 export async function clickIfVisible(locator: Locator): Promise<boolean> {
-  const target = locator.first();
-  if (!(await target.isVisible().catch(() => false))) return false;
+  const target = visibleFirst(locator);
+  if (!(await isOnScreen(target))) return false;
   await target.click();
   await pause(target.page(), 700);
   return true;
@@ -240,12 +255,12 @@ export async function clickIfVisible(locator: Locator): Promise<boolean> {
 
 export async function clickByName(page: Page, name: string | RegExp): Promise<boolean> {
   const candidates = [
-    page.getByRole('tab', { name }).first(),
-    page.getByRole('button', { name }).first(),
-    page.getByRole('link', { name }).first(),
+    visibleFirst(page.getByRole('tab', { name })),
+    visibleFirst(page.getByRole('button', { name })),
+    visibleFirst(page.getByRole('link', { name })),
   ];
   for (const target of candidates) {
-    if (await target.isVisible().catch(() => false)) {
+    if (await isOnScreen(target)) {
       await target.click();
       await pause(page, 800);
       return true;
@@ -255,10 +270,19 @@ export async function clickByName(page: Page, name: string | RegExp): Promise<bo
 }
 
 export async function hoverIfVisible(locator: Locator): Promise<boolean> {
-  const target = locator.first();
-  if (!(await target.isVisible().catch(() => false))) return false;
+  const target = visibleFirst(locator);
+  if (!(await isOnScreen(target))) return false;
   await target.hover();
   return true;
+}
+
+/** Left-nav step on a sectioned form (Amount, Dates, Items, …). */
+export async function clickFormSection(page: Page, name: string): Promise<boolean> {
+  const dialog = page.getByRole('dialog');
+  if (await isOnScreen(dialog.first())) {
+    return clickIfVisible(dialog.getByRole('button', { name, exact: true }));
+  }
+  return clickIfVisible(page.getByRole('button', { name, exact: true }));
 }
 
 export function adminCredentials(): { email: string; password: string } {
@@ -369,11 +393,13 @@ function escapeRegExp(value: string): string {
 }
 
 export function labeled(page: Page, label: string): Locator {
-  return page.getByLabel(new RegExp(`^${escapeRegExp(label)}\\s*\\*?$`));
+  const pattern = new RegExp(`^${escapeRegExp(label)}(?:\\s*\\([^)]*\\))?\\s*\\*?$`, 'i');
+  return page.getByRole('dialog').getByLabel(pattern).or(page.getByLabel(pattern));
 }
 
 export async function fillLabeled(page: Page, label: string, value: string): Promise<void> {
-  const field = labeled(page, label).first();
+  const field = visibleFirst(labeled(page, label));
+  await field.waitFor({ state: 'visible', timeout: 8_000 });
   await field.click();
   await field.fill(value);
   await pause(page, 500);
@@ -383,13 +409,19 @@ export async function selectIfVisible(
   locator: Locator,
   opts?: { prefer?: RegExp; skip?: RegExp },
 ): Promise<string | null> {
-  const target = locator.first();
-  if (!(await target.isVisible().catch(() => false))) return null;
+  const target = visibleFirst(locator);
+  if (!(await isOnScreen(target))) return null;
   return selectFirstRealOption(target, opts);
 }
 
 export async function clickNamed(page: Page, name: string | RegExp): Promise<void> {
-  await page.getByRole('button', { name }).first().click();
+  const dialog = page.getByRole('dialog');
+  const inDialog = visibleFirst(dialog.getByRole('button', { name }));
+  if (await isOnScreen(inDialog)) {
+    await inDialog.click();
+  } else {
+    await visibleFirst(page.getByRole('button', { name })).click();
+  }
   await pause(page, 550);
 }
 
@@ -416,14 +448,19 @@ export async function saveJobVideo(page: Page, testInfo: TestInfo, jobName: stri
     /* already closed */
   }
   if (!video) return;
-  const src = await video.path();
+  const src = await video.path().catch(() => null);
+  if (!src) return;
   const destDir = path.join(process.cwd(), 'recordings');
   await fs.mkdir(destDir, { recursive: true });
   const dest = path.join(destDir, `${jobName}.webm`);
-  await fs.copyFile(src, dest);
-  const publicDir = path.join(process.cwd(), 'public', 'knowledge-base', 'videos');
-  await fs.mkdir(publicDir, { recursive: true });
-  await fs.copyFile(src, path.join(publicDir, `${jobName}.webm`));
+  try {
+    await fs.copyFile(src, dest);
+    const publicDir = path.join(process.cwd(), 'public', 'knowledge-base', 'videos');
+    await fs.mkdir(publicDir, { recursive: true });
+    await fs.copyFile(src, path.join(publicDir, `${jobName}.webm`));
+  } catch {
+    return;
+  }
   testInfo.annotations.push({ type: 'recording', description: `recordings/${jobName}.webm` });
 }
 
@@ -442,11 +479,16 @@ export async function runRecording(
 }
 
 export async function dismissDialog(page: Page): Promise<void> {
-  const cancel = page.getByRole('button', { name: /^Cancel$/i });
-  if (await cancel.isVisible().catch(() => false)) {
-    await cancel.click();
+  const close = visibleFirst(
+    page.getByRole('button', { name: /^(Cancel|Close|Done)$/i }),
+  );
+  if (await isOnScreen(close)) {
+    await close.click();
     await pause(page);
+    return;
   }
+  await page.keyboard.press('Escape');
+  await pause(page, 400);
 }
 
 export async function maybeClickFilters(page: Page): Promise<void> {

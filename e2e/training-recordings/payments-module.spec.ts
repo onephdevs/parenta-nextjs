@@ -1,10 +1,12 @@
 import {
   clickByName,
+  clickFormSection,
   clickIfVisible,
   clickNamed,
   expect,
   fillLabeled,
   gotoSettled,
+  hoverIfVisible,
   labeled,
   loginAsAdmin,
   openNav,
@@ -27,27 +29,19 @@ test.describe('Payments module recordings', () => {
       await waitForAppIdle(page);
       await clickNamed(page, /Create Invoice/i);
       await pause(page, 800);
-      await selectIfVisible(labeled(page, 'Tenant').first(), {
+      await selectIfVisible(labeled(page, 'Tenant'), {
         prefer: /Maria|Reyes|BALIBAGO|Villasol/i,
       });
       await pause(page, 800);
-      await selectIfVisible(labeled(page, 'Room').first());
-      const due = page.getByLabel(/Due Date/i).first();
-      if (await due.isVisible().catch(() => false)) {
-        await due.fill(plusDaysIso(7));
-      }
-      const desc = page.getByLabel(/^Description/i).first();
-      if (await desc.isVisible().catch(() => false)) {
-        await desc.fill('Monthly rent');
-      }
-      const type = page.getByLabel(/^Type/i).first();
-      if (await type.isVisible().catch(() => false)) {
-        await selectIfVisible(type, { prefer: /^Rent$/i });
-      }
-      const price = page.getByLabel(/Unit Price/i).first();
-      if (await price.isVisible().catch(() => false)) {
-        await price.fill('4800');
-      }
+      await selectIfVisible(labeled(page, 'Room'));
+      await clickFormSection(page, 'Dates');
+      await pause(page, 600);
+      await fillLabeled(page, 'Due Date', plusDaysIso(7));
+      await clickFormSection(page, 'Items');
+      await pause(page, 600);
+      await fillLabeled(page, 'Description', 'Monthly rent');
+      await selectIfVisible(labeled(page, 'Type'), { prefer: /^Rent$/i });
+      await fillLabeled(page, 'Unit Price', '4800');
       await clickNamed(page, /Create Invoice/i);
       await pause(page, 1400);
     });
@@ -66,7 +60,7 @@ test.describe('Payments module recordings', () => {
       await clickIfVisible(page.getByRole('button', { name: /Pending/i }));
       await clickIfVisible(page.getByText(/^Pending$/i).first());
       await pause(page, 900);
-      await page.getByRole('button', { name: /Confirm payment/i }).first().hover().catch(() => undefined);
+      await hoverIfVisible(page.getByRole('button', { name: /Confirm payment/i }));
       await pause(page, 1000);
     });
   });
@@ -96,9 +90,9 @@ test.describe('Payments module recordings', () => {
         if (await due.isVisible().catch(() => false)) {
           await due.fill(plusDaysIso(3));
         }
-        const amount = page.getByLabel(/Amount/i).first();
-        if (await amount.isVisible().catch(() => false)) {
-          await amount.fill('4800');
+        const amount = labeled(page, 'Amount');
+        if (await amount.first().isVisible().catch(() => false)) {
+          await amount.first().fill('4800');
         }
         await clickIfVisible(page.getByRole('button', { name: /Create rent follow-up/i }));
         await pause(page, 1600);
@@ -125,7 +119,7 @@ test.describe('Payments module recordings', () => {
       await clickByName(page, /Generate Invoices/i);
       await clickIfVisible(page.getByRole('button', { name: /Generate Invoices/i }));
       await pause(page, 800);
-      await page.getByLabel(/Target Month/i).first().hover().catch(() => undefined);
+      await hoverIfVisible(labeled(page, 'Target Month'));
       await page.getByRole('button', { name: /Generate Invoices for All Tenants/i }).hover();
       await pause(page, 1200);
       await clickByName(page, /Import Payments/i);

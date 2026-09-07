@@ -42,11 +42,12 @@ try {
   idMap = {};
 }
 
-const only = process.argv.slice(2);
+const only = process.argv.slice(2).filter((arg) => arg !== '--replace');
+const replace = process.argv.includes('--replace');
 const pending = files.filter((file) => {
   const slug = file.replace(/\.webm$/, '');
   if (only.length && !only.includes(slug) && !only.includes(file)) return false;
-  return !idMap[slug];
+  return replace || !idMap[slug];
 });
 
 if (!pending.length) {

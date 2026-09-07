@@ -5,6 +5,7 @@ import {
   expect,
   fillLabeled,
   gotoSettled,
+  hoverIfVisible,
   labeled,
   loginAsAdmin,
   openNav,
@@ -42,12 +43,12 @@ test.describe('Leasing module recordings', () => {
       });
       await pause(page, 800);
       await selectFirstRealOption(labeled(page, 'Room').first(), { skip: /Select|No vacant/i });
-      await selectFirstRealOption(page.getByLabel(/Lease template/i).first());
-      const start = page.getByLabel(/Start date/i).first();
+      await selectFirstRealOption(labeled(page, 'Lease template').first());
+      const start = labeled(page, 'Start date').first();
       if (await start.isVisible().catch(() => false)) {
         await start.fill(todayIso());
       }
-      const rent = page.getByLabel(/Monthly rent/i).first();
+      const rent = labeled(page, 'Monthly rent').first();
       if (await rent.isVisible().catch(() => false)) {
         const value = await rent.inputValue();
         if (!value || value === '0') await rent.fill('4800');
@@ -63,7 +64,7 @@ test.describe('Leasing module recordings', () => {
       await openNav(page, 'Leasing', 'Lease Templates');
       await clickNamed(page, /Create Lease Template/i);
       await fillLabeled(page, 'Template Name', `Recording template ${stamp()}`);
-      const term = page.getByLabel(/Lease Term/i).first();
+      const term = labeled(page, 'Lease Term').first();
       if (await term.isVisible().catch(() => false)) {
         await selectFirstRealOption(term, { prefer: /12 Months|No Fixed/i });
       }
@@ -186,19 +187,15 @@ test.describe('Leasing module recordings', () => {
         timeout: 20_000,
       });
       await pause(page, 1000);
-      await page.getByText(/Retain previous lease details|Carry over deposit|Waive advance/i).first().hover().catch(
-        () => undefined,
-      );
+      await hoverIfVisible(page.getByText(/Retain previous lease details|Carry over deposit|Waive advance/i));
       await pause(page, 800);
-      await page.getByLabel(/Lease Template/i).first().hover().catch(() => undefined);
+      await hoverIfVisible(labeled(page, 'Lease Template'));
       await pause(page, 700);
-      await page.getByLabel(/Rent Amount/i).first().hover().catch(() => undefined);
+      await hoverIfVisible(labeled(page, 'Rent Amount'));
       await pause(page, 700);
-      await page.getByLabel(/Start Date/i).first().hover().catch(() => undefined);
+      await hoverIfVisible(labeled(page, 'Start Date'));
       await pause(page, 800);
-      await page.getByText(/Financial Summary|Deposit Amount|Initial Cashout/i).first().hover().catch(
-        () => undefined,
-      );
+      await hoverIfVisible(page.getByText(/Financial Summary|Deposit Amount|Initial Cashout/i));
       await pause(page, 800);
       await page.getByRole('button', { name: /Renew lease/i }).hover();
       await pause(page, 1000);
