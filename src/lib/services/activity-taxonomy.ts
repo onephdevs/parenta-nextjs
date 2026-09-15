@@ -158,6 +158,7 @@ const ACTION_TITLES: Record<string, string> = {
   'bulk.invoices_generated': 'Bulk invoices generated',
   'bulk.tenants_status_updated': 'Bulk tenant status update',
   'settings.updated': 'Settings updated',
+  'survey.submitted': 'Product feedback submitted',
   'job.completed': 'Job completed',
   'job.failed': 'Job failed',
   'pipeline.website_inquiry': 'Website inquiry received',
