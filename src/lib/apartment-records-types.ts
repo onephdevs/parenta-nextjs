@@ -65,6 +65,8 @@ export interface ApartmentExpenseItem {
   categoryLabel: string;
   buildingId: string | null;
   buildingName: string | null;
+  /** Room/unit number when the expense was entered against one unit */
+  unit: string | null;
 }
 
 export interface ApartmentBuildingSheet {

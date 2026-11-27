@@ -183,7 +183,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/create-invoice.webm",
     steps: [
-      "Sidebar **Payments** → **Invoices** (`/admin/financial/invoices`). Click **Create Invoice**.",
+      "Not in the sidebar. Open **Payments** → **Invoices** (`/admin/financial/invoices`). Click **Create Invoice**.",
       "**Tenant & Room:** **Tenant**, then **Room**. **Billing Period:** **Due Date** (required). Optional: **Billing Period Start**, **Billing Period End**.",
       "**Invoice Items:** **Description**, **Type** (**Rent**, **Utilities**, **Fees**, **Deposit**, **Other**), **Quantity**, **Unit Price**. Click **Create Invoice**.",
     ],
@@ -217,7 +217,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/tenant-pay-details.webm",
     steps: [
-      "Sidebar **Payments** → **Tenant pay details** (`/admin/settings?tab=payments`). (Header gear → tab **Tenant payments** is the same page.)",
+      "Not in the sidebar. Open **Payments** → **Tenant pay details** (`/admin/settings?tab=payments`). (Header gear → tab **Tenant payments** is the same page.)",
       "Fill **Payment phone number** (required). Optional: **Account name**, **Bank name (optional)**, **Bank account number (optional)**, **Instructions shown to tenants**.",
       "Under **Accepted methods** tick **GCash**, **Maya**, **Bank transfer**, and/or **Other e-wallet**. Click **Save payment details**.",
     ],
@@ -251,7 +251,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/collect-rent.webm",
     steps: [
-      "Sidebar **Payments** (`/admin/financial/payments`). Click **Process Payment**. Choose **Property**, optional **Room**, then **Tenant**. Click **Continue**.",
+      "Not in the sidebar. Open **Payments** (`/admin/financial/payments`). Click **Process Payment**. Choose **Property**, optional **Room**, then **Tenant**. Click **Continue**.",
       "**1. Select invoice to pay** — click one invoice row. **2. Enter payment details:** **Mode of Payment** (**Cash**, **Cheque**, **Bank transfer**, **GCash**, **Maya**, **Other**), **Payment Date**, **Amount Received**. Optional: **OR Date**, **Notes (optional)**, **Upload Proof of Payment** (**Take photo** or **Choose file**).",
       "Click **Confirm Payment**, then **Yes, Confirm Payment**.",
     ],
@@ -285,7 +285,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/confirm-receipt.webm",
     steps: [
-      "Sidebar **Payments** (`/admin/financial/payments`). Under **Pending verification**, open the tenant’s row (badge **Pending**).",
+      "Not in the sidebar. Open **Payments** (`/admin/financial/payments`). Under **Pending verification**, open the tenant’s row (badge **Pending**).",
       "Check the attached receipt photo if there is one. Click **Confirm payment**.",
       "Optional: type the **GCash / bank reference**. Click **Confirm received**. Use **Reject** only if the claim is wrong.",
     ],
@@ -319,7 +319,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/utility-bill.webm",
     steps: [
-      "Sidebar **Bills & Expenses** → **Utility Bills** (`/admin/bills-expenses/utility-bills`). Click **Add Bill**.",
+      "Not in the sidebar. Open **Bills & Expenses** → **Utility Bills** (`/admin/bills-expenses/utility-bills`). Click **Add Bill**.",
       "**Location:** **Scope** = **Building-wide (common area)**, choose **Building**. **Utility:** **Utility Type** (**Electric** or **Water**), **Allocation method** = **Shared — manual split**. Check **Equal-split across units (creates a per-room share; vacant rooms are owner-absorbed)**. Optional: **Unit group (preferred)** or **Floor filter**. **Period:** **Billing Period Start**, **Billing Period End**, **Due Date**. **Amount:** enter **Amount**.",
       "Click **Create Bill**.",
     ],
@@ -353,7 +353,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/record-expense.webm",
     steps: [
-      "Sidebar **Bills & Expenses** → **Expenses** (`/admin/financial/expenses`). Click **Record Expense**.",
+      "Not in the sidebar. Open **Bills & Expenses** → **Expenses** (`/admin/financial/expenses`). Click **Record Expense**.",
       "**Amount:** enter **Amount**. **Category:** choose **Category** and **Description**. **Date:** set **Expense Date**.",
       "Optional: **Building**, **Unit / Room**, **Vendor**. Click **Record Expense**.",
     ],
@@ -421,7 +421,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/lead-to-tenant.webm",
     steps: [
-      "Sidebar **Tenants** → **Inquiries** (`/admin/tenants/inquiries`), or **Tasks** (`/admin/tasks`, board **Onboarding**). Website leads show as tickets (`#INQ-…`). For a walk-in, click **Add opportunity**.",
+      "Sidebar **Inquiry** (`/admin/tenants/inquiries`). Website leads show as tickets (`#INQ-…`). For a walk-in, click **Add opportunity**. The Tasks board (`/admin/tasks`) is not in the sidebar.",
       "**Contact:** **First name**, **Last name**, **Email**, **Phone**. **Property:** **Building**, **Room**, **Monthly rent (₱)**. Save with **Create opportunity**. Drag or **Move to stage…** through **New inquiry** → **Viewing scheduled** → **Viewing done** → **Documents** → **Background check** → **Awaiting signature**.",
       "Open the card → **Payment**: check **Payment received**. **Lease:** **Lease Start Date** and **Lease Template**, then **Generate lease**. The card moves to **Lease signed**.",
     ],
@@ -584,7 +584,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/hold-unit.webm",
     steps: [
-      "Sidebar **Tenants** → **Inquiries** (`/admin/tenants/inquiries`). Tickets match the **Onboarding** board: website leads, walk-ins, and later stages.",
+      "Sidebar **Inquiry** (`/admin/tenants/inquiries`). Tickets match the **Onboarding** board: website leads, walk-ins, and later stages.",
       "Click a ticket. Use the stepper: **Property** (unit + email) → **Schedule** (viewing) → **Documents** → **Screening** → **Payment** (template + Payment received) → **Lease** (**Generate lease**). **Save Changes** after each step.",
       "**Open pipeline** (or **Open on board**) for the kanban (`/admin/tasks?board=onboarding`). **Edit full record** if you need tags, lost, or history.",
     ],
@@ -610,7 +610,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/start-lease.webm",
     steps: [
-      "Sidebar **Leasing** (`/admin/leasing`). Click **New lease**.",
+      "Not in the sidebar. Open **Leasing** (`/admin/leasing`). Click **New lease**.",
       "Fill **Tenant**, **Property**, **Room**, **Lease template**, **Start date**, **Monthly rent (₱)**. **End date** fills from the template (or stays open-ended).",
       "Click **Create lease**.",
     ],
@@ -688,7 +688,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/leasing-alerts.webm",
     steps: [
-      "Sidebar **Leasing** (`/admin/leasing`). Open **Expiration alerts**.",
+      "Not in the sidebar. Open **Leasing** (`/admin/leasing`). Open **Expiration alerts**.",
       "Click **Generate Alerts**.",
       "Work the list (renew or give notice). **Renewals** tab lists leases nearing end.",
     ],
@@ -744,7 +744,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/chase-payments.webm",
     steps: [
-      "Sidebar **Tasks** (`/admin/tasks`). Switch to the **Payments** board (not **Onboarding**).",
+      "Not in the sidebar. Open **Tasks** (`/admin/tasks`) and switch to the **Payments** board (not **Onboarding**).",
       "Click **Add rent payment** if a card is missing. Fill **First name**, **Last name**, **Building**, **Unit / room**, **Rent due**, **Amount (₱)**. Click **Create rent follow-up**.",
       "Drag through **Upcoming** → **Due** → **Reminder sent** → **Overdue** → **Paid** (or **Refund** / **Escalation**).",
     ],
@@ -769,7 +769,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/file-documents.webm",
     steps: [
-      "Sidebar **Documents** (`/admin/documents`). Click **Upload document**.",
+      "Not in the sidebar. Open **Documents** (`/admin/documents`). Click **Upload document**.",
       "Add **Files**, **Document name**, **Category**, **Type**, optional **Property** / **Tenant**, **Expiry date**. Optional camera: **Take document photo**.",
       "Click **Upload** (or **Upload {n} files**).",
     ],
@@ -797,7 +797,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/check-collections.webm",
     steps: [
-      "Sidebar **Reports** (`/admin/reports`). Open **Unit × Month Collections** (`/admin/reports/unit-month`).",
+      "Not in the sidebar. Open **Reports** (`/admin/reports`). Open **Unit × Month Collections** (`/admin/reports/unit-month`).",
       "Set **Start month**, **End month**, and optional **Property** (**All properties** or one building).",
       "Click **Generate matrix**. Green **Paid**, amber **Partial**, red **Unpaid**, grey **Vacant**.",
     ],
@@ -828,7 +828,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/apartment-records.webm",
     steps: [
-      "Sidebar **Payments** → **Apartment records** (`/admin/reports/apartment-records`). Same page from **Reports** → **Apartment records**. Use **See all** for both buildings (then the **Balibago** / **Villasol** tabs), or pick one chip. Set **Billing period** (16th–15th cycle).",
+      "Sidebar **Apartment records** (`/admin/reports/apartment-records`). Use **See all** for both buildings (then the **Balibago** / **Villasol** tabs), or pick one chip. Set **Billing period** (16th–15th cycle).",
       "At cycle start, if **Add next period** is visible: click it → **Open {dates}**. That creates missing rent invoices for occupied units (future months stay draft). Do not use this to record cash. To look at a period already opened, only change **Billing period**.",
       "Electric and water: **Import CSV** if you have the APRT. RECORDS file (drop `.xlsx` / CSV, check **Matched** vs **No room**, **Import {n} units**). Rent and expenses are not imported. Or **Edit bulk** → tick units → type amounts → **Unpaid** or **Paid** → **Save utilities** → **Done**. Type **0** to remove electric or water. Leave a field blank to leave that bill unchanged.",
       "On the right, **Add expense** for a cost in this cycle (**Amount**, **Description**, **Category**, **Date** inside the 16th–15th; **Apartment** if **See all**). **Save expense**. Trash **Delete** on a row removes a mistaken line (confirm **Delete expense?**). Rent cash is still **Collect rent** (click a tenant row, or **Payments**). Optional: **Print**.",
@@ -859,7 +859,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/close-month.webm",
     steps: [
-      "Sidebar **Reports** → **Disbursement / Cash-flow** (`/admin/reports/disbursement`).",
+      "Not in the sidebar. Open **Reports** → **Disbursement / Cash-flow** (`/admin/reports/disbursement`).",
       "Set **From**, **To**, and optional **Property**. Click **Generate**.",
       "Read **Total Collection − Expenses = Cash Allowance + Deposit cash + Cheques**. Optional: **Print**. Optional: **Lock period to lifetime** only when that period must not be counted again.",
     ],
@@ -884,7 +884,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/bills-expenses-reports.webm",
     steps: [
-      "Sidebar **Bills & Expenses** → **Reports** (`/admin/bills-expenses/reports`).",
+      "Not in the sidebar. Open **Bills & Expenses** → **Reports** (`/admin/bills-expenses/reports`).",
       "Set **Report type** (**Summary by category** or **Detail list**), **Period** (**This month**, **Last month**, **This quarter**, **Last quarter**, **Last 6 months**, **This year**), **Building** (**All buildings** or one).",
       "Click **Generate**. Then **Print**, **PDF**, or **Excel**.",
     ],
@@ -908,7 +908,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/pull-report.webm",
     steps: [
-      "Sidebar **Reports** (`/admin/reports`). Search **Report name...** or set Category (not **All categories**).",
+      "Not in the sidebar. Open **Reports** (`/admin/reports`). Search **Report name...** or set Category (not **All categories**).",
       "Open the report (names below). Set its date / property filters.",
       "Use **Generate**, **Print**, **Export Excel**, or **Export PDF** if that report shows them.",
     ],
@@ -942,7 +942,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/financial-dashboard.webm",
     steps: [
-      "Sidebar **Payments** → **Financial Dashboard** (`/admin/financial/dashboard`).",
+      "Not in the sidebar. Open **Payments** → **Financial Dashboard** (`/admin/financial/dashboard`).",
       "Read the KPI cards and charts (revenue, occupancy, upcoming dues).",
       "Follow a chart or list into **Payments** / **Invoices** if a number looks wrong.",
     ],
@@ -990,7 +990,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/unit-groups.webm",
     steps: [
-      "Sidebar **Bills & Expenses** → **Unit groups** (`/admin/bills-expenses/unit-groups`).",
+      "Not in the sidebar. Open **Bills & Expenses** → **Unit groups** (`/admin/bills-expenses/unit-groups`).",
       "**New group:** **Building**, **Name** (e.g. Balibago 3rd floor water), **Utility type** (**Water**, **Electricity**, **Any / unspecified**). Tick member rooms. Optional **Add floor {n}**.",
       "Click **Create group**. On **Add Bill**, choose that group under **Unit group (preferred)**.",
     ],
@@ -1014,7 +1014,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/enter-meter-readings.webm",
     steps: [
-      "Sidebar **Utilities** → **Meter Readings** (`/admin/utilities/readings`). Click **Add Reading** (or **Add Meter Reading**).",
+      "Not in the sidebar. Open **Utilities** → **Meter Readings** (`/admin/utilities/readings`). Click **Add Reading** (or **Add Meter Reading**).",
       "**Building**, **Utility Type**, **Reading Date**, **Reading Value**. Optional: **Meter Number (optional)**, **Notes (optional)**.",
       "Click **Save Reading**.",
     ],
@@ -1041,7 +1041,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/split-metered-bill.webm",
     steps: [
-      "Sidebar **Utilities** → **Cost Allocation** (`/admin/utilities/cost-allocation`). Choose **Building**.",
+      "Not in the sidebar. Open **Utilities** → **Cost Allocation** (`/admin/utilities/cost-allocation`). Choose **Building**.",
       "**Allocation Rules:** set **Utility Type**, **Allocation Method**, optional **Include Common Area Costs**. **Save Rule**.",
       "**Cost Calculator:** **Select Utility Bill**, method (**Equal Split**, **Usage-Based**, **Room Size**, **Custom Rules**), **Tenant Bill Due Date**. Click **Calculate Allocation**, then **Generate Tenant Bills**.",
     ],
@@ -1067,7 +1067,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/log-assets.webm",
     steps: [
-      "Sidebar **Assets** (`/admin/assets`). Click **Add Asset**.",
+      "Not in the sidebar. Open **Assets** (`/admin/assets`). Click **Add Asset**.",
       "Fill **Asset Name**, **Asset Type**. Optional: **Brand**, **Model**, **Serial Number**, **Building**, **Status**, **Condition**, **Purchase Price**, **Current Value**, **Rental Rate (per month)**, **Description**. Click **Save Asset**.",
       "Optional: tab **QR Codes** to print a code. Scan later at `/track/asset/[id]`.",
     ],
@@ -1094,7 +1094,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/lease-templates.webm",
     steps: [
-      "Sidebar **Leasing** → **Lease Templates** (`/admin/lease-templates`). Click **Create Lease Template**.",
+      "Not in the sidebar. Open **Leasing** → **Lease Templates** (`/admin/lease-templates`). Click **Create Lease Template**.",
       "Fill **Template Name**, **Lease Term** (3 / 6 / 12 Months / No Fixed Term), **Deposit Period**, **Advance Period**. Optional: **Grace Period (optional)**, **Penalty Type**, **Penalty Fee**.",
       "Click **Confirm and Save**. On edit: **Save Changes**.",
     ],
@@ -1117,7 +1117,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/design-lease.webm",
     steps: [
-      "Sidebar **Documents** → **Lease Designer** (`/admin/documents/lease-designer`).",
+      "Not in the sidebar. Open **Documents** → **Lease Designer** (`/admin/documents/lease-designer`).",
       "Edit **Clauses** (**Add clause**, **Text clause** / **Checkbox options** / **Utility allocation table**). Optional **Use compact template** (replaces all clauses with the compact Room Rental Agreement).",
       "Click **Save draft** or **Publish…**. Check **Printable preview**; **Print** or **Export PDF**.",
     ],
@@ -1143,7 +1143,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     hasVideo: true,
     videoSrc: "/knowledge-base/videos/document-categories.webm",
     steps: [
-      "Sidebar **Documents** → **Manage Categories** (`/admin/documents/categories`). Title **Document Categories**.",
+      "Not in the sidebar. Open **Documents** → **Manage Categories** (`/admin/documents/categories`). Title **Document Categories**.",
       "Click **New Category**. Fill **Category Name** (required). Optional: **Description**, **Parent Category (optional)** (**No parent (root category)**).",
       "Click **Create Category**. Return to **Documents** and use **Category** on upload and filters.",
     ],

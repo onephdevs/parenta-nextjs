@@ -8,7 +8,7 @@
 **When:** Before splitting a bill that is not the whole building (e.g. Balibago 3rd-floor water).
 
 ## Steps
-1. Sidebar **Bills & Expenses** → **Unit groups** (`/admin/bills-expenses/unit-groups`).
+1. Not in the sidebar. Open **Bills & Expenses** → **Unit groups** (`/admin/bills-expenses/unit-groups`).
 2. **New group:** **Building**, **Name** (e.g. Balibago 3rd floor water), **Utility type** (**Water**, **Electricity**, **Any / unspecified**). Tick member rooms. Optional **Add floor {n}**.
 3. Click **Create group**. On **Add Bill**, choose that group under **Unit group (preferred)**.
 

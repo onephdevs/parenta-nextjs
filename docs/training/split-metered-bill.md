@@ -8,7 +8,7 @@
 **When:** You have a total bill and meter readings, and equal-split on Utility Bills is not enough.
 
 ## Steps
-1. Sidebar **Utilities** → **Cost Allocation** (`/admin/utilities/cost-allocation`). Choose **Building**.
+1. Not in the sidebar. Open **Utilities** → **Cost Allocation** (`/admin/utilities/cost-allocation`). Choose **Building**.
 2. **Allocation Rules:** set **Utility Type**, **Allocation Method**, optional **Include Common Area Costs**. **Save Rule**.
 3. **Cost Calculator:** **Select Utility Bill**, method (**Equal Split**, **Usage-Based**, **Room Size**, **Custom Rules**), **Tenant Bill Due Date**. Click **Calculate Allocation**, then **Generate Tenant Bills**.
 

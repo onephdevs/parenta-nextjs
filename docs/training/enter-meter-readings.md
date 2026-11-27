@@ -8,7 +8,7 @@
 **When:** After you walk the meters, before a usage-based split.
 
 ## Steps
-1. Sidebar **Utilities** → **Meter Readings** (`/admin/utilities/readings`). Click **Add Reading** (or **Add Meter Reading**).
+1. Not in the sidebar. Open **Utilities** → **Meter Readings** (`/admin/utilities/readings`). Click **Add Reading** (or **Add Meter Reading**).
 2. **Building**, **Utility Type**, **Reading Date**, **Reading Value**. Optional: **Meter Number (optional)**, **Notes (optional)**.
 3. Click **Save Reading**.
 

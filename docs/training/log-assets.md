@@ -8,7 +8,7 @@
 **When:** You buy or move an asset, or need a QR for on-site checks.
 
 ## Steps
-1. Sidebar **Assets** (`/admin/assets`). Click **Add Asset**.
+1. Not in the sidebar. Open **Assets** (`/admin/assets`). Click **Add Asset**.
 2. Fill **Asset Name**, **Asset Type**. Optional: **Brand**, **Model**, **Serial Number**, **Building**, **Status**, **Condition**, **Purchase Price**, **Current Value**, **Rental Rate (per month)**, **Description**. Click **Save Asset**.
 3. Optional: tab **QR Codes** to print a code. Scan later at `/track/asset/[id]`.
 

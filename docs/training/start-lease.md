@@ -8,7 +8,7 @@
 **When:** The person already exists without a current room, and a vacant unit is ready. New people: use **Add Tenant** or **New tenant** instead.
 
 ## Steps
-1. Sidebar **Leasing** (`/admin/leasing`). Click **New lease**.
+1. Not in the sidebar. Open **Leasing** (`/admin/leasing`). Click **New lease**.
 2. Fill **Tenant**, **Property**, **Room**, **Lease template**, **Start date**, **Monthly rent (₱)**. **End date** fills from the template (or stays open-ended).
 3. Click **Create lease**.
 

@@ -8,7 +8,7 @@
 **When:** Someone asks about a vacant unit and you need to track them through viewing, payment, and lease. If they are already moving in today, use **Add Tenant** instead.
 
 ## Steps
-1. Sidebar **Tasks** (`/admin/tasks`, board **Onboarding**). Click **Add opportunity**.
+1. Sidebar **Inquiry** (`/admin/tenants/inquiries`). Click **Add opportunity**. The Tasks board (`/admin/tasks`) is not in the sidebar.
 2. **Contact:** **First name**, **Last name**, **Email**, **Phone**. **Property:** **Building**, **Room**, **Monthly rent (₱)**. Save with **Create opportunity**. Drag or **Move to stage…** through **New inquiry** → **Viewing scheduled** → **Viewing done** → **Documents** → **Background check** → **Awaiting signature**.
 3. Open the card → **Payment**: check **Payment received**. **Lease:** **Lease Start Date** and **Lease Template**, then **Generate lease**. The card moves to **Lease signed**.
 

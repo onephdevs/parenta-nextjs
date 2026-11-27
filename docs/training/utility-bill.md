@@ -8,7 +8,7 @@
 **When:** A building-wide electric or water bill arrives. For meter-by-meter splits, see **Split a metered bill by readings**.
 
 ## Steps
-1. Sidebar **Bills & Expenses** → **Utility Bills** (`/admin/bills-expenses/utility-bills`). Click **Add Bill**.
+1. Not in the sidebar. Open **Bills & Expenses** → **Utility Bills** (`/admin/bills-expenses/utility-bills`). Click **Add Bill**.
 2. **Location:** **Scope** = **Building-wide (common area)**, choose **Building**. **Utility:** **Utility Type** (**Electric** or **Water**), **Allocation method** = **Shared — manual split**. Check **Equal-split across units (creates a per-room share; vacant rooms are owner-absorbed)**. Optional: **Unit group (preferred)** or **Floor filter**. **Period:** **Billing Period Start**, **Billing Period End**, **Due Date**. **Amount:** enter **Amount**.
 3. Click **Create Bill**.
 

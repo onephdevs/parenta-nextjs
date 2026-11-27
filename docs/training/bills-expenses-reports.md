@@ -8,7 +8,7 @@
 **When:** Month close, after utility bills and expenses are entered.
 
 ## Steps
-1. Sidebar **Bills & Expenses** → **Reports** (`/admin/bills-expenses/reports`).
+1. Not in the sidebar. Open **Bills & Expenses** → **Reports** (`/admin/bills-expenses/reports`).
 2. Set **Report type** (**Summary by category** or **Detail list**), **Period** (**This month**, **Last month**, **This quarter**, **Last quarter**, **Last 6 months**, **This year**), **Building** (**All buildings** or one).
 3. Click **Generate**. Then **Print**, **PDF**, or **Excel**.
 

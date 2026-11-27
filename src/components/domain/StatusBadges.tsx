@@ -195,6 +195,7 @@ function ExpenseCategoryBadge({ category }: { category: string }) {
     cleaning: 'info',
     upgrade: 'purple',
     garbage_collection: 'warning',
+    gas: 'warning',
     utilities: 'info',
     supplies: 'success',
     services: 'neutral',

@@ -8,7 +8,7 @@
 **When:** Monthly, before terms run out.
 
 ## Steps
-1. Sidebar **Leasing** (`/admin/leasing`). Open **Expiration alerts**.
+1. Not in the sidebar. Open **Leasing** (`/admin/leasing`). Open **Expiration alerts**.
 2. Click **Generate Alerts**.
 3. Work the list (renew or give notice). **Renewals** tab lists leases nearing end.
 

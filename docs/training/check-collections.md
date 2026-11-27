@@ -8,7 +8,7 @@
 **When:** During the month to chase unpaid rooms, or before closing the period.
 
 ## Steps
-1. Sidebar **Reports** (`/admin/reports`). Open **Unit × Month Collections** (`/admin/reports/unit-month`).
+1. Not in the sidebar. Open **Reports** (`/admin/reports`). Open **Unit × Month Collections** (`/admin/reports/unit-month`).
 2. Set **Start month**, **End month**, and optional **Property** (**All properties** or one building).
 3. Click **Generate matrix**. Green **Paid**, amber **Partial**, red **Unpaid**, grey **Vacant**.
 

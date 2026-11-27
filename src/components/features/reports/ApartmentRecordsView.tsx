@@ -174,6 +174,7 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
   const [expenseCategory, setExpenseCategory] = useState<ExpenseCategory>('other');
   const [expenseDate, setExpenseDate] = useState(data.defaultExpenseDate);
   const [expenseBuildingId, setExpenseBuildingId] = useState(data.buildingId || '');
+  const [expenseRoomId, setExpenseRoomId] = useState('');
   const selectedBuilding = data.buildingId || 'ALL';
 
   const setQuery = (next: { month?: string; buildingId?: string }) => {
@@ -208,7 +209,16 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
   useEffect(() => {
     setExpenseDate(data.defaultExpenseDate);
     setExpenseBuildingId(data.buildingId || '');
+    setExpenseRoomId('');
   }, [data.defaultExpenseDate, data.buildingId]);
+
+  // Units the expense can be tied to: the chosen apartment (or the only one on screen)
+  const expenseUnitOptions = useMemo(() => {
+    const buildingId = data.buildingId || expenseBuildingId;
+    if (!buildingId) return [];
+    const sheet = data.sheets.find((item) => item.buildingId === buildingId);
+    return sheet ? sheet.units : [];
+  }, [data.buildingId, data.sheets, expenseBuildingId]);
 
   const visibleUnits = useMemo(() => (activeSheet ? activeSheet.units : []), [activeSheet]);
   const visibleIds = useMemo(() => visibleUnits.map((unit) => unit.roomId), [visibleUnits]);
@@ -493,6 +503,7 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
           category: expenseCategory,
           expenseDate,
           buildingId,
+          ...(expenseRoomId ? { roomId: expenseRoomId } : {}),
         }),
       });
       const json = await response.json();
@@ -508,6 +519,7 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
       setExpenseAmount('');
       setExpenseDescription('');
       setExpenseCategory('other');
+      setExpenseRoomId('');
       router.refresh();
     } catch (err) {
       showNotification({
@@ -964,7 +976,10 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
               <Select
                 id="apartment-expense-building"
                 value={expenseBuildingId}
-                onChange={(event) => setExpenseBuildingId(event.target.value)}
+                onChange={(event) => {
+                  setExpenseBuildingId(event.target.value);
+                  setExpenseRoomId('');
+                }}
               >
                 <option value="">Choose apartment</option>
                 {data.buildings.map((building) => (
@@ -975,6 +990,26 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
               </Select>
             </FormField>
           ) : null}
+          <FormField
+            label="Unit (optional)"
+            htmlFor="apartment-expense-unit"
+            hint="Leave blank for a building-wide expense."
+          >
+            <Select
+              id="apartment-expense-unit"
+              value={expenseRoomId}
+              onChange={(event) => setExpenseRoomId(event.target.value)}
+              disabled={expenseUnitOptions.length === 0}
+            >
+              <option value="">Whole building</option>
+              {expenseUnitOptions.map((unit) => (
+                <option key={unit.roomId} value={unit.roomId}>
+                  Unit {unit.unit}
+                  {unit.tenantName ? ` — ${unit.tenantName}` : ''}
+                </option>
+              ))}
+            </Select>
+          </FormField>
         </div>
       </Dialog>
       {dialog}
@@ -1434,7 +1469,11 @@ function ExpensePanel({
               key={item.id}
               href={`/admin/financial/expenses/${item.id}`}
               title={item.description}
-              subtitle={showBuilding ? item.buildingName : null}
+              subtitle={
+                [showBuilding ? item.buildingName : null, item.unit ? `Unit ${item.unit}` : null]
+                  .filter(Boolean)
+                  .join(' · ') || null
+              }
               showBadges={false}
               showDate={false}
               showMeta={false}

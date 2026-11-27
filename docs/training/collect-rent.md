@@ -8,7 +8,7 @@
 **When:** You received cash, GCash, Maya, bank, or cheque in the office and need it on the books. If the tenant uploaded a receipt, use **Confirm a tenant’s uploaded GCash receipt** instead.
 
 ## Steps
-1. Sidebar **Payments** (`/admin/financial/payments`). Click **Process Payment**. Choose **Property**, optional **Room**, then **Tenant**. Click **Continue**.
+1. Not in the sidebar. Open **Payments** (`/admin/financial/payments`). Click **Process Payment**. Choose **Property**, optional **Room**, then **Tenant**. Click **Continue**.
 2. **1. Select invoice to pay** — click one invoice row. **2. Enter payment details:** **Mode of Payment** (**Cash**, **Cheque**, **Bank transfer**, **GCash**, **Maya**, **Other**), **Payment Date**, **Amount Received**. Optional: **OR Date**, **Notes (optional)**, **Upload Proof of Payment** (**Take photo** or **Choose file**).
 3. Click **Confirm Payment**, then **Yes, Confirm Payment**.
 

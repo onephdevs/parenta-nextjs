@@ -8,7 +8,7 @@
 **When:** The tenant used **Pay now** or **Upload receipt** in the portal, and **Payments** shows **Pending verification**.
 
 ## Steps
-1. Sidebar **Payments** (`/admin/financial/payments`). Under **Pending verification**, open the tenant’s row (badge **Pending**).
+1. Not in the sidebar. Open **Payments** (`/admin/financial/payments`). Under **Pending verification**, open the tenant’s row (badge **Pending**).
 2. Check the attached receipt photo if there is one. Click **Confirm payment**.
 3. Optional: type the **GCash / bank reference**. Click **Confirm received**. Use **Reject** only if the claim is wrong.
 

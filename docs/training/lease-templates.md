@@ -8,7 +8,7 @@
 **When:** Before assigning rooms — Add Tenant and the pipeline pick from this list.
 
 ## Steps
-1. Sidebar **Leasing** → **Lease Templates** (`/admin/lease-templates`). Click **Create Lease Template**.
+1. Not in the sidebar. Open **Leasing** → **Lease Templates** (`/admin/lease-templates`). Click **Create Lease Template**.
 2. Fill **Template Name**, **Lease Term** (3 / 6 / 12 Months / No Fixed Term), **Deposit Period**, **Advance Period**. Optional: **Grace Period (optional)**, **Penalty Type**, **Penalty Fee**.
 3. Click **Confirm and Save**. On edit: **Save Changes**.
 

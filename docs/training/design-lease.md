@@ -8,7 +8,7 @@
 **When:** The 1-page room rental agreement needs new clauses before you **Generate lease** for tenants.
 
 ## Steps
-1. Sidebar **Documents** → **Lease Designer** (`/admin/documents/lease-designer`).
+1. Not in the sidebar. Open **Documents** → **Lease Designer** (`/admin/documents/lease-designer`).
 2. Edit **Clauses** (**Add clause**, **Text clause** / **Checkbox options** / **Utility allocation table**). Optional **Use compact template** (replaces all clauses with the compact Room Rental Agreement).
 3. Click **Save draft** or **Publish…**. Check **Printable preview**; **Print** or **Export PDF**.
 

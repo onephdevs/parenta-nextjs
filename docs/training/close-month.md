@@ -8,7 +8,7 @@
 **When:** After collections and expenses for the period are in (same window as the old ledger, e.g. 16th–15th).
 
 ## Steps
-1. Sidebar **Reports** → **Disbursement / Cash-flow** (`/admin/reports/disbursement`).
+1. Not in the sidebar. Open **Reports** → **Disbursement / Cash-flow** (`/admin/reports/disbursement`).
 2. Set **From**, **To**, and optional **Property**. Click **Generate**.
 3. Read **Total Collection − Expenses = Cash Allowance + Deposit cash + Cheques**. Optional: **Print**. Optional: **Lock period to lifetime** only when that period must not be counted again.
 

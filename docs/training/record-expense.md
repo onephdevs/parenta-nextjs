@@ -8,7 +8,7 @@
 **When:** You paid a vendor or staff and need it on the month’s cash-flow.
 
 ## Steps
-1. Sidebar **Bills & Expenses** → **Expenses** (`/admin/financial/expenses`). Click **Record Expense**.
+1. Not in the sidebar. Open **Bills & Expenses** → **Expenses** (`/admin/financial/expenses`). Click **Record Expense**.
 2. **Amount:** enter **Amount**. **Category:** choose **Category** and **Description**. **Date:** set **Expense Date**.
 3. Optional: **Building**, **Unit / Room**, **Vendor**. Click **Record Expense**.
 

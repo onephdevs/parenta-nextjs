@@ -8,7 +8,7 @@
 **When:** Before tenants use portal **Pay now**. After the number or account name changes.
 
 ## Steps
-1. Sidebar **Payments** → **Tenant pay details** (`/admin/settings?tab=payments`). (Header gear → tab **Tenant payments** is the same page.)
+1. Not in the sidebar. Open **Payments** → **Tenant pay details** (`/admin/settings?tab=payments`). (Header gear → tab **Tenant payments** is the same page.)
 2. Fill **Payment phone number** (required). Optional: **Account name**, **Bank name (optional)**, **Bank account number (optional)**, **Instructions shown to tenants**.
 3. Under **Accepted methods** tick **GCash**, **Maya**, **Bank transfer**, and/or **Other e-wallet**. Click **Save payment details**.
 

@@ -4,6 +4,8 @@
 
 **Re-run:** People directory is **hidden**. Sidebar has no **People** item. `/admin/people` redirects to `/admin/tenants`. Former occupants stay on **Tenants** with status **inactive** (lease assignment still uses `terminated`). Do not treat People as an office module.
 
+**Sidebar (24 Nov 2026 demo):** Dashboard, Inquiry, Apartment records, then Properties and Tenants, then Maintenance, Users, Activity. Leasing, Documents, Payments, Bills & Expenses, Utilities, Assets, Reports, Tasks, Feedback, and Knowledge base are not in the sidebar. Their pages stay at the same URLs. See `.cursor/rules/office-nav.mdc`.
+
 **How scored:** Each cell is from reading the matching API route and UI. If a cell could not be verified, it says **NEEDS MANUAL CHECK**.
 
 | Mark | Meaning |

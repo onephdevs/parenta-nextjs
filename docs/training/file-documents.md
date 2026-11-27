@@ -8,7 +8,7 @@
 **When:** You have a file that belongs on the property or tenant, not only on the tenant Documents tab.
 
 ## Steps
-1. Sidebar **Documents** (`/admin/documents`). Click **Upload document**.
+1. Not in the sidebar. Open **Documents** (`/admin/documents`). Click **Upload document**.
 2. Add **Files**, **Document name**, **Category**, **Type**, optional **Property** / **Tenant**, **Expiry date**. Optional camera: **Take document photo**.
 3. Click **Upload** (or **Upload {n} files**).
 

@@ -8,7 +8,7 @@
 **When:** You need a printout or a period total that is not the unit × month desk or the disbursement waterfall.
 
 ## Steps
-1. Sidebar **Reports** (`/admin/reports`). Search **Report name...** or set Category (not **All categories**).
+1. Not in the sidebar. Open **Reports** (`/admin/reports`). Search **Report name...** or set Category (not **All categories**).
 2. Open the report (names below). Set its date / property filters.
 3. Use **Generate**, **Print**, **Export Excel**, or **Export PDF** if that report shows them.
 

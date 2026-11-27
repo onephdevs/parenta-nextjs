@@ -8,7 +8,7 @@
 **When:** Before filing IDs and contracts, if **Uncategorized** is not enough.
 
 ## Steps
-1. Sidebar **Documents** → **Manage Categories** (`/admin/documents/categories`). Title **Document Categories**.
+1. Not in the sidebar. Open **Documents** → **Manage Categories** (`/admin/documents/categories`). Title **Document Categories**.
 2. Click **New Category**. Fill **Category Name** (required). Optional: **Description**, **Parent Category (optional)** (**No parent (root category)**).
 3. Click **Create Category**. Return to **Documents** and use **Category** on upload and filters.
 

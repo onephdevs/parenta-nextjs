@@ -8,7 +8,7 @@
 **When:** A quick look at revenue, occupancy, and upcoming dues — not for recording cash.
 
 ## Steps
-1. Sidebar **Payments** → **Financial Dashboard** (`/admin/financial/dashboard`).
+1. Not in the sidebar. Open **Payments** → **Financial Dashboard** (`/admin/financial/dashboard`).
 2. Read the KPI cards and charts (revenue, occupancy, upcoming dues).
 3. Follow a chart or list into **Payments** / **Invoices** if a number looks wrong.
 

@@ -8,7 +8,7 @@
 **When:** During the month or at month close, to review one building or all buildings like the apartment Excel ledger. At cycle start, open the next 16th–15th period and enter electric, water, and expenses.
 
 ## Steps
-1. Sidebar **Payments** → **Apartment records** (`/admin/reports/apartment-records`). Same page from **Reports** → **Apartment records**. Use **See all** for both buildings (then the **Balibago** / **Villasol** tabs), or pick one chip. Set **Billing period** (16th–15th cycle).
+1. Sidebar **Apartment records** (`/admin/reports/apartment-records`). Use **See all** for both buildings (then the **Balibago** / **Villasol** tabs), or pick one chip. Set **Billing period** (16th–15th cycle).
 2. At cycle start, if **Add next period** is visible: click it → **Open {dates}**. That creates missing rent invoices for occupied units (future months stay draft). Do not use this to record cash. To look at a period already opened, only change **Billing period**.
 3. Electric and water: **Import CSV** if you have the APRT. RECORDS file (drop `.xlsx` / CSV, check **Matched** vs **No room**, **Import {n} units**). Rent and expenses are not imported. Or **Edit bulk** → tick units → type amounts → **Unpaid** or **Paid** → **Save utilities** → **Done**. Type **0** to remove electric or water. Leave a field blank to leave that bill unchanged.
 4. On the right, **Add expense** for a cost in this cycle (**Amount**, **Description**, **Category**, **Date** inside the 16th–15th; **Apartment** if **See all**). **Save expense**. Trash **Delete** on a row removes a mistaken line (confirm **Delete expense?**). Rent cash is still **Collect rent** (click a tenant row, or **Payments**). Optional: **Print**.

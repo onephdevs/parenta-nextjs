@@ -585,9 +585,11 @@ export async function getApartmentRecords(params: {
           e.amount,
           COALESCE(e.category, 'other') AS category,
           e.building_id,
-          b.name AS building_name
+          b.name AS building_name,
+          rm.room_number AS room_number
         FROM expenses e
         LEFT JOIN buildings b ON b.id = e.building_id
+        LEFT JOIN rooms rm ON rm.id = e.room_id
         WHERE e.expense_date BETWEEN $1::date AND $2::date
           AND COALESCE(e.expense_status, 'pending') IS DISTINCT FROM 'cancelled'
           AND ${OPERATING_EXPENSE}
@@ -692,6 +694,7 @@ export async function getApartmentRecords(params: {
     category: string;
     building_id: string | null;
     building_name: string | null;
+    room_number: string | null;
   }>).map((row) => ({
     id: String(row.id),
     date: excelDay(row.expense_date) || isoDate(row.expense_date) || '',
@@ -701,6 +704,7 @@ export async function getApartmentRecords(params: {
     categoryLabel: formatReportCategoryLabel(String(row.category || 'other')),
     buildingId: row.building_id ? String(row.building_id) : null,
     buildingName: row.building_name ? shortBuildingName(String(row.building_name)) : null,
+    unit: row.room_number ? String(row.room_number).trim() || null : null,
   }));
 
   const unitsByBuilding = new Map<string, ApartmentUnitBlock[]>();

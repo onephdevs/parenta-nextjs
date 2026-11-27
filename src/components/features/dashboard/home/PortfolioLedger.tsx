@@ -14,6 +14,7 @@ import {
   ArrowRight,
   Users,
   Receipt,
+  Flame,
   ChevronRight,
   ChevronDown,
   ChevronUp,
@@ -55,6 +56,7 @@ function expenseIcon(key: string): LucideIcon {
   if (key === 'water') return Droplet;
   if (key === 'staff_salary' || key === 'food_allowance') return Users;
   if (key === 'maintenance' || key === 'repair' || key === 'cleaning' || key === 'upgrade') return Home;
+  if (key === 'gas') return Flame;
   if (key === 'refund' || key === 'garbage_collection') return Receipt;
   return Building2;
 }

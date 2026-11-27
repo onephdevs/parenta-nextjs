@@ -8,7 +8,7 @@
 **When:** Start of the billing period, before you collect rent. One invoice per tenant you expect to pay. To bill everyone at once, see **Generate all rent invoices for the month**.
 
 ## Steps
-1. Sidebar **Payments** → **Invoices** (`/admin/financial/invoices`). Click **Create Invoice**.
+1. Not in the sidebar. Open **Payments** → **Invoices** (`/admin/financial/invoices`). Click **Create Invoice**.
 2. **Tenant & Room:** **Tenant**, then **Room**. **Billing Period:** **Due Date** (required). Optional: **Billing Period Start**, **Billing Period End**.
 3. **Invoice Items:** **Description**, **Type** (**Rent**, **Utilities**, **Fees**, **Deposit**, **Other**), **Quantity**, **Unit Price**. Click **Create Invoice**.
 

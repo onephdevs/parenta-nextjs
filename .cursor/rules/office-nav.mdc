@@ -1,0 +1,29 @@
+---
+description: Office sidebar the client confirmed after the 24 Nov 2026 demo
+alwaysApply: true
+---
+
+# Office navigation
+
+The admin sidebar is the office’s working set. Do not put hidden items back into `AdminSidebar` unless the client asks.
+
+## Shown, in this order
+
+1. Dashboard (`/admin`)
+2. Inquiry (`/admin/tenants/inquiries`) — this replaced the Tasks item. Inquiry must not also highlight Tenants.
+3. Apartment records (`/admin/reports/apartment-records`) — its own item. It is not under Payments.
+4. Separator
+5. Properties (`/admin/properties`)
+6. Tenants (`/admin/tenants`)
+7. Separator
+8. Maintenance (`/admin/maintenance`)
+9. Users (`/admin/users`)
+10. Activity (`/admin/activity`)
+
+## Hidden from the sidebar
+
+Pages stay reachable by URL. They are not deleted.
+
+Leasing, Documents, Payments, Bills & Expenses, Utilities, Assets, Reports, Tasks (`/admin/tasks`), Feedback (`/admin/survey`), Knowledge base (`/admin/knowledge-base`).
+
+When a guide says how to open a hidden page, give the URL. Do not tell the office to click a sidebar item that is hidden.
