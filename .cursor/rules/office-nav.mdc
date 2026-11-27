@@ -11,7 +11,7 @@ The admin sidebar is the office’s working set. Do not put hidden items back in
 
 1. Dashboard (`/admin`)
 2. Inquiry (`/admin/tenants/inquiries`) — this replaced the Tasks item. Inquiry must not also highlight Tenants.
-3. Apartment records (`/admin/reports/apartment-records`) — its own item. It is not under Payments.
+3. Apartment records (`/admin/reports/apartment-records`) — its own item. It is not under Payments. Its breadcrumb is Admin → Apartment records, not Admin → Reports → Apartment records. Inquiry’s breadcrumb is Admin → Inquiry.
 4. Separator
 5. Properties (`/admin/properties`)
 6. Tenants (`/admin/tenants`)

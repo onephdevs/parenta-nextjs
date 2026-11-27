@@ -9,6 +9,7 @@ import AdminSidebar from './AdminSidebar';
 import GlobalSearchModal from '@/components/features/search/GlobalSearchModal';
 import { NotificationBell } from '@/components/features/notifications/NotificationBell';
 import { AdminBackButton } from '@/components/layout/AdminBackButton';
+import { buildAdminBreadcrumbs } from '@/lib/admin-breadcrumbs';
 import { sanitizeReturnTo } from '@/lib/navigation';
 import { Search, Settings, Menu, X, ChevronRight } from 'lucide-react';
 
@@ -17,33 +18,6 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 interface AdminLayoutClientProps {
   children: React.ReactNode;
   session: Session;
-}
-
-function defaultUuidLabel(parent: string | undefined): string {
-  switch (parent) {
-    case 'leasing':
-      return 'Lease';
-    case 'lease-templates':
-      return 'Template';
-    case 'lease-management':
-      return 'Lease';
-    case 'tenants':
-      return 'Tenant';
-    case 'buildings':
-      return 'Building';
-    case 'rooms':
-      return 'Room';
-    case 'invoices':
-      return 'Invoice';
-    case 'payments':
-      return 'Payment';
-    case 'expenses':
-      return 'Expense';
-    case 'utility-bills':
-      return 'Utility bill';
-    default:
-      return 'Details';
-  }
 }
 
 export default function AdminLayoutClient({ children, session }: AdminLayoutClientProps) {
@@ -184,23 +158,7 @@ export default function AdminLayoutClient({ children, session }: AdminLayoutClie
     };
   }, [pathname]);
 
-  const getBreadcrumbs = () => {
-    const paths = pathname.split('/').filter(Boolean);
-    return paths.map((path, index) => {
-      const href = '/' + paths.slice(0, index + 1).join('/');
-      const parent = paths[index - 1];
-      const isUuid = UUID_REGEX.test(path);
-      const override = breadcrumbLabelOverrides[href];
-      const label =
-        override ??
-        (isUuid
-          ? defaultUuidLabel(parent)
-          : path.charAt(0).toUpperCase() + path.slice(1).replace(/-/g, ' '));
-      return { href, label, isCurrent: index === paths.length - 1 };
-    });
-  };
-
-  const breadcrumbs = getBreadcrumbs();
+  const breadcrumbs = buildAdminBreadcrumbs(pathname, breadcrumbLabelOverrides);
 
   return (
     <div className="flex h-screen bg-gray-50 print:block print:h-auto print:overflow-visible">
