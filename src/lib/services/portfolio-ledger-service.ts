@@ -6,6 +6,12 @@
 import pool from '@/lib/db';
 import { EFFECTIVE_DUE_SQL } from '@/lib/billing/invoice-due';
 import { formatReportCategoryLabel } from '@/lib/constants/bills-expenses';
+import {
+  cashAllowanceExpenseSql,
+  expenseLiveSql,
+  operatingExpenseSql,
+  utilityBillLiveSql,
+} from '@/lib/services/period-money-rules';
 import type {
   ExpenseCategoryRow,
   LedgerAlert,
@@ -34,8 +40,10 @@ export type {
 const PAID = `p.payment_status IN ('paid', 'completed', 'confirmed')`;
 const OPEN_INVOICE = `i.invoice_status IN ('sent', 'partial', 'overdue')`;
 /** Operating expenses only — cash allowance / owner draws are a separate waterfall line */
-const OPERATING_EXPENSE = `COALESCE(e.category, 'other') NOT IN ('cash_allowance', 'owner_draw')`;
-const CASH_ALLOWANCE_EXPENSE = `COALESCE(e.category, 'other') IN ('cash_allowance', 'owner_draw')`;
+const OPERATING_EXPENSE = operatingExpenseSql('e');
+const CASH_ALLOWANCE_EXPENSE = cashAllowanceExpenseSql('e');
+const EXPENSE_LIVE = expenseLiveSql('e');
+const UTILITY_BILL_LIVE = utilityBillLiveSql('ub');
 /** Excel Total Collection = all paid cash (rent, advance, utility, deposit); cheques are added later */
 const COLLECTION_PAYMENT = `
   ${PAID}
@@ -327,7 +335,7 @@ export async function getPortfolioLedger(params: {
       SELECT COALESCE(SUM(e.amount), 0) AS total
       FROM expenses e
       WHERE e.expense_date BETWEEN $1 AND $2
-        AND COALESCE(e.expense_status, 'pending') IS DISTINCT FROM 'cancelled'
+        AND ${EXPENSE_LIVE}
         AND ${OPERATING_EXPENSE}
         ${buildingClause('e')}
       `,
@@ -338,7 +346,7 @@ export async function getPortfolioLedger(params: {
       SELECT COALESCE(e.category, 'other') AS category, COALESCE(SUM(e.amount), 0) AS amount
       FROM expenses e
       WHERE e.expense_date BETWEEN $1 AND $2
-        AND COALESCE(e.expense_status, 'pending') IS DISTINCT FROM 'cancelled'
+        AND ${EXPENSE_LIVE}
         AND ${OPERATING_EXPENSE}
         ${buildingClause('e')}
       GROUP BY 1
@@ -361,7 +369,7 @@ export async function getPortfolioLedger(params: {
         AND LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity', 'water')
         AND ub.billing_period_start <= $2::date
         AND ub.billing_period_end >= $1::date
-        AND COALESCE(ub.bill_status, 'pending') IS DISTINCT FROM 'cancelled'
+        AND ${UTILITY_BILL_LIVE}
         ${buildingClause('ub')}
       GROUP BY 1
       `,
@@ -381,7 +389,7 @@ export async function getPortfolioLedger(params: {
           SELECT COALESCE(SUM(e.amount), 0)
           FROM expenses e
           WHERE e.expense_date BETWEEN $1 AND $2
-            AND COALESCE(e.expense_status, 'pending') IS DISTINCT FROM 'cancelled'
+            AND ${EXPENSE_LIVE}
             AND ${OPERATING_EXPENSE}
             ${buildingClause('e')}
         ) AS expenses,
@@ -389,7 +397,7 @@ export async function getPortfolioLedger(params: {
           SELECT COALESCE(SUM(e.amount), 0)
           FROM expenses e
           WHERE e.expense_date BETWEEN $1 AND $2
-            AND COALESCE(e.expense_status, 'pending') IS DISTINCT FROM 'cancelled'
+            AND ${EXPENSE_LIVE}
             AND ${CASH_ALLOWANCE_EXPENSE}
             ${buildingClause('e')}
         ) AS cash_allowance,
@@ -538,7 +546,7 @@ export async function getPortfolioLedger(params: {
         AND LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity', 'water')
         AND ub.billing_period_start <= $2::date
         AND ub.billing_period_end >= $1::date
-        AND COALESCE(ub.bill_status, 'pending') IS DISTINCT FROM 'cancelled'
+        AND ${UTILITY_BILL_LIVE}
         AND COALESCE(b.is_active, true)
         ${buildingClause('ub')}
       GROUP BY b.id, b.name, 3

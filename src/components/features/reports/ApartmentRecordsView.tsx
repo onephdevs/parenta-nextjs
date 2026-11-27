@@ -1548,10 +1548,15 @@ function ExpensePanel({
           {unique.map((item) => (
             <WorkItemRow
               key={item.id}
-              href={`/admin/financial/expenses/${item.id}`}
+              href={item.source && item.source !== 'expense' ? undefined : `/admin/financial/expenses/${item.id}`}
               title={item.description}
               subtitle={
-                [showBuilding ? item.buildingName : null, item.unit ? `Unit ${item.unit}` : null]
+                [
+                  showBuilding ? item.buildingName : null,
+                  item.unit ? `Unit ${item.unit}` : null,
+                  item.source === 'utility_bill' ? 'Utility bill' : null,
+                  item.source === 'unit_utility' ? 'From unit readings' : null,
+                ]
                   .filter(Boolean)
                   .join(' · ') || null
               }
@@ -1580,17 +1585,19 @@ function ExpensePanel({
                 </>
               }
               actions={
-                <IconButton
-                  label={`Delete ${item.description}`}
-                  variant="danger"
-                  size="sm"
-                  className="print:hidden"
-                  isDisabled={deletingId === item.id}
-                  isLoading={deletingId === item.id}
-                  onClick={() => onDelete(item)}
-                >
-                  <Trash2 className="h-4 w-4" />
-                </IconButton>
+                item.source && item.source !== 'expense' ? undefined : (
+                  <IconButton
+                    label={`Delete ${item.description}`}
+                    variant="danger"
+                    size="sm"
+                    className="print:hidden"
+                    isDisabled={deletingId === item.id}
+                    isLoading={deletingId === item.id}
+                    onClick={() => onDelete(item)}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </IconButton>
+                )
               }
               dotTone={expenseCategoryTone(item.category)}
             />

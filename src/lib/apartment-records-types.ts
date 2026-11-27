@@ -67,6 +67,12 @@ export interface ApartmentExpenseItem {
   buildingName: string | null;
   /** Room/unit number when the expense was entered against one unit */
   unit: string | null;
+  /**
+   * `expense` rows can be edited and deleted. Other rows are read-only and listed for totals only:
+   * `utility_bill` is an unmetered building bill; `unit_utility` is the electric or water total of
+   * all units in a building for the period.
+   */
+  source?: 'expense' | 'utility_bill' | 'unit_utility';
 }
 
 export interface ApartmentBuildingSheet {

@@ -1,5 +1,10 @@
 import pool from '@/lib/db';
 import {
+  expenseLiveSql,
+  operatingExpenseSql,
+  utilityBillLiveSql,
+} from '@/lib/services/period-money-rules';
+import {
   REPORT_CATEGORY_LABELS,
   REPORT_CATEGORY_ORDER,
   ReportCategory,
@@ -92,6 +97,7 @@ export async function generateBillsExpensesReport(
     // --- Utility bills (exclude child allocation slices to avoid double-counting) ---
     const utilConditions = [
       'ub.parent_bill_id IS NULL',
+      utilityBillLiveSql('ub'),
       'ub.billing_period_start <= $2',
       'ub.billing_period_end >= $1',
       `ub.utility_type IN ('electricity', 'water', 'electric')`,
@@ -127,7 +133,12 @@ export async function generateBillsExpensesReport(
     const utilResult = await client.query(utilQuery, utilValues);
 
     // --- Expenses ---
-    const expConditions = ['e.expense_date BETWEEN $1 AND $2'];
+    // Same expense rules as the apartment records and Admin Home totals (period-money-rules.ts)
+    const expConditions = [
+      'e.expense_date BETWEEN $1 AND $2',
+      expenseLiveSql('e'),
+      operatingExpenseSql('e'),
+    ];
     const expValues: unknown[] = [startDate, endDate];
     if (filters.buildingId) {
       expValues.push(filters.buildingId);

@@ -7,6 +7,12 @@ import pool from '@/lib/db';
 import { resolveRentDueDay } from '@/lib/billing/billing-cycle';
 import { dueDateForBillingMonth } from '@/lib/billing/invoice-due';
 import { formatReportCategoryLabel } from '@/lib/constants/bills-expenses';
+import {
+  cashAllowanceExpenseSql,
+  expenseLiveSql,
+  operatingExpenseSql,
+  utilityBillLiveSql,
+} from '@/lib/services/period-money-rules';
 import { PAYMENT_IS_REVENUE_UNIT } from '@/lib/sql/revenue-unit-filter';
 import {
   manilaMonthRange,
@@ -25,8 +31,10 @@ import type {
 } from '@/lib/apartment-records-types';
 
 const PAID = `p.payment_status IN ('paid', 'completed', 'confirmed')`;
-const OPERATING_EXPENSE = `COALESCE(e.category, 'other') NOT IN ('cash_allowance', 'owner_draw')`;
-const CASH_ALLOWANCE_EXPENSE = `COALESCE(e.category, 'other') IN ('cash_allowance', 'owner_draw')`;
+const OPERATING_EXPENSE = operatingExpenseSql('e');
+const CASH_ALLOWANCE_EXPENSE = cashAllowanceExpenseSql('e');
+const EXPENSE_LIVE = expenseLiveSql('e');
+const UTILITY_BILL_LIVE = utilityBillLiveSql('ub');
 const COLLECTION_PAYMENT = `
   ${PAID}
   AND LOWER(COALESCE(p.payment_method, 'cash')) NOT IN ('cheque', 'check')
@@ -456,7 +464,7 @@ export async function getApartmentRecords(params: {
   const buildingId = params.buildingId || null;
   const base = [startDate, endDate, buildingId] as unknown[];
 
-  const [buildingsRes, roomsRes, paymentsRes, utilitiesRes, expensesRes, waterfallRes, collectionByBldgRes, earliestRes] =
+  const [buildingsRes, roomsRes, paymentsRes, utilitiesRes, expensesRes, waterfallRes, collectionByBldgRes, earliestRes, unmeteredRes] =
     await Promise.all([
       pool.query(
         `
@@ -571,7 +579,7 @@ export async function getApartmentRecords(params: {
           AND LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity', 'water')
           AND ub.billing_period_start <= $2::date
           AND ub.billing_period_end >= $1::date
-          AND COALESCE(ub.bill_status, 'pending') IS DISTINCT FROM 'cancelled'
+          AND ${UTILITY_BILL_LIVE}
           AND ($3::uuid IS NULL OR COALESCE(ub.building_id, r.building_id) = $3)
         `,
         base
@@ -591,7 +599,7 @@ export async function getApartmentRecords(params: {
         LEFT JOIN buildings b ON b.id = e.building_id
         LEFT JOIN rooms rm ON rm.id = e.room_id
         WHERE e.expense_date BETWEEN $1::date AND $2::date
-          AND COALESCE(e.expense_status, 'pending') IS DISTINCT FROM 'cancelled'
+          AND ${EXPENSE_LIVE}
           AND ${OPERATING_EXPENSE}
           AND ($3::uuid IS NULL OR e.building_id = $3)
         ORDER BY e.expense_date, e.description
@@ -612,7 +620,7 @@ export async function getApartmentRecords(params: {
             SELECT COALESCE(SUM(e.amount), 0)
             FROM expenses e
             WHERE e.expense_date BETWEEN $1 AND $2
-              AND COALESCE(e.expense_status, 'pending') IS DISTINCT FROM 'cancelled'
+              AND ${EXPENSE_LIVE}
               AND ${OPERATING_EXPENSE}
               AND ($3::uuid IS NULL OR e.building_id = $3)
           ) AS expenses,
@@ -620,7 +628,7 @@ export async function getApartmentRecords(params: {
             SELECT COALESCE(SUM(e.amount), 0)
             FROM expenses e
             WHERE e.expense_date BETWEEN $1 AND $2
-              AND COALESCE(e.expense_status, 'pending') IS DISTINCT FROM 'cancelled'
+              AND ${EXPENSE_LIVE}
               AND ${CASH_ALLOWANCE_EXPENSE}
               AND ($3::uuid IS NULL OR e.building_id = $3)
           ) AS cash_allowance,
@@ -665,6 +673,34 @@ export async function getApartmentRecords(params: {
         )::date AS min_date
         `
       ),
+      // Unmetered building-level utility bills (not split to a unit). They are not in `expenses`,
+      // so they are added here; the same definition is used on the Admin Home ledger.
+      pool.query(
+        `
+        SELECT
+          ub.id,
+          ub.building_id,
+          b.name AS building_name,
+          CASE
+            WHEN LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity') THEN 'electricity'
+            ELSE 'water'
+          END AS category,
+          ub.amount,
+          ub.billing_period_start,
+          ub.due_date
+        FROM utility_bills ub
+        LEFT JOIN buildings b ON b.id = ub.building_id
+        WHERE ub.parent_bill_id IS NULL
+          AND ub.room_id IS NULL
+          AND LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity', 'water')
+          AND ub.billing_period_start <= $2::date
+          AND ub.billing_period_end >= $1::date
+          AND ${UTILITY_BILL_LIVE}
+          AND ($3::uuid IS NULL OR ub.building_id = $3)
+        ORDER BY ub.billing_period_start, ub.id
+        `,
+        base
+      ),
     ]);
 
   const rooms = roomsRes.rows as RoomRow[];
@@ -686,7 +722,7 @@ export async function getApartmentRecords(params: {
     else if (type === 'water') waterByRoom.set(roomId, row);
   }
 
-  const expenseItems: ApartmentExpenseItem[] = (expensesRes.rows as Array<{
+  const operatingExpenseItems: ApartmentExpenseItem[] = (expensesRes.rows as Array<{
     id: string;
     expense_date: unknown;
     description: string;
@@ -705,7 +741,44 @@ export async function getApartmentRecords(params: {
     buildingId: row.building_id ? String(row.building_id) : null,
     buildingName: row.building_name ? shortBuildingName(String(row.building_name)) : null,
     unit: row.room_number ? String(row.room_number).trim() || null : null,
+    source: 'expense',
   }));
+
+  const unmeteredItems: ApartmentExpenseItem[] = (unmeteredRes.rows as Array<{
+    id: string;
+    building_id: string | null;
+    building_name: string | null;
+    category: string;
+    amount: unknown;
+    billing_period_start: unknown;
+    due_date: unknown;
+  }>).map((row) => {
+    const isElectric = row.category === 'electricity';
+    return {
+      id: `util-${String(row.id)}`,
+      date:
+        excelDay(row.due_date) ||
+        isoDate(row.due_date) ||
+        excelDay(row.billing_period_start) ||
+        isoDate(row.billing_period_start) ||
+        '',
+      description: isElectric ? 'Building electric bill' : 'Building water bill',
+      amount: num(row.amount),
+      category: row.category,
+      categoryLabel: isElectric ? 'Utilities — electricity' : 'Utilities — water',
+      buildingId: row.building_id ? String(row.building_id) : null,
+      buildingName: row.building_name ? shortBuildingName(String(row.building_name)) : null,
+      unit: null,
+      source: 'utility_bill',
+    };
+  });
+  const unmeteredTotal = num(unmeteredItems.reduce((s, item) => s + item.amount, 0));
+
+  // Operating expenses from `expenses` plus unmetered building utility bills, so the list
+  // adds up to the "Less expenses" total on the summary.
+  let expenseItems: ApartmentExpenseItem[] = [...operatingExpenseItems, ...unmeteredItems].sort(
+    (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)
+  );
 
   const unitsByBuilding = new Map<string, ApartmentUnitBlock[]>();
   for (const room of rooms) {
@@ -723,6 +796,46 @@ export async function getApartmentRecords(params: {
     list.push(unit);
     unitsByBuilding.set(buildingIdKey, list);
   }
+
+  // Electric and water entered per unit, added up for all units in each building. These are the
+  // same amounts shown on each unit line, so the right-side Expenses show Electricity and Water.
+  const buildingNameById = new Map(
+    (buildingsRes.rows as Array<{ id: string; name: string }>).map((row) => [String(row.id), String(row.name)])
+  );
+  const unitUtilityItems: ApartmentExpenseItem[] = [];
+  for (const [bldgId, units] of unitsByBuilding) {
+    const electricSum = num(
+      units.reduce((s, u) => s + u.lines.reduce((ls, line) => ls + (line.electric || 0), 0), 0)
+    );
+    const waterSum = num(
+      units.reduce((s, u) => s + u.lines.reduce((ls, line) => ls + (line.water || 0), 0), 0)
+    );
+    const bldgName = buildingNameById.get(bldgId);
+    const shortName = bldgName ? shortBuildingName(bldgName) : null;
+    const rollups: Array<{ category: 'electricity' | 'water'; amount: number }> = [
+      { category: 'electricity', amount: electricSum },
+      { category: 'water', amount: waterSum },
+    ];
+    for (const { category, amount } of rollups) {
+      if (amount <= 0) continue;
+      unitUtilityItems.push({
+        id: `unit-util-${bldgId}-${category}`,
+        date: endDate,
+        description: category === 'electricity' ? 'Electricity — all units' : 'Water — all units',
+        amount,
+        category,
+        categoryLabel: category === 'electricity' ? 'Utilities — electricity' : 'Utilities — water',
+        buildingId: bldgId,
+        buildingName: shortName,
+        unit: null,
+        source: 'unit_utility',
+      });
+    }
+  }
+  const unitUtilityTotal = num(unitUtilityItems.reduce((s, item) => s + item.amount, 0));
+  expenseItems = [...expenseItems, ...unitUtilityItems].sort(
+    (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)
+  );
 
   const collectionByBuilding = new Map<string, number>();
   for (const row of collectionByBldgRes.rows as Array<{ building_id: string | null; total: unknown }>) {
@@ -784,7 +897,7 @@ export async function getApartmentRecords(params: {
 
   const wf = waterfallRes.rows[0] || {};
   const collection = num(wf.collection);
-  const expensesTotal = num(wf.expenses);
+  const expensesTotal = num(num(wf.expenses) + unmeteredTotal + unitUtilityTotal);
   const cashAllowance = num(wf.cash_allowance);
   const cheque = num(wf.cheque);
   const electricTotal = num(sheets.reduce((s, sh) => s + sh.electricTotal, 0));
@@ -941,7 +1054,7 @@ export async function bulkUpsertApartmentUtilities(params: {
       AND LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity', 'water')
       AND ub.billing_period_start <= $3::date
       AND ub.billing_period_end >= $2::date
-      AND COALESCE(ub.bill_status, 'pending') IS DISTINCT FROM 'cancelled'
+      AND ${UTILITY_BILL_LIVE}
     ORDER BY
       ub.room_id,
       CASE

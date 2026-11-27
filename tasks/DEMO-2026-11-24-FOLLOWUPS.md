@@ -76,6 +76,20 @@ Apartment records is its own item. It is no longer under Payments. Inquiry repla
 
 ### TASK-M01: One set of period totals across every screen (fix the mismatch)
 - Priority: 🔴 High · Effort: 4–6 h · Status: [ ] Backlog
+- Progress: on the apartment records page, the Expenses card and the Period summary now use the same server totals
+  (commit `df85d89`).
+- Progress (uncommitted): shared rules live in `src/lib/services/period-money-rules.ts`. Apartment records, Admin Home
+  ledger, Bills & Expenses report and the expense report in `reports-service.ts` now exclude cancelled rows and cash
+  allowance / owner draws.
+- Decided (uncommitted): unmetered building-level utility bills (not split to a unit) count in "Less expenses" on
+  apartment records, the same as the Admin Home ledger. They appear in the Expenses card as read-only "Utility bill"
+  rows (no edit or delete), so the rows add up to the total.
+- Decided (uncommitted): electric and water entered per unit are rolled up per building into two read-only rows on the
+  apartment records Expenses card, "Electricity — all units" and "Water — all units", and added to "Less expenses".
+  Admin Home ledger does not include these rows yet.
+- Decided (uncommitted): Bills & Expenses keeps counting every electric and water bill, including tenant-charged ones.
+- Not verified yet: the figures against real data (no database access here). Check the same month on Admin Home and
+  on apartment records after deploy.
 - Finding: expense filters differ between screens.
   - Apartment records, Admin Home ledger: exclude **cancelled** and exclude **cash allowance / owner draw**.
   - Bills & Expenses report (`bills-expenses-report.ts`): includes both. Utility bills there also include every status.
@@ -136,6 +150,21 @@ Apartment records is its own item. It is no longer under Payments. Inquiry repla
 ### TASK-H02: Apartment-records editing beyond electric/water
 - Priority: 🟡 Medium · Effort: 4–8 h · Blocked: need client to say what they want to edit
 - Today: Edit bulk covers electric and water only. Rent paid/unpaid and due date cannot be changed there.
+
+---
+
+## Backlog (parked, not for now)
+
+### TASK-B01: Update training recordings for the new apartment records and sidebar
+- Priority: 🟢 Low · Effort: 1–2 h · Status: [ ] Backlog · Parked by Adrian: focus stays on the apartment records page.
+- Why: `e2e/training-recordings/reports-module.spec.ts` still opens **Payments → Apartment records** (`openNav`, around
+  line 77). Apartment records is now a top-level sidebar item, so the recording will fail there. It also clicks
+  **Done** and the old building-tab flow.
+- Acceptance criteria:
+  - [ ] Recording opens Apartment records from the sidebar and follows the new All apartments / building buttons.
+  - [ ] Recording runs green against a local database.
+  - [ ] Matching guide `docs/training/apartment-records.md` checked against the recording.
+- Files: `e2e/training-recordings/reports-module.spec.ts`, `docs/training/apartment-records.md`
 
 ---
 

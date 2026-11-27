@@ -7,6 +7,10 @@ import pool from '@/lib/db';
 import { estimateLostRent } from '@/lib/occupancy/reconcile';
 import { previewLifetimeCollection } from '@/lib/services/collection-lifetime';
 import {
+  expenseLiveSql,
+  operatingExpenseSql,
+} from '@/lib/services/period-money-rules';
+import {
   formatPaymentNotesForPeople,
   formatPaymentNotesLabel,
 } from '@/lib/format-payment-notes';
@@ -646,6 +650,8 @@ export async function generateExpenseReport(
         COALESCE(AVG(amount), 0) as average_expense
       FROM expenses
       WHERE expense_date BETWEEN $1 AND $2
+        AND ${expenseLiveSql('expenses')}
+        AND ${operatingExpenseSql('expenses')}
     `, [startDate, endDate]);
     
     const summary = {
@@ -665,6 +671,8 @@ export async function generateExpenseReport(
         COUNT(*) as count
       FROM expenses
       WHERE expense_date BETWEEN $1 AND $2
+        AND ${expenseLiveSql('expenses')}
+        AND ${operatingExpenseSql('expenses')}
       GROUP BY category
       ORDER BY amount DESC
     `, [startDate, endDate]);
@@ -685,6 +693,8 @@ export async function generateExpenseReport(
         COUNT(*) as count
       FROM expenses
       WHERE expense_date BETWEEN $1 AND $2
+        AND ${expenseLiveSql('expenses')}
+        AND ${operatingExpenseSql('expenses')}
       GROUP BY DATE_TRUNC('month', expense_date), TO_CHAR(expense_date, 'Mon YYYY')
       ORDER BY month_date ASC
     `, [startDate, endDate]);
@@ -705,6 +715,8 @@ export async function generateExpenseReport(
       FROM buildings b
       LEFT JOIN expenses e ON e.building_id = b.id
         AND e.expense_date BETWEEN $1 AND $2
+        AND ${expenseLiveSql('e')}
+        AND ${operatingExpenseSql('e')}
       WHERE b.is_active = true
       GROUP BY b.id, b.name
       HAVING SUM(e.amount) > 0
@@ -728,6 +740,8 @@ export async function generateExpenseReport(
         expense_date
       FROM expenses
       WHERE expense_date BETWEEN $1 AND $2
+        AND ${expenseLiveSql('expenses')}
+        AND ${operatingExpenseSql('expenses')}
       ORDER BY amount DESC
       LIMIT 10
     `, [startDate, endDate]);
@@ -963,6 +977,8 @@ export async function generateExpenseReportByPeriod(
       FROM buildings b
       LEFT JOIN expenses e ON e.building_id = b.id
         AND e.expense_date BETWEEN $1 AND $2
+        AND ${expenseLiveSql('e')}
+        AND ${operatingExpenseSql('e')}
       WHERE b.is_active = true
       GROUP BY b.id, b.name
       HAVING SUM(e.amount) > 0
