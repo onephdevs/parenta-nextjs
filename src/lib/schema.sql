@@ -187,7 +187,7 @@ CREATE TABLE IF NOT EXISTS expenses (
   vendor_contact VARCHAR(255),
   payment_method VARCHAR(50) DEFAULT 'cash',
   receipt_url VARCHAR(500), -- URL to stored receipt
-  expense_status VARCHAR(20) DEFAULT 'pending' CHECK (expense_status IN ('pending', 'approved', 'paid', 'rejected')),
+  expense_status VARCHAR(20) DEFAULT 'pending' CHECK (expense_status IN ('pending', 'approved', 'paid', 'rejected', 'cancelled')),
   is_recurring BOOLEAN DEFAULT false,
   recurrence_interval VARCHAR(20), -- monthly, quarterly, yearly
   notes TEXT,

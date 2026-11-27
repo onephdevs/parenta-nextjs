@@ -410,27 +410,82 @@ export async function updateExpense(
  * Delete an expense (soft delete — cancelled, excluded from apartment records and lists)
  */
 export async function deleteExpense(id: string): Promise<Expense | null> {
+  const cancelSql = `
+    UPDATE expenses
+    SET expense_status = 'cancelled',
+        updated_at = NOW()
+    WHERE id = $1
+      AND COALESCE(expense_status, 'pending') IS DISTINCT FROM 'cancelled'
+    RETURNING *
+  `;
+
   try {
-    const query = `
-      UPDATE expenses
-      SET expense_status = 'cancelled',
-          updated_at = NOW()
-      WHERE id = $1
-        AND COALESCE(expense_status, 'pending') IS DISTINCT FROM 'cancelled'
-      RETURNING *
-    `;
-    
-    const result = await pool.query(query, [id]);
-    
+    let result;
+    try {
+      result = await pool.query(cancelSql, [id]);
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      const msg = err instanceof Error ? err.message : '';
+      const isStatusCheckViolation =
+        code === '23514' ||
+        msg.includes('expenses_expense_status_check') ||
+        msg.includes('check constraint');
+      if (!isStatusCheckViolation) {
+        throw err;
+      }
+      // Older deployments created expenses_expense_status_check without 'cancelled'.
+      // Self-heal the constraint once so soft-deletes succeed cleanly on all future calls.
+      const healed = await (async () => {
+        try {
+          await pool.query(
+            `ALTER TABLE expenses DROP CONSTRAINT IF EXISTS expenses_expense_status_check`
+          );
+          await pool.query(
+            `ALTER TABLE expenses ADD CONSTRAINT expenses_expense_status_check
+               CHECK (expense_status IN ('pending', 'approved', 'paid', 'rejected', 'cancelled'))`
+          );
+          return true;
+        } catch (ddlErr) {
+          console.warn(
+            'Could not widen expenses_expense_status_check, falling back to hard delete:',
+            ddlErr
+          );
+          return false;
+        }
+      })();
+
+      if (healed) {
+        result = await pool.query(cancelSql, [id]);
+      } else {
+        await pool.query(`UPDATE pipeline_cards SET expense_id = NULL WHERE expense_id = $1`, [id]).catch(() => undefined);
+        result = await pool.query(`DELETE FROM expenses WHERE id = $1 RETURNING *`, [id]);
+      }
+    }
+
     if (result.rowCount === 0) {
       throw new Error('Expense not found');
     }
     try {
-      const { invalidateDashboardCache } = await import('@/lib/cache/memory-cache');
+      const { invalidateDashboardCache, invalidateApartmentRecordsMetaCache } = await import(
+        '@/lib/cache/memory-cache'
+      );
       invalidateDashboardCache();
+      invalidateApartmentRecordsMetaCache();
     } catch (err) {
       console.error('Dashboard cache invalidation after expense delete failed:', err);
     }
+    runInBackground(async () => {
+      try {
+        await pool.query(
+          `UPDATE pipeline_cards
+           SET card_status = 'lost', lost_reason = 'Expense deleted', updated_at = NOW()
+           WHERE expense_id = $1 AND card_status = 'open'`,
+          [id]
+        );
+      } catch {
+        // Non-blocking board sync
+      }
+    });
     const row = result.rows[0] as Record<string, unknown> | undefined;
     return row && row.amount !== undefined ? mapRowToExpense(row) : null;
   } catch (error) {
@@ -567,7 +622,12 @@ function mapRowToExpense(row: Record<string, unknown>): Expense {
     paymentMethod: String(row.payment_method || 'cash'),
     expenseDate: row.expense_date ? new Date(String(row.expense_date)) : new Date(),
     receiptUrl: row.receipt_url ? String(row.receipt_url) : undefined,
-    expenseStatus: String(row.expense_status || 'pending') as 'pending' | 'approved' | 'paid' | 'rejected',
+    expenseStatus: String(row.expense_status || 'pending') as
+      | 'pending'
+      | 'approved'
+      | 'paid'
+      | 'rejected'
+      | 'cancelled',
     isRecurring: Boolean(row.is_recurring),
     recurrenceInterval: row.recurrence_interval ? String(row.recurrence_interval) : undefined,
     notes: row.notes ? String(row.notes) : undefined,

@@ -426,7 +426,7 @@ export interface Expense {
   vendorContact?: string;
   paymentMethod: string;
   receiptUrl?: string;
-  expenseStatus: 'pending' | 'approved' | 'paid' | 'rejected';
+  expenseStatus: 'pending' | 'approved' | 'paid' | 'rejected' | 'cancelled';
   isRecurring: boolean;
   recurrenceInterval?: string;
   notes?: string;
@@ -452,7 +452,7 @@ export interface DatabaseExpense {
   vendor_contact?: string;
   payment_method: string;
   receipt_url?: string;
-  expense_status: 'pending' | 'approved' | 'paid' | 'rejected';
+  expense_status: 'pending' | 'approved' | 'paid' | 'rejected' | 'cancelled';
   is_recurring: boolean;
   recurrence_interval?: string;
   notes?: string;

@@ -1974,10 +1974,13 @@ function ExpensePanel({
               </>
             }
           />
-          {unique.map((item) => (
+          {unique.map((item) => {
+            const isOptimisticPending = item.id.startsWith('optimistic-exp-');
+            const isReadOnlySource = Boolean(item.source && item.source !== 'expense');
+            return (
             <WorkItemRow
               key={item.id}
-              href={item.source && item.source !== 'expense' ? undefined : `/admin/financial/expenses/${item.id}`}
+              href={isReadOnlySource || isOptimisticPending ? undefined : `/admin/financial/expenses/${item.id}`}
               title={item.description}
               subtitle={
                 [
@@ -2014,13 +2017,13 @@ function ExpensePanel({
                 </>
               }
               actions={
-                item.source && item.source !== 'expense' ? undefined : (
+                isReadOnlySource ? undefined : (
                   <IconButton
                     label={`Delete ${item.description}`}
                     variant="danger"
                     size="sm"
                     className="print:hidden"
-                    isDisabled={deletingId === item.id}
+                    isDisabled={deletingId === item.id || isOptimisticPending}
                     isLoading={deletingId === item.id}
                     onClick={() => onDelete(item)}
                   >
@@ -2030,7 +2033,8 @@ function ExpensePanel({
               }
               dotTone={expenseCategoryTone(item.category)}
             />
-          ))}
+            );
+          })}
         </div>
       )}
       <div className="flex items-end justify-between gap-3 border-t-2 border-gray-900 bg-gray-50 px-3 py-3.5">
