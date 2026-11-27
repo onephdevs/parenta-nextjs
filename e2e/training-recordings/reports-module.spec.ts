@@ -84,13 +84,13 @@ test.describe('Reports module recordings', () => {
       await pause(page, 1000);
 
       // --- Choose apartment ---
-      await clickIfVisible(page.getByRole('button', { name: /^See all$/i }));
+      await clickIfVisible(page.getByRole('button', { name: /^All apartments$/i }));
       await pause(page, 800);
       await clickIfVisible(page.getByRole('button', { name: /^Balibago$/i }));
       await pause(page, 900);
       await clickIfVisible(page.getByRole('button', { name: /^Villasol$/i }));
       await pause(page, 900);
-      await clickIfVisible(page.getByRole('button', { name: /^See all$/i }));
+      await clickIfVisible(page.getByRole('button', { name: /^All apartments$/i }));
       await pause(page, 800);
       await clickByName(page, /^Balibago$/i);
       await pause(page, 800);

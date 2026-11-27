@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -23,10 +23,6 @@ import {
   IconButton,
   Input,
   Select,
-  Tab,
-  TabList,
-  TabPanel,
-  Tabs,
   TableCard,
   Textarea,
   WorkItemHeader,
@@ -54,20 +50,6 @@ function buildingTabOrder(name: string): number {
   if (upper.includes('BALIBAGO')) return 0;
   if (upper.includes('VILLASOL')) return 1;
   return 2;
-}
-
-function sheetPeriodSummary(sheet: ApartmentBuildingSheet) {
-  const netIncome = Math.round((sheet.collection - sheet.expenseTotal) * 100) / 100;
-  return {
-    collection: sheet.collection,
-    expenses: sheet.expenseTotal,
-    electricTotal: sheet.electricTotal,
-    waterTotal: sheet.waterTotal,
-    netIncome,
-    grandTotal: netIncome,
-    cashAllowance: 0,
-    cheque: 0,
-  };
 }
 
 interface ImportPreviewRow {
@@ -104,11 +86,31 @@ function unitRentAmount(unit: ApartmentUnitBlock): number | null {
   return null;
 }
 
-function rentStatusWord(status: ApartmentPayStatus): string {
-  if (status === 'vacant') return 'Vacant';
-  if (status === 'partial') return 'Partial';
-  if (status === 'unpaid') return 'Unpaid';
+function rentStatusWord(unit: ApartmentUnitBlock): string {
+  if (unit.payStatus === 'vacant') return 'Vacant';
+  if (unit.payStatus === 'newTenant') return 'New tenant';
+  if (unit.payStatus === 'unpaid') return 'Unpaid';
+  if (unit.payStatus === 'partial') {
+    const paid = unit.lines.find((line) => line.kind === 'rent')?.amountPaid ?? 0;
+    const balance = Math.round(Math.max(0, unit.monthlyRate - paid) * 100) / 100;
+    return balance > 0 ? `Owes ${formatCurrency(balance)}` : 'Partial';
+  }
   return 'Paid';
+}
+
+function rentStatusTone(status: ApartmentPayStatus): StatusTone {
+  switch (status) {
+    case 'unpaid':
+      return 'unpaid';
+    case 'partial':
+      return 'partial';
+    case 'vacant':
+      return 'muted';
+    case 'newTenant':
+      return 'new';
+    default:
+      return 'paid';
+  }
 }
 
 function unitDate(unit: ApartmentUnitBlock): { text: string; paid: boolean } | null {
@@ -154,7 +156,6 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
   const router = useRouter();
   const { showNotification } = useNotifications();
   const { confirm, dialog } = useAppDialog();
-  const [activeTab, setActiveTab] = useState<string>('');
   const [bulkMode, setBulkMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<Record<string, UtilityDraft>>({});
@@ -195,17 +196,6 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
     );
   }, [data.sheets]);
 
-  const showBuildingTabs = !data.buildingId && orderedSheets.length > 1;
-  const activeSheet =
-    orderedSheets.find((sheet) => sheet.buildingId === activeTab) || orderedSheets[0] || null;
-
-  useEffect(() => {
-    if (orderedSheets.length === 0) return;
-    if (!orderedSheets.some((sheet) => sheet.buildingId === activeTab)) {
-      setActiveTab(orderedSheets[0].buildingId);
-    }
-  }, [orderedSheets, activeTab]);
-
   useEffect(() => {
     setExpenseDate(data.defaultExpenseDate);
     setExpenseBuildingId(data.buildingId || '');
@@ -220,12 +210,44 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
     return sheet ? sheet.units : [];
   }, [data.buildingId, data.sheets, expenseBuildingId]);
 
-  const visibleUnits = useMemo(() => (activeSheet ? activeSheet.units : []), [activeSheet]);
+  const visibleUnits = useMemo(
+    () => orderedSheets.flatMap((sheet) => sheet.units),
+    [orderedSheets]
+  );
   const visibleIds = useMemo(() => visibleUnits.map((unit) => unit.roomId), [visibleUnits]);
   const unitsById = useMemo(
     () => new Map(visibleUnits.map((unit) => [unit.roomId, unit])),
     [visibleUnits]
   );
+
+  // Selected units whose typed readings differ from what is saved
+  const dirtyIds = useMemo(
+    () =>
+      selectedIds.filter((roomId) => {
+        const unit = unitsById.get(roomId);
+        const draft = drafts[roomId];
+        if (!unit || !draft) return false;
+        const saved = draftFromUnit(unit);
+        return draft.electric !== saved.electric || draft.water !== saved.water;
+      }),
+    [selectedIds, drafts, unitsById]
+  );
+
+  // Status line: how many units are in each state, and rent still owed
+  const statusSummary = useMemo(() => {
+    const counts = { paid: 0, partial: 0, unpaid: 0, vacant: 0, newTenant: 0 };
+    let rentDue = 0;
+    for (const unit of visibleUnits) {
+      counts[unit.payStatus] += 1;
+      if (unit.payStatus === 'unpaid') {
+        rentDue += unit.monthlyRate;
+      } else if (unit.payStatus === 'partial') {
+        const paid = unit.lines.find((line) => line.kind === 'rent')?.amountPaid ?? 0;
+        rentDue += Math.max(0, unit.monthlyRate - paid);
+      }
+    }
+    return { counts, rentDue: Math.round(rentDue * 100) / 100 };
+  }, [visibleUnits]);
 
   useEffect(() => {
     setSelectedIds((prev) => {
@@ -279,6 +301,20 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
     setSelectedIds([]);
     setDrafts({});
     setBillStatus('pending');
+  };
+
+  const leaveBulkMode = async () => {
+    if (dirtyIds.length > 0) {
+      const discard = await confirm({
+        title: 'Discard unsaved readings?',
+        message: `${dirtyIds.length} unit${dirtyIds.length === 1 ? ' has' : 's have'} electric or water amounts that are not saved yet. They will be lost if you leave now.`,
+        confirmText: 'Discard',
+        cancelText: 'Keep editing',
+        variant: 'danger',
+      });
+      if (!discard) return;
+    }
+    exitBulkMode();
   };
 
   const saveBulk = async () => {
@@ -565,10 +601,13 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
     }
   };
 
-  const s = showBuildingTabs && activeSheet ? sheetPeriodSummary(activeSheet) : data.summary;
-  const summaryLabel = showBuildingTabs && activeSheet
-    ? `${activeSheet.shortName} · ${data.periodLabel}`
-    : data.periodLabel;
+  // One source of truth for money: the same server totals feed the Expenses card and the summary
+  const s = data.summary;
+  const selectedBuildingName = data.buildingId
+    ? data.buildings.find((building) => building.id === data.buildingId)?.shortName ?? 'Apartment'
+    : 'All apartments';
+  const summaryLabel = `${selectedBuildingName} · ${data.periodShortLabel}`;
+  const showGrandTotalSeparately = s.grandTotal !== s.netIncome || s.cashAllowance !== 0 || s.cheque !== 0;
   const periodNeedsRecords =
     data.summary.collection === 0 &&
     data.summary.electricTotal === 0 &&
@@ -600,11 +639,15 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <div className="text-xs font-medium uppercase tracking-wide text-gray-500">Apartment</div>
-            <div className="mt-2 flex flex-wrap gap-2">
+            <div
+              role="group"
+              aria-label="Choose apartment"
+              className="mt-2 inline-flex flex-wrap gap-1 rounded-lg bg-gray-100 p-1"
+            >
               <BuildingChip
                 active={selectedBuilding === 'ALL'}
                 onClick={() => setQuery({ buildingId: 'ALL' })}
-                label="See all"
+                label="All apartments"
               />
               {data.buildings
                 .slice()
@@ -654,6 +697,10 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
         </div>
       </div>
 
+      {visibleUnits.length > 0 ? (
+        <StatusLine counts={statusSummary.counts} rentDue={statusSummary.rentDue} />
+      ) : null}
+
       {periodNeedsRecords ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 print:hidden">
           <p className="font-medium">No collection, utilities, or expenses in {data.periodShortLabel} yet.</p>
@@ -667,67 +714,34 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
 
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(280px,0.9fr)]">
         <div className="space-y-5">
+          <TenantListToolbar
+            bulkMode={bulkMode}
+            billStatus={billStatus}
+            saving={saving}
+            dirtyCount={dirtyIds.length}
+            onBillStatusChange={setBillStatus}
+            onToggleBulk={() => (bulkMode ? void leaveBulkMode() : setBulkMode(true))}
+            onImport={() => setImportOpen(true)}
+            onSave={() => void saveBulk()}
+          />
           {orderedSheets.length === 0 ? (
             <TableCard title="Tenants">
-              <p className="px-6 py-8 text-sm text-gray-500">No units in this view</p>
+              <p className="px-6 py-8 text-sm text-gray-500">No units in this apartment yet.</p>
             </TableCard>
-          ) : showBuildingTabs ? (
-            <Tabs value={activeSheet?.buildingId || orderedSheets[0].buildingId} onValueChange={setActiveTab}>
-              <TenantListToolbar
-                bulkMode={bulkMode}
-                billStatus={billStatus}
-                saving={saving}
-                onBillStatusChange={setBillStatus}
-                onToggleBulk={() => (bulkMode ? exitBulkMode() : setBulkMode(true))}
-                onImport={() => setImportOpen(true)}
-                onSave={() => void saveBulk()}
-              >
-                <TabList className="mb-0 border-b-0 px-1">
-                  {orderedSheets.map((sheet) => (
-                    <Tab key={sheet.buildingId} value={sheet.buildingId}>
-                      {sheet.shortName}
-                    </Tab>
-                  ))}
-                </TabList>
-              </TenantListToolbar>
-              {orderedSheets.map((sheet) => (
-                <TabPanel key={sheet.buildingId} value={sheet.buildingId} className="pt-4">
-                  <BuildingTenantList
-                    sheet={sheet}
-                    bulkMode={bulkMode}
-                    selectedIds={selectedIds}
-                    drafts={drafts}
-                    onToggleUnit={toggleUnit}
-                    onToggleSheet={() => toggleSheet(sheet.units)}
-                    onDraftChange={setDraftValue}
-                  />
-                </TabPanel>
-              ))}
-            </Tabs>
           ) : (
-            <div className="space-y-4">
-              <TenantListToolbar
+            orderedSheets.map((sheet) => (
+              <BuildingTenantList
+                key={sheet.buildingId}
+                sheet={sheet}
+                showTitle={orderedSheets.length > 1}
                 bulkMode={bulkMode}
-                billStatus={billStatus}
-                saving={saving}
-                onBillStatusChange={setBillStatus}
-                onToggleBulk={() => (bulkMode ? exitBulkMode() : setBulkMode(true))}
-                onImport={() => setImportOpen(true)}
-                onSave={() => void saveBulk()}
+                selectedIds={selectedIds}
+                drafts={drafts}
+                onToggleUnit={toggleUnit}
+                onToggleSheet={() => toggleSheet(sheet.units)}
+                onDraftChange={setDraftValue}
               />
-              {orderedSheets.map((sheet) => (
-                <BuildingTenantList
-                  key={sheet.buildingId}
-                  sheet={sheet}
-                  bulkMode={bulkMode}
-                  selectedIds={selectedIds}
-                  drafts={drafts}
-                  onToggleUnit={toggleUnit}
-                  onToggleSheet={() => toggleSheet(sheet.units)}
-                  onDraftChange={setDraftValue}
-                />
-              ))}
-            </div>
+            ))
           )}
         </div>
 
@@ -746,12 +760,18 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
             <SummaryRow label="Electric" value={s.electricTotal} variant="note" />
             <SummaryRow label="Water" value={s.waterTotal} variant="note" />
             <SummaryRow label="Less expenses" value={s.expenses} variant="deduct" />
-            <SummaryRow label="Net income" value={s.netIncome} variant="subtotal" />
-            {s.cashAllowance !== 0 && (
-              <SummaryRow label="Ima cash allowance" value={s.cashAllowance} variant="deduct" />
+            {showGrandTotalSeparately ? (
+              <>
+                <SummaryRow label="Net income" value={s.netIncome} variant="subtotal" />
+                {s.cashAllowance !== 0 && (
+                  <SummaryRow label="Cash allowance" value={s.cashAllowance} variant="deduct" />
+                )}
+                {s.cheque !== 0 && <SummaryRow label="Cheque" value={s.cheque} />}
+                <SummaryRow label="Grand total" value={s.grandTotal} variant="total" />
+              </>
+            ) : (
+              <SummaryRow label="Net income" value={s.netIncome} variant="total" />
             )}
-            {s.cheque !== 0 && <SummaryRow label="Hardware / cheque" value={s.cheque} />}
-            <SummaryRow label="Grand total" value={s.grandTotal} variant="total" />
           </TableCard>
         </aside>
       </div>
@@ -904,7 +924,7 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
               <li>Rent: one invoice per occupied unit for this month, skipped if it already exists</li>
               <li>Electric and water: Import CSV or Edit bulk after the period opens</li>
               <li>Expenses: Add expense on the right-hand list</li>
-              <li>Rent cash: still recorded with Collect rent</li>
+              <li>Rent payments: open a tenant&apos;s unit row to record them</li>
             </ul>
           </div>
         ) : (
@@ -1021,75 +1041,111 @@ function TenantListToolbar({
   bulkMode,
   billStatus,
   saving,
+  dirtyCount,
   onBillStatusChange,
   onToggleBulk,
   onImport,
   onSave,
-  children,
 }: {
   bulkMode: boolean;
   billStatus: 'pending' | 'paid';
   saving: boolean;
+  dirtyCount: number;
   onBillStatusChange: (status: 'pending' | 'paid') => void;
   onToggleBulk: () => void;
   onImport: () => void;
   onSave: () => void;
-  children?: ReactNode;
 }) {
+  const saveLabel =
+    dirtyCount > 0 ? `Save ${dirtyCount} unit${dirtyCount === 1 ? '' : 's'}` : 'Save utilities';
   return (
-    <div className="print:hidden">
-      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-gray-200">
-        <div className="min-w-0 flex-1">{children}</div>
-        <div className="mb-2 flex shrink-0 flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            leftIcon={<Upload className="h-4 w-4" />}
-            onClick={onImport}
-          >
-            Import CSV
-          </Button>
-          {bulkMode ? (
-            <>
-              <Select
-                size="sm"
-                value={billStatus}
-                onChange={(event) =>
-                  onBillStatusChange(event.target.value === 'paid' ? 'paid' : 'pending')
-                }
-                className="w-28"
-                aria-label="Bill status"
-              >
-                <option value="pending">Unpaid</option>
-                <option value="paid">Paid</option>
-              </Select>
-              <Button
-                type="button"
-                size="sm"
-                leftIcon={<Zap className="h-4 w-4" />}
-                onClick={onSave}
-                isLoading={saving}
-              >
-                Save utilities
-              </Button>
-            </>
-          ) : null}
-          <Button
-            type="button"
-            variant={bulkMode ? 'outline' : 'primary'}
-            size="sm"
-            leftIcon={<Pencil className="h-4 w-4" />}
-            onClick={onToggleBulk}
-          >
-            {bulkMode ? 'Done' : 'Edit bulk'}
-          </Button>
-        </div>
+    <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+      <p className="min-w-0 flex-1 text-sm text-gray-600">
+        {bulkMode
+          ? 'Tick units, then type electric and water. Type 0 to remove a bill.'
+          : 'Rent, electric and water for each unit this cycle.'}
+      </p>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          leftIcon={<Upload className="h-4 w-4" />}
+          onClick={onImport}
+        >
+          Import CSV
+        </Button>
+        {bulkMode ? (
+          <>
+            <Select
+              size="sm"
+              value={billStatus}
+              onChange={(event) =>
+                onBillStatusChange(event.target.value === 'paid' ? 'paid' : 'pending')
+              }
+              className="w-28"
+              aria-label="Bill status for selected units"
+            >
+              <option value="pending">Unpaid</option>
+              <option value="paid">Paid</option>
+            </Select>
+            <Button
+              type="button"
+              size="sm"
+              leftIcon={<Zap className="h-4 w-4" />}
+              onClick={onSave}
+              isLoading={saving}
+              disabled={dirtyCount === 0}
+            >
+              {saveLabel}
+            </Button>
+          </>
+        ) : null}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          leftIcon={<Pencil className="h-4 w-4" />}
+          onClick={onToggleBulk}
+        >
+          {bulkMode ? (dirtyCount > 0 ? 'Discard changes' : 'Done') : 'Edit bulk'}
+        </Button>
       </div>
-      {bulkMode ? (
-        <p className="pt-2 text-sm text-gray-600">
-          Tick units on the left. Electric and water become amount fields. Type 0 to remove a bill.
-        </p>
+    </div>
+  );
+}
+
+/** One line that answers "who still owes me?" before anyone reads the table. */
+function StatusLine({
+  counts,
+  rentDue,
+}: {
+  counts: Record<ApartmentPayStatus, number>;
+  rentDue: number;
+}) {
+  const items: Array<{ key: string; dot: string; label: string; emphasis: boolean }> = [
+    { key: 'unpaid', dot: 'bg-rose-500', label: `${counts.unpaid} unpaid`, emphasis: counts.unpaid > 0 },
+    { key: 'partial', dot: 'bg-amber-500', label: `${counts.partial} partial`, emphasis: counts.partial > 0 },
+    { key: 'paid', dot: 'bg-emerald-600', label: `${counts.paid} paid`, emphasis: false },
+    ...(counts.newTenant > 0
+      ? [{ key: 'new', dot: 'bg-sky-500', label: `${counts.newTenant} new`, emphasis: false }]
+      : []),
+    { key: 'vacant', dot: 'bg-gray-400', label: `${counts.vacant} vacant`, emphasis: false },
+  ];
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-700 print:hidden">
+      {items.map((item) => (
+        <span key={item.key} className="flex items-center gap-2">
+          <span aria-hidden="true" className={`h-2 w-2 rounded-full ${item.dot}`} />
+          <span className={item.emphasis ? 'font-semibold text-gray-900' : undefined}>{item.label}</span>
+        </span>
+      ))}
+      {rentDue > 0 ? (
+        <span className="ml-auto text-gray-600">
+          <span className="font-semibold tabular-nums text-gray-900">{formatCurrency(rentDue)}</span> rent
+          still due this cycle
+        </span>
       ) : null}
     </div>
   );
@@ -1107,11 +1163,12 @@ function BuildingChip({
   return (
     <button
       type="button"
+      aria-pressed={active}
       onClick={onClick}
-      className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
+      className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-1 ${
         active
-          ? 'bg-gray-900 text-white'
-          : 'border border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+          ? 'bg-white text-gray-900 shadow-sm'
+          : 'text-gray-600 hover:text-gray-900'
       }`}
     >
       {label}
@@ -1119,12 +1176,13 @@ function BuildingChip({
   );
 }
 
-const RENT_COL = 'w-[7rem] shrink-0';
+const RENT_COL = 'w-[8.5rem] shrink-0';
 const DATE_COL = 'w-[6.75rem] shrink-0';
 const UTILITY_COL = 'w-[7rem] shrink-0';
 
 function BuildingTenantList({
   sheet,
+  showTitle,
   bulkMode,
   selectedIds,
   drafts,
@@ -1133,6 +1191,7 @@ function BuildingTenantList({
   onDraftChange,
 }: {
   sheet: ApartmentBuildingSheet;
+  showTitle: boolean;
   bulkMode: boolean;
   selectedIds: string[];
   drafts: Record<string, UtilityDraft>;
@@ -1145,9 +1204,14 @@ function BuildingTenantList({
   const allSelected = sheetIds.length > 0 && selectedInSheet === sheetIds.length;
 
   return (
-    <TableCard>
+    <TableCard
+      title={showTitle ? sheet.shortName : undefined}
+      description={
+        showTitle ? `${sheet.occupiedUnits} occupied of ${sheet.totalUnits} units` : undefined
+      }
+    >
       {sheet.units.length === 0 ? (
-        <p className="px-6 py-8 text-sm text-gray-500">No units match this status</p>
+        <p className="px-6 py-8 text-sm text-gray-500">No units in this apartment yet.</p>
       ) : (
         <div className="max-h-[min(42rem,calc(100vh-16rem))] overflow-auto">
           <WorkItemHeader
@@ -1281,16 +1345,8 @@ function UnitRecordRow({
           <AmountStatusCell
             className={RENT_COL}
             amount={rent}
-            status={rentStatusWord(unit.payStatus)}
-            statusTone={
-              unit.payStatus === 'unpaid'
-                ? 'unpaid'
-                : unit.payStatus === 'partial'
-                  ? 'partial'
-                  : unit.payStatus === 'vacant'
-                    ? 'muted'
-                    : 'paid'
-            }
+            status={rentStatusWord(unit)}
+            statusTone={rentStatusTone(unit.payStatus)}
           />
         </>
       }
@@ -1300,13 +1356,24 @@ function UnitRecordRow({
   );
 }
 
-function amountStatusClass(tone: 'paid' | 'unpaid' | 'partial' | 'muted'): string {
-  if (tone === 'unpaid') return 'text-rose-600';
-  if (tone === 'paid') return 'text-emerald-700';
-  if (tone === 'partial') return 'text-amber-600';
-  return 'text-gray-400';
+type StatusTone = 'paid' | 'unpaid' | 'partial' | 'new' | 'muted';
+
+function statusPillClass(tone: StatusTone): string {
+  switch (tone) {
+    case 'unpaid':
+      return 'bg-rose-50 text-rose-700 ring-rose-200';
+    case 'partial':
+      return 'bg-amber-50 text-amber-800 ring-amber-200';
+    case 'paid':
+      return 'bg-emerald-50 text-emerald-800 ring-emerald-200';
+    case 'new':
+      return 'bg-sky-50 text-sky-800 ring-sky-200';
+    default:
+      return 'bg-gray-100 text-gray-600 ring-gray-200';
+  }
 }
 
+/** Rent amount with one status pill underneath: the only status shown per row. */
 function AmountStatusCell({
   className,
   amount,
@@ -1316,19 +1383,27 @@ function AmountStatusCell({
   className: string;
   amount: number | null;
   status: string | null;
-  statusTone: 'paid' | 'unpaid' | 'partial' | 'muted';
+  statusTone: StatusTone;
 }) {
   return (
-    <div className={`${className} flex flex-col items-end justify-center leading-tight`}>
+    <div className={`${className} flex flex-col items-end justify-center gap-1 leading-tight`}>
       <span
-        className={`text-xs tabular-nums ${
-          amount == null ? 'text-gray-300' : statusTone === 'unpaid' ? 'text-rose-600' : 'text-gray-900'
+        className={`text-sm tabular-nums ${
+          amount == null
+            ? 'text-gray-400'
+            : statusTone === 'unpaid'
+              ? 'font-medium text-rose-700'
+              : 'text-gray-900'
         }`}
       >
         {amount == null ? '—' : formatCurrency(amount)}
       </span>
       {status ? (
-        <span className={`text-[11px] ${amountStatusClass(statusTone)}`}>{status}</span>
+        <span
+          className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${statusPillClass(statusTone)}`}
+        >
+          {status}
+        </span>
       ) : null}
     </div>
   );
@@ -1370,12 +1445,16 @@ function UtilityAmountCell({
   }
 
   return (
-    <AmountStatusCell
-      className={UTILITY_COL}
-      amount={amount}
-      status={amount == null ? null : unpaid ? 'Unpaid' : 'Paid'}
-      statusTone={amount == null ? 'muted' : unpaid ? 'unpaid' : 'paid'}
-    />
+    <div className={`${UTILITY_COL} flex flex-col items-end justify-center leading-tight`}>
+      <span
+        className={`text-sm tabular-nums ${
+          amount == null ? 'text-gray-400' : unpaid ? 'font-medium text-rose-700' : 'text-gray-900'
+        }`}
+      >
+        {amount == null ? '—' : formatCurrency(amount)}
+        {amount != null && unpaid ? <span className="sr-only"> (unpaid)</span> : null}
+      </span>
+    </div>
   );
 }
 
@@ -1439,13 +1518,15 @@ function ExpensePanel({
             href="/admin/financial/expenses"
             className="text-sm font-medium text-gray-700 hover:text-gray-900"
           >
-            View all
+            View all expenses
           </Link>
         </div>
       }
     >
       {unique.length === 0 ? (
-        <p className="px-6 py-8 text-sm text-gray-500">No expenses this period</p>
+        <p className="px-6 py-8 text-sm text-gray-500">
+          No expenses this period. Use Add expense to record one.
+        </p>
       ) : (
         <div className="max-h-[28rem] overflow-auto">
           <WorkItemHeader
