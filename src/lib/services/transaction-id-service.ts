@@ -89,6 +89,44 @@ export async function allocateParentaOrId(
   return formatParentaOrId(type, seq, yy);
 }
 
+/**
+ * Allocate N contiguous Parenta txn ids in a single atomic upsert query.
+ * Avoids N separate transactions during bulk imports/saves.
+ */
+export async function allocateParentaTxnIdBatch(
+  type: TxnTypeCode,
+  count: number,
+  yearYy = currentTxnYearYy(),
+  queryable: { query: typeof pool.query } = pool
+): Promise<string[]> {
+  if (!isTxnTypeCode(type)) {
+    throw new Error(`Invalid txn type: ${type}`);
+  }
+  const n = Math.trunc(count);
+  if (n <= 0) return [];
+  const yy = Number(yearYy) % 100;
+  const result = await queryable.query<{ last_value: number }>(
+    `INSERT INTO txn_sequences (txn_type, year_yy, last_value)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (txn_type, year_yy)
+     DO UPDATE SET
+       last_value = txn_sequences.last_value + $3,
+       updated_at = CURRENT_TIMESTAMP
+     RETURNING last_value`,
+    [type, yy, n]
+  );
+  const endSeq = Number(result.rows[0]?.last_value ?? 0);
+  if (!endSeq || endSeq < n) {
+    throw new Error('Failed to allocate sequence batch');
+  }
+  const startSeq = endSeq - n + 1;
+  const ids: string[] = [];
+  for (let seq = startSeq; seq <= endSeq; seq += 1) {
+    ids.push(formatParentaTxnId(type, seq, yy));
+  }
+  return ids;
+}
+
 /** Preview next OR without consuming the sequence (for Process Payment form). */
 export async function peekNextParentaOrId(
   type: TxnTypeCode,

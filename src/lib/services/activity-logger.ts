@@ -4,6 +4,7 @@
  */
 
 import pool from '@/lib/db';
+import { runInBackground } from '@/lib/server/background';
 import {
   ACTIVITY_CATEGORIES,
   CATEGORY_DEFAULTS,
@@ -197,5 +198,5 @@ export async function logActivity(input: LogActivityInput): Promise<LogActivityR
 
 /** Fire-and-forget helper for route handlers */
 export function logActivitySafe(input: LogActivityInput): void {
-  void logActivity(input);
+  runInBackground(() => logActivity(input));
 }

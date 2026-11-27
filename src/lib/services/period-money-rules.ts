@@ -14,6 +14,11 @@
 
 export const CASH_ALLOWANCE_CATEGORIES = ['cash_allowance', 'owner_draw'] as const;
 
+export function isCashAllowanceCategory(category: string | null | undefined): boolean {
+  const normalized = (category ?? 'other');
+  return (CASH_ALLOWANCE_CATEGORIES as readonly string[]).includes(normalized);
+}
+
 /** An expense row that has not been cancelled. */
 export function expenseLiveSql(alias = 'e'): string {
   return `COALESCE(${alias}.expense_status, 'pending') IS DISTINCT FROM 'cancelled'`;

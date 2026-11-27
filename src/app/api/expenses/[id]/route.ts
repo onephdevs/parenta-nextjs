@@ -140,9 +140,7 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     }
 
     const { id } = await params;
-    const before = await getExpenseById(id);
-    
-    await deleteExpense(id);
+    const before = await deleteExpense(id);
 
     logActivitySafe({
       actorUserId: session.user.id || null,
@@ -152,7 +150,7 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       entityType: 'expense',
       entityId: id,
       entityLabel: before?.description || id,
-      beforeData: before as unknown as Record<string, unknown>,
+      beforeData: (before as unknown as Record<string, unknown>) ?? null,
       afterData: null,
       link: '/admin/financial/expenses',
       metadata: { link: '/admin/financial/expenses' },

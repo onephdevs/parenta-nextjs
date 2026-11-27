@@ -1,9 +1,12 @@
 {
   "functions": {
-    "app/api/**/*.ts": {
+    "src/app/api/**/*.ts": {
+      "maxDuration": 30,
+      "memory": 1024
+    },
+    "src/app/admin/**/*.tsx": {
       "maxDuration": 30,
       "memory": 1024
     }
   }
 }
-

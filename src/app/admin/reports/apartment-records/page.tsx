@@ -26,14 +26,16 @@ export default async function ApartmentRecordsPage({
 
   const params = await searchParams;
   const buildingIdRaw = params.buildingId || '';
-  const buildingId = UUID_RE.test(buildingIdRaw) ? buildingIdRaw : null;
+  const initialBuildingId = UUID_RE.test(buildingIdRaw) ? buildingIdRaw : null;
   const month = params.month && /^\d{4}-\d{2}$/.test(params.month) ? params.month : undefined;
 
-  const data = await getApartmentRecords({ month, buildingId });
+  // Always load all active apartments (~35 units) so switching between All apartments,
+  // Balibago, and Villasol on the client is instantaneous (0ms, zero network calls).
+  const data = await getApartmentRecords({ month, buildingId: null });
 
   return (
     <div className="p-6">
-      <ApartmentRecordsView data={data} />
+      <ApartmentRecordsView data={data} initialBuildingId={initialBuildingId} />
     </div>
   );
 }

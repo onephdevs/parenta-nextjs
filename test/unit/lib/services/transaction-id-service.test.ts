@@ -13,7 +13,9 @@ vi.mock('@/lib/db', () => ({
   pool: mockPool,
 }));
 
-const { allocateParentaTxnId } = await import('@/lib/services/transaction-id-service');
+const { allocateParentaTxnId, allocateParentaTxnIdBatch } = await import(
+  '@/lib/services/transaction-id-service'
+);
 
 describe('allocateParentaTxnId', () => {
   beforeEach(() => {
@@ -40,5 +42,13 @@ describe('allocateParentaTxnId', () => {
   it('rejects an invalid type code before touching the database', async () => {
     await expect(allocateParentaTxnId('z' as never)).rejects.toThrow(/Invalid txn type/);
     expect(mockPool.connect).not.toHaveBeenCalled();
+  });
+
+  it('allocates a contiguous batch in a single atomic upsert query', async () => {
+    mockPool.query.mockResolvedValueOnce({ rows: [{ last_value: 15 }], rowCount: 1 });
+    const ids = await allocateParentaTxnIdBatch('b', 3, 26);
+    expect(ids).toEqual(['txn-b-000013-26', 'txn-b-000014-26', 'txn-b-000015-26']);
+    expect(mockPool.query).toHaveBeenCalledTimes(1);
+    expect(String(mockPool.query.mock.calls[0]?.[0])).toMatch(/ON CONFLICT \(txn_type, year_yy\)/);
   });
 });

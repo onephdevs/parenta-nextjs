@@ -93,6 +93,8 @@ export interface ApartmentBuildingSheet {
   units: ApartmentUnitBlock[];
   expenses: ApartmentExpenseItem[];
   expenseTotal: number;
+  cashAllowance?: number;
+  cheque?: number;
 }
 
 export interface ApartmentRecordsSummary {

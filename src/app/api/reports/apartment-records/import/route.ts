@@ -30,6 +30,39 @@ export async function POST(request: NextRequest) {
     const { error } = await requireAdmin();
     if (error) return error;
 
+    const contentType = request.headers.get('content-type') || '';
+
+    // Fast path: commit already-previewed rows without re-uploading or re-parsing the file.
+    if (contentType.includes('application/json')) {
+      const body = await request.json();
+      const startDate = typeof body.startDate === 'string' ? body.startDate : '';
+      const endDate = typeof body.endDate === 'string' ? body.endDate : '';
+      if (!DATE_RE.test(startDate) || !DATE_RE.test(endDate) || endDate < startDate) {
+        return NextResponse.json(
+          { success: false, error: 'A valid billing period is required' },
+          { status: 400 }
+        );
+      }
+      const preview = body.preview;
+      if (!preview || !Array.isArray(preview.rows) || preview.rows.length === 0) {
+        return NextResponse.json(
+          { success: false, error: 'Preview rows are required to commit import' },
+          { status: 400 }
+        );
+      }
+      const result = await commitApartmentRecordsImport({
+        preview,
+        startDate,
+        endDate,
+      });
+      return NextResponse.json({
+        success: true,
+        dryRun: false,
+        data: { ...preview, ...result },
+        message: `Imported utilities for ${result.units} unit${result.units === 1 ? '' : 's'}`,
+      });
+    }
+
     const form = await request.formData();
     const file = form.get('file');
     const startDate = typeof form.get('startDate') === 'string' ? String(form.get('startDate')) : '';

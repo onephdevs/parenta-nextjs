@@ -6,14 +6,20 @@
 import pool from '@/lib/db';
 import { resolveRentDueDay } from '@/lib/billing/billing-cycle';
 import { dueDateForBillingMonth } from '@/lib/billing/invoice-due';
-import { formatReportCategoryLabel } from '@/lib/constants/bills-expenses';
 import {
-  cashAllowanceExpenseSql,
+  APARTMENT_RECORDS_META_KEY,
+  APARTMENT_RECORDS_META_TTL_MS,
+  cacheGet,
+  cacheSet,
+  invalidateDashboardCache,
+} from '@/lib/cache/memory-cache';
+import { formatReportCategoryLabel } from '@/lib/constants/bills-expenses';
+import { runInBackground } from '@/lib/server/background';
+import {
   expenseLiveSql,
-  operatingExpenseSql,
+  isCashAllowanceCategory,
   utilityBillLiveSql,
 } from '@/lib/services/period-money-rules';
-import { PAYMENT_IS_REVENUE_UNIT } from '@/lib/sql/revenue-unit-filter';
 import {
   manilaMonthRange,
   rangeFromMonthKey,
@@ -30,33 +36,59 @@ import type {
   ApartmentUnitBlock,
 } from '@/lib/apartment-records-types';
 
-const PAID = `p.payment_status IN ('paid', 'completed', 'confirmed')`;
-const OPERATING_EXPENSE = operatingExpenseSql('e');
-const CASH_ALLOWANCE_EXPENSE = cashAllowanceExpenseSql('e');
 const EXPENSE_LIVE = expenseLiveSql('e');
 const UTILITY_BILL_LIVE = utilityBillLiveSql('ub');
-const COLLECTION_PAYMENT = `
-  ${PAID}
-  AND LOWER(COALESCE(p.payment_method, 'cash')) NOT IN ('cheque', 'check')
-  AND ${PAYMENT_IS_REVENUE_UNIT}
-`;
-const PAYMENT_BUILDING = `
-  AND (
-    $3::uuid IS NULL
-    OR EXISTS (
-      SELECT 1
-      FROM rooms pr
-      WHERE pr.id = p.room_id AND pr.building_id = $3
+
+interface ApartmentRecordsMeta {
+  buildings: ApartmentBuilding[];
+  earliest: string | null;
+}
+
+async function getApartmentRecordsMeta(): Promise<ApartmentRecordsMeta> {
+  const cached = cacheGet<ApartmentRecordsMeta>(APARTMENT_RECORDS_META_KEY);
+  if (cached) return cached;
+
+  const res = await pool.query<{
+    id: string | null;
+    name: string | null;
+    min_date: unknown;
+  }>(
+    `
+    WITH active_buildings AS (
+      SELECT DISTINCT b.id, b.name
+      FROM buildings b
+      JOIN rooms r ON r.building_id = b.id AND COALESCE(r.is_active, true)
+      WHERE COALESCE(b.is_active, true)
+    ),
+    earliest_dates AS (
+      SELECT LEAST(
+        (SELECT MIN(payment_date) FROM payments),
+        (SELECT MIN(expense_date) FROM expenses)
+      )::date AS min_date
     )
-    OR EXISTS (
-      SELECT 1
-      FROM tenant_room_assignments ptra
-      JOIN rooms pr ON pr.id = ptra.room_id
-      WHERE ptra.tenant_id = p.tenant_id
-        AND pr.building_id = $3
-    )
-  )
-`;
+    SELECT ab.id, ab.name, ed.min_date
+    FROM earliest_dates ed
+    LEFT JOIN active_buildings ab ON true
+    ORDER BY ab.name
+    `
+  );
+
+  const earliest = isoDate(res.rows[0]?.min_date);
+  const buildings: ApartmentBuilding[] = res.rows
+    .filter((row) => row.id && row.name)
+    .map((row) => {
+      const name = String(row.name).trim();
+      return {
+        id: String(row.id),
+        name,
+        shortName: shortBuildingName(name),
+      };
+    });
+
+  const meta: ApartmentRecordsMeta = { buildings, earliest };
+  cacheSet(APARTMENT_RECORDS_META_KEY, meta, APARTMENT_RECORDS_META_TTL_MS);
+  return meta;
+}
 
 function num(v: unknown): number {
   return Math.round((Number(v) || 0) * 100) / 100;
@@ -229,6 +261,8 @@ interface RoomRow {
 
 interface PaymentRow {
   room_id: string | null;
+  building_id: string | null;
+  is_revenue_unit: boolean;
   tenant_id: string | null;
   payment_type: string;
   amount: unknown;
@@ -240,10 +274,14 @@ interface PaymentRow {
 }
 
 interface UtilityRow {
-  room_id: string;
+  id: string;
+  room_id: string | null;
+  building_id: string | null;
+  building_name: string | null;
   utility_type: string;
   amount: unknown;
   bill_status: string;
+  billing_period_start: unknown;
   due_date: unknown;
 }
 
@@ -464,265 +502,218 @@ export async function getApartmentRecords(params: {
   const buildingId = params.buildingId || null;
   const base = [startDate, endDate, buildingId] as unknown[];
 
-  const [buildingsRes, roomsRes, paymentsRes, utilitiesRes, expensesRes, waterfallRes, collectionByBldgRes, earliestRes, unmeteredRes] =
-    await Promise.all([
-      pool.query(
-        `
-        SELECT DISTINCT b.id, b.name
-        FROM buildings b
-        JOIN rooms r ON r.building_id = b.id AND COALESCE(r.is_active, true)
-        WHERE COALESCE(b.is_active, true)
-        ORDER BY b.name
-        `
-      ),
-      pool.query(
-        `
-        SELECT
-          r.id AS room_id,
-          r.room_number,
-          r.room_status,
-          r.monthly_rate,
-          b.id AS building_id,
-          b.name AS building_name,
-          tra.start_date,
-          tra.end_date,
-          tra.assignment_status,
-          tra.billing_cycle_start_day,
-          t.id AS tenant_id,
-          NULLIF(TRIM(CONCAT(COALESCE(t.first_name, ''), ' ', COALESCE(t.last_name, ''))), '') AS tenant_name,
-          inv.due_date
-        FROM rooms r
-        JOIN buildings b ON b.id = r.building_id
-        LEFT JOIN LATERAL (
-          SELECT tra.start_date, tra.end_date, tra.assignment_status, tra.tenant_id, tra.billing_cycle_start_day
-          FROM tenant_room_assignments tra
-          WHERE tra.room_id = r.id
-            AND (
-              tra.assignment_status = 'active'
-              OR (
-                tra.assignment_status = 'terminated'
-                AND tra.end_date BETWEEN $1::date AND $2::date
-              )
-            )
-          ORDER BY CASE WHEN tra.assignment_status = 'active' THEN 0 ELSE 1 END, tra.start_date DESC
-          LIMIT 1
-        ) tra ON true
-        LEFT JOIN tenants t ON t.id = tra.tenant_id
-        LEFT JOIN LATERAL (
-          SELECT
-            COALESCE(
-              MIN(COALESCE(i.negotiated_due_date, i.due_date)) FILTER (
-                WHERE i.invoice_status IS DISTINCT FROM 'cancelled'
-                  AND COALESCE(i.negotiated_due_date, i.due_date) BETWEEN $1::date AND $2::date
-              ),
-              MIN(COALESCE(i.negotiated_due_date, i.due_date)) FILTER (
-                WHERE i.invoice_status IN ('sent', 'partial', 'overdue') AND i.balance_due > 0
-              ),
-              MIN(COALESCE(i.negotiated_due_date, i.due_date)) FILTER (
-                WHERE i.invoice_status IS DISTINCT FROM 'cancelled'
-                  AND COALESCE(i.billing_period_start, i.due_date) <= $2::date
-                  AND COALESCE(i.billing_period_end, i.due_date) >= $1::date
-              )
-            ) AS due_date
-          FROM invoices i
-          WHERE i.tenant_id = t.id
-        ) inv ON true
-        WHERE COALESCE(r.is_active, true)
-          AND COALESCE(b.is_active, true)
+  const [meta, roomsRes, paymentsRes, utilitiesRes, expensesRes] = await Promise.all([
+    getApartmentRecordsMeta(),
+    pool.query(
+      `
+      SELECT
+        r.id AS room_id,
+        r.room_number,
+        r.room_status,
+        r.monthly_rate,
+        b.id AS building_id,
+        b.name AS building_name,
+        tra.start_date,
+        tra.end_date,
+        tra.assignment_status,
+        tra.billing_cycle_start_day,
+        t.id AS tenant_id,
+        NULLIF(TRIM(CONCAT(COALESCE(t.first_name, ''), ' ', COALESCE(t.last_name, ''))), '') AS tenant_name,
+        inv.due_date
+      FROM rooms r
+      JOIN buildings b ON b.id = r.building_id
+      LEFT JOIN LATERAL (
+        SELECT tra.start_date, tra.end_date, tra.assignment_status, tra.tenant_id, tra.billing_cycle_start_day
+        FROM tenant_room_assignments tra
+        WHERE tra.room_id = r.id
           AND (
-            COALESCE(r.is_revenue_unit, true) = true
-            OR LOWER(TRIM(r.room_number)) = 'admin'
+            tra.assignment_status = 'active'
+            OR (
+              tra.assignment_status = 'terminated'
+              AND tra.end_date BETWEEN $1::date AND $2::date
+            )
           )
-          AND r.room_number !~* '^MO-'
-          AND ($3::uuid IS NULL OR b.id = $3)
-        ORDER BY b.name, NULLIF(regexp_replace(r.room_number, '\\D', '', 'g'), '')::int NULLS LAST, r.room_number
-        `,
-        base
-      ),
-      pool.query(
-        `
+        ORDER BY CASE WHEN tra.assignment_status = 'active' THEN 0 ELSE 1 END, tra.start_date DESC
+        LIMIT 1
+      ) tra ON true
+      LEFT JOIN tenants t ON t.id = tra.tenant_id
+      LEFT JOIN LATERAL (
         SELECT
-          COALESCE(p.room_id, tra.room_id) AS room_id,
-          p.tenant_id,
-          p.payment_type,
-          p.amount,
-          p.payment_date,
-          p.due_date,
-          p.payment_status,
-          p.notes,
-          p.payment_method
-        FROM payments p
-        LEFT JOIN LATERAL (
-          SELECT ptra.room_id
-          FROM tenant_room_assignments ptra
-          WHERE ptra.tenant_id = p.tenant_id
-          ORDER BY CASE WHEN ptra.assignment_status = 'active' THEN 0 ELSE 1 END, ptra.start_date DESC
-          LIMIT 1
-        ) tra ON p.room_id IS NULL
-        WHERE p.payment_date BETWEEN $1::date AND $2::date
-          ${PAYMENT_BUILDING}
-        `,
-        base
-      ),
-      pool.query(
-        `
-        SELECT
-          ub.room_id,
-          ub.utility_type,
-          ub.amount,
-          ub.bill_status,
-          ub.due_date
-        FROM utility_bills ub
-        LEFT JOIN rooms r ON r.id = ub.room_id
-        WHERE ub.parent_bill_id IS NULL
-          AND ub.room_id IS NOT NULL
-          AND LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity', 'water')
-          AND ub.billing_period_start <= $2::date
-          AND ub.billing_period_end >= $1::date
-          AND ${UTILITY_BILL_LIVE}
-          AND ($3::uuid IS NULL OR COALESCE(ub.building_id, r.building_id) = $3)
-        `,
-        base
-      ),
-      pool.query(
-        `
-        SELECT
-          e.id,
-          e.expense_date,
-          e.description,
-          e.amount,
-          COALESCE(e.category, 'other') AS category,
-          e.building_id,
-          b.name AS building_name,
-          rm.room_number AS room_number
-        FROM expenses e
-        LEFT JOIN buildings b ON b.id = e.building_id
-        LEFT JOIN rooms rm ON rm.id = e.room_id
-        WHERE e.expense_date BETWEEN $1::date AND $2::date
-          AND ${EXPENSE_LIVE}
-          AND ${OPERATING_EXPENSE}
-          AND ($3::uuid IS NULL OR e.building_id = $3)
-        ORDER BY e.expense_date, e.description
-        `,
-        base
-      ),
-      pool.query(
-        `
-        SELECT
-          (
-            SELECT COALESCE(SUM(p.amount), 0)
-            FROM payments p
-            WHERE p.payment_date BETWEEN $1 AND $2
-              AND ${COLLECTION_PAYMENT}
-              ${PAYMENT_BUILDING}
-          ) AS collection,
-          (
-            SELECT COALESCE(SUM(e.amount), 0)
-            FROM expenses e
-            WHERE e.expense_date BETWEEN $1 AND $2
-              AND ${EXPENSE_LIVE}
-              AND ${OPERATING_EXPENSE}
-              AND ($3::uuid IS NULL OR e.building_id = $3)
-          ) AS expenses,
-          (
-            SELECT COALESCE(SUM(e.amount), 0)
-            FROM expenses e
-            WHERE e.expense_date BETWEEN $1 AND $2
-              AND ${EXPENSE_LIVE}
-              AND ${CASH_ALLOWANCE_EXPENSE}
-              AND ($3::uuid IS NULL OR e.building_id = $3)
-          ) AS cash_allowance,
-          (
-            SELECT COALESCE(SUM(p.amount), 0)
-            FROM payments p
-            WHERE p.payment_date BETWEEN $1 AND $2
-              AND ${PAID}
-              AND LOWER(COALESCE(p.payment_method, '')) IN ('cheque', 'check')
-              AND ${PAYMENT_IS_REVENUE_UNIT}
-              ${PAYMENT_BUILDING}
-          ) AS cheque
-        `,
-        base
-      ),
-      pool.query(
-        `
-        SELECT
-          COALESCE(r.building_id, r2.building_id) AS building_id,
-          COALESCE(SUM(p.amount), 0) AS total
-        FROM payments p
-        LEFT JOIN rooms r ON r.id = p.room_id
-        LEFT JOIN LATERAL (
-          SELECT pr.building_id
-          FROM tenant_room_assignments ptra
-          JOIN rooms pr ON pr.id = ptra.room_id
-          WHERE ptra.tenant_id = p.tenant_id
-          ORDER BY CASE WHEN ptra.assignment_status = 'active' THEN 0 ELSE 1 END, ptra.start_date DESC
-          LIMIT 1
-        ) r2 ON p.room_id IS NULL
-        WHERE p.payment_date BETWEEN $1 AND $2
-          AND ${COLLECTION_PAYMENT}
-        GROUP BY 1
-        `,
-        [startDate, endDate]
-      ),
-      pool.query(
-        `
-        SELECT LEAST(
-          (SELECT MIN(payment_date) FROM payments),
-          (SELECT MIN(expense_date) FROM expenses)
-        )::date AS min_date
-        `
-      ),
-      // Unmetered building-level utility bills (not split to a unit). They are not in `expenses`,
-      // so they are added here; the same definition is used on the Admin Home ledger.
-      pool.query(
-        `
-        SELECT
-          ub.id,
-          ub.building_id,
-          b.name AS building_name,
-          CASE
-            WHEN LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity') THEN 'electricity'
-            ELSE 'water'
-          END AS category,
-          ub.amount,
-          ub.billing_period_start,
-          ub.due_date
-        FROM utility_bills ub
-        LEFT JOIN buildings b ON b.id = ub.building_id
-        WHERE ub.parent_bill_id IS NULL
-          AND ub.room_id IS NULL
-          AND LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity', 'water')
-          AND ub.billing_period_start <= $2::date
-          AND ub.billing_period_end >= $1::date
-          AND ${UTILITY_BILL_LIVE}
-          AND ($3::uuid IS NULL OR ub.building_id = $3)
-        ORDER BY ub.billing_period_start, ub.id
-        `,
-        base
-      ),
-    ]);
+          COALESCE(
+            MIN(COALESCE(i.negotiated_due_date, i.due_date)) FILTER (
+              WHERE COALESCE(i.negotiated_due_date, i.due_date) BETWEEN $1::date AND $2::date
+            ),
+            MIN(COALESCE(i.negotiated_due_date, i.due_date)) FILTER (
+              WHERE i.invoice_status IN ('sent', 'partial', 'overdue') AND i.balance_due > 0
+            ),
+            MIN(COALESCE(i.negotiated_due_date, i.due_date)) FILTER (
+              WHERE COALESCE(i.billing_period_start, i.due_date) <= $2::date
+                AND COALESCE(i.billing_period_end, i.due_date) >= $1::date
+            )
+          ) AS due_date
+        FROM invoices i
+        WHERE i.tenant_id = t.id
+          AND i.invoice_status IS DISTINCT FROM 'cancelled'
+      ) inv ON t.id IS NOT NULL
+      WHERE COALESCE(r.is_active, true)
+        AND COALESCE(b.is_active, true)
+        AND (
+          COALESCE(r.is_revenue_unit, true) = true
+          OR LOWER(TRIM(r.room_number)) = 'admin'
+        )
+        AND r.room_number !~* '^MO-'
+        AND ($3::uuid IS NULL OR b.id = $3)
+      ORDER BY b.name, NULLIF(regexp_replace(r.room_number, '\\D', '', 'g'), '')::int NULLS LAST, r.room_number
+      `,
+      base
+    ),
+    // Single scan of payments in [startDate, endDate] — drives unit lines, collection, cheque,
+    // and per-building collection without re-scanning payments three more times.
+    pool.query(
+      `
+      SELECT
+        COALESCE(p.room_id, tra.room_id) AS room_id,
+        COALESCE(rm.building_id, tra.building_id) AS building_id,
+        COALESCE(rm.is_revenue_unit, active_rm.is_revenue_unit, true) AS is_revenue_unit,
+        p.tenant_id,
+        p.payment_type,
+        p.amount,
+        p.payment_date,
+        p.due_date,
+        p.payment_status,
+        p.notes,
+        p.payment_method
+      FROM payments p
+      LEFT JOIN rooms rm ON rm.id = p.room_id
+      LEFT JOIN LATERAL (
+        SELECT ptra.room_id, pr.building_id
+        FROM tenant_room_assignments ptra
+        JOIN rooms pr ON pr.id = ptra.room_id
+        WHERE ptra.tenant_id = p.tenant_id
+        ORDER BY CASE WHEN ptra.assignment_status = 'active' THEN 0 ELSE 1 END, ptra.start_date DESC
+        LIMIT 1
+      ) tra ON p.room_id IS NULL
+      LEFT JOIN LATERAL (
+        SELECT pr.is_revenue_unit
+        FROM tenant_room_assignments ptra
+        JOIN rooms pr ON pr.id = ptra.room_id
+        WHERE ptra.tenant_id = p.tenant_id
+          AND ptra.assignment_status = 'active'
+        ORDER BY ptra.start_date DESC
+        LIMIT 1
+      ) active_rm ON p.room_id IS NULL
+      WHERE p.payment_date BETWEEN $1::date AND $2::date
+        AND ($3::uuid IS NULL OR COALESCE(rm.building_id, tra.building_id) = $3)
+      `,
+      base
+    ),
+    // Single scan of utility_bills in period — covers both per-unit (room_id IS NOT NULL)
+    // and unmetered building-level (room_id IS NULL) bills.
+    pool.query(
+      `
+      SELECT
+        ub.id,
+        ub.room_id,
+        ub.building_id,
+        b.name AS building_name,
+        ub.utility_type,
+        ub.amount,
+        ub.bill_status,
+        ub.billing_period_start,
+        ub.due_date
+      FROM utility_bills ub
+      LEFT JOIN rooms r ON r.id = ub.room_id
+      LEFT JOIN buildings b ON b.id = COALESCE(ub.building_id, r.building_id)
+      WHERE ub.parent_bill_id IS NULL
+        AND LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity', 'water')
+        AND ub.billing_period_start <= $2::date
+        AND ub.billing_period_end >= $1::date
+        AND ${UTILITY_BILL_LIVE}
+        AND ($3::uuid IS NULL OR COALESCE(ub.building_id, r.building_id) = $3)
+      ORDER BY ub.due_date ASC NULLS FIRST, ub.billing_period_start ASC, ub.id ASC
+      `,
+      base
+    ),
+    // Single scan of live expenses in period — splits operating vs cash_allowance in memory.
+    pool.query(
+      `
+      SELECT
+        e.id,
+        e.expense_date,
+        e.description,
+        e.amount,
+        COALESCE(e.category, 'other') AS category,
+        e.building_id,
+        b.name AS building_name,
+        rm.room_number AS room_number
+      FROM expenses e
+      LEFT JOIN buildings b ON b.id = e.building_id
+      LEFT JOIN rooms rm ON rm.id = e.room_id
+      WHERE e.expense_date BETWEEN $1::date AND $2::date
+        AND ${EXPENSE_LIVE}
+        AND ($3::uuid IS NULL OR e.building_id = $3)
+      ORDER BY e.expense_date, e.description
+      `,
+      base
+    ),
+  ]);
 
   const rooms = roomsRes.rows as RoomRow[];
   const paymentsByRoom = new Map<string, PaymentRow[]>();
+  const collectionByBuilding = new Map<string, number>();
+  const chequeByBuilding = new Map<string, number>();
+  let collectionRaw = 0;
+  let chequeRaw = 0;
+
   for (const row of paymentsRes.rows as PaymentRow[]) {
-    if (!row.room_id) continue;
-    const roomId = String(row.room_id);
-    const list = paymentsByRoom.get(roomId) || [];
-    list.push(row);
-    paymentsByRoom.set(roomId, list);
+    if (row.room_id) {
+      const roomId = String(row.room_id);
+      const list = paymentsByRoom.get(roomId) || [];
+      list.push(row);
+      paymentsByRoom.set(roomId, list);
+    }
+
+    if (isPaidStatus(row.payment_status) && row.is_revenue_unit !== false) {
+      const amt = num(row.amount);
+      const method = String(row.payment_method || 'cash').toLowerCase();
+      const bId = row.building_id ? String(row.building_id) : null;
+      if (method === 'cheque' || method === 'check') {
+        chequeRaw += amt;
+        if (bId) chequeByBuilding.set(bId, num((chequeByBuilding.get(bId) || 0) + amt));
+      } else {
+        collectionRaw += amt;
+        if (bId) collectionByBuilding.set(bId, num((collectionByBuilding.get(bId) || 0) + amt));
+      }
+    }
   }
 
   const electricByRoom = new Map<string, UtilityRow>();
   const waterByRoom = new Map<string, UtilityRow>();
+  const unmeteredRawRows: UtilityRow[] = [];
   for (const row of utilitiesRes.rows as UtilityRow[]) {
+    if (!row.room_id) {
+      unmeteredRawRows.push(row);
+      continue;
+    }
     const roomId = String(row.room_id);
     const type = String(row.utility_type || '').toLowerCase();
     if (type === 'electric' || type === 'electricity') electricByRoom.set(roomId, row);
     else if (type === 'water') waterByRoom.set(roomId, row);
   }
 
-  const operatingExpenseItems: ApartmentExpenseItem[] = (expensesRes.rows as Array<{
+  unmeteredRawRows.sort((a, b) => {
+    const da = isoDate(a.billing_period_start) || '';
+    const db = isoDate(b.billing_period_start) || '';
+    if (da !== db) return da < db ? -1 : 1;
+    return String(a.id).localeCompare(String(b.id));
+  });
+
+  const operatingExpenseItems: ApartmentExpenseItem[] = [];
+  const cashAllowanceByBuilding = new Map<string, number>();
+  let operatingExpensesRaw = 0;
+  let cashAllowanceRaw = 0;
+
+  for (const row of expensesRes.rows as Array<{
     id: string;
     expense_date: unknown;
     description: string;
@@ -731,29 +722,38 @@ export async function getApartmentRecords(params: {
     building_id: string | null;
     building_name: string | null;
     room_number: string | null;
-  }>).map((row) => ({
-    id: String(row.id),
-    date: excelDay(row.expense_date) || isoDate(row.expense_date) || '',
-    description: String(row.description || ''),
-    amount: num(row.amount),
-    category: String(row.category || 'other'),
-    categoryLabel: formatReportCategoryLabel(String(row.category || 'other')),
-    buildingId: row.building_id ? String(row.building_id) : null,
-    buildingName: row.building_name ? shortBuildingName(String(row.building_name)) : null,
-    unit: row.room_number ? String(row.room_number).trim() || null : null,
-    source: 'expense',
-  }));
+  }>) {
+    const cat = String(row.category || 'other');
+    const amt = num(row.amount);
+    const bId = row.building_id ? String(row.building_id) : null;
 
-  const unmeteredItems: ApartmentExpenseItem[] = (unmeteredRes.rows as Array<{
-    id: string;
-    building_id: string | null;
-    building_name: string | null;
-    category: string;
-    amount: unknown;
-    billing_period_start: unknown;
-    due_date: unknown;
-  }>).map((row) => {
-    const isElectric = row.category === 'electricity';
+    if (isCashAllowanceCategory(cat)) {
+      cashAllowanceRaw += amt;
+      if (bId) {
+        cashAllowanceByBuilding.set(bId, num((cashAllowanceByBuilding.get(bId) || 0) + amt));
+      }
+      continue;
+    }
+
+    operatingExpensesRaw += amt;
+    operatingExpenseItems.push({
+      id: String(row.id),
+      date: excelDay(row.expense_date) || isoDate(row.expense_date) || '',
+      description: String(row.description || ''),
+      amount: amt,
+      category: cat,
+      categoryLabel: formatReportCategoryLabel(cat),
+      buildingId: bId,
+      buildingName: row.building_name ? shortBuildingName(String(row.building_name)) : null,
+      unit: row.room_number ? String(row.room_number).trim() || null : null,
+      source: 'expense',
+    });
+  }
+
+  const unmeteredItems: ApartmentExpenseItem[] = unmeteredRawRows.map((row) => {
+    const type = String(row.utility_type || '').toLowerCase();
+    const isElectric = type === 'electric' || type === 'electricity';
+    const category = isElectric ? 'electricity' : 'water';
     return {
       id: `util-${String(row.id)}`,
       date:
@@ -764,7 +764,7 @@ export async function getApartmentRecords(params: {
         '',
       description: isElectric ? 'Building electric bill' : 'Building water bill',
       amount: num(row.amount),
-      category: row.category,
+      category,
       categoryLabel: isElectric ? 'Utilities — electricity' : 'Utilities — water',
       buildingId: row.building_id ? String(row.building_id) : null,
       buildingName: row.building_name ? shortBuildingName(String(row.building_name)) : null,
@@ -797,11 +797,11 @@ export async function getApartmentRecords(params: {
     unitsByBuilding.set(buildingIdKey, list);
   }
 
+  const buildings = meta.buildings;
+  const buildingNameById = new Map(buildings.map((b) => [b.id, b.name]));
+
   // Electric and water entered per unit, added up for all units in each building. These are the
   // same amounts shown on each unit line, so the right-side Expenses show Electricity and Water.
-  const buildingNameById = new Map(
-    (buildingsRes.rows as Array<{ id: string; name: string }>).map((row) => [String(row.id), String(row.name)])
-  );
   const unitUtilityItems: ApartmentExpenseItem[] = [];
   for (const [bldgId, units] of unitsByBuilding) {
     const electricSum = num(
@@ -837,12 +837,6 @@ export async function getApartmentRecords(params: {
     (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)
   );
 
-  const collectionByBuilding = new Map<string, number>();
-  for (const row of collectionByBldgRes.rows as Array<{ building_id: string | null; total: unknown }>) {
-    if (!row.building_id) continue;
-    collectionByBuilding.set(String(row.building_id), num(row.total));
-  }
-
   const expensesByBuilding = new Map<string, ApartmentExpenseItem[]>();
   for (const item of expenseItems) {
     const key = item.buildingId || 'unassigned';
@@ -851,55 +845,48 @@ export async function getApartmentRecords(params: {
     expensesByBuilding.set(key, list);
   }
 
-  const buildings: ApartmentBuilding[] = (
-    buildingsRes.rows as Array<{ id: string; name: string }>
-  ).map((row) => ({
-    id: String(row.id),
-    name: String(row.name).trim(),
-    shortName: shortBuildingName(String(row.name)),
-  }));
-
   const periodShort = periodShortLabel(startDate, endDate);
 
   const sheets: ApartmentBuildingSheet[] = buildings
     .filter((building) => unitsByBuilding.has(building.id))
     .map((building) => {
-    const units = unitsByBuilding.get(building.id) || [];
-    const electricTotal = units.reduce((s, u) => {
-      return s + u.lines.reduce((ls, line) => ls + (line.electric || 0), 0);
-    }, 0);
-    const waterTotal = units.reduce((s, u) => {
-      return s + u.lines.reduce((ls, line) => ls + (line.water || 0), 0);
-    }, 0);
-    const sheetExpenses = buildingId
-      ? expenseItems
-      : [...(expensesByBuilding.get(building.id) || [])];
-    return {
-      buildingId: building.id,
-      name: building.name,
-      shortName: building.shortName,
-      headerTitle: `${building.name} Rental Fee Dated : ${periodShort}`,
-      billsTitle: `Monthly Bills ${building.shortName}`,
-      collection: collectionByBuilding.get(building.id) || 0,
-      electricTotal: num(electricTotal),
-      waterTotal: num(waterTotal),
-      paidUnits: units.filter((u) => u.payStatus === 'paid' || u.payStatus === 'partial').length,
-      unpaidUnits: units.filter((u) => u.payStatus === 'unpaid').length,
-      vacantUnits: units.filter((u) => u.payStatus === 'vacant').length,
-      newTenantUnits: units.filter((u) => u.payStatus === 'newTenant').length,
-      occupiedUnits: units.filter((u) => u.payStatus !== 'vacant').length,
-      totalUnits: units.length,
-      units,
-      expenses: sheetExpenses,
-      expenseTotal: num(sheetExpenses.reduce((s, e) => s + e.amount, 0)),
-    };
-  });
+      const units = unitsByBuilding.get(building.id) || [];
+      const electricTotal = units.reduce((s, u) => {
+        return s + u.lines.reduce((ls, line) => ls + (line.electric || 0), 0);
+      }, 0);
+      const waterTotal = units.reduce((s, u) => {
+        return s + u.lines.reduce((ls, line) => ls + (line.water || 0), 0);
+      }, 0);
+      const sheetExpenses = buildingId
+        ? expenseItems
+        : [...(expensesByBuilding.get(building.id) || [])];
+      return {
+        buildingId: building.id,
+        name: building.name,
+        shortName: building.shortName,
+        headerTitle: `${building.name} Rental Fee Dated : ${periodShort}`,
+        billsTitle: `Monthly Bills ${building.shortName}`,
+        collection: collectionByBuilding.get(building.id) || 0,
+        electricTotal: num(electricTotal),
+        waterTotal: num(waterTotal),
+        paidUnits: units.filter((u) => u.payStatus === 'paid' || u.payStatus === 'partial').length,
+        unpaidUnits: units.filter((u) => u.payStatus === 'unpaid').length,
+        vacantUnits: units.filter((u) => u.payStatus === 'vacant').length,
+        newTenantUnits: units.filter((u) => u.payStatus === 'newTenant').length,
+        occupiedUnits: units.filter((u) => u.payStatus !== 'vacant').length,
+        totalUnits: units.length,
+        units,
+        expenses: sheetExpenses,
+        expenseTotal: num(sheetExpenses.reduce((s, e) => s + e.amount, 0)),
+        cashAllowance: cashAllowanceByBuilding.get(building.id) || 0,
+        cheque: chequeByBuilding.get(building.id) || 0,
+      };
+    });
 
-  const wf = waterfallRes.rows[0] || {};
-  const collection = num(wf.collection);
-  const expensesTotal = num(num(wf.expenses) + unmeteredTotal + unitUtilityTotal);
-  const cashAllowance = num(wf.cash_allowance);
-  const cheque = num(wf.cheque);
+  const collection = num(collectionRaw);
+  const expensesTotal = num(num(operatingExpensesRaw) + unmeteredTotal + unitUtilityTotal);
+  const cashAllowance = num(cashAllowanceRaw);
+  const cheque = num(chequeRaw);
   const electricTotal = num(sheets.reduce((s, sh) => s + sh.electricTotal, 0));
   const waterTotal = num(sheets.reduce((s, sh) => s + sh.waterTotal, 0));
 
@@ -910,7 +897,7 @@ export async function getApartmentRecords(params: {
   const occupiedUnits = sheets.reduce((s, sh) => s + sh.occupiedUnits, 0);
   const totalUnits = sheets.reduce((s, sh) => s + sh.totalUnits, 0);
 
-  const earliest = isoDate(earliestRes.rows[0]?.min_date);
+  const earliest = meta.earliest;
   const maxOpenKey = maxOpenApartmentMonthKey(current.monthKey);
   const candidateNextKey = shiftMonthKey(range.monthKey, 1);
   const nextPeriod =
@@ -1012,12 +999,15 @@ export async function bulkUpsertApartmentUtilities(params: {
   notes?: string;
   updates: ApartmentUtilityUpdate[];
 }): Promise<{ created: number; updated: number; cleared: number }> {
-  const { createRoomUtilityBill, updateRoomUtilityBill, deleteRoomUtilityBill } = await import(
-    '@/lib/api/room-utility-bills'
-  );
-
   const defaultStatus = params.billStatus === 'paid' ? 'paid' : 'pending';
-  const writes = apartmentUtilityWrites(params.updates, defaultStatus);
+  const rawWrites = apartmentUtilityWrites(params.updates, defaultStatus);
+
+  // Deduplicate by (roomId, kind) so batched UNNEST never touches the same row twice.
+  const dedupedMap = new Map<string, ApartmentUtilityWrite>();
+  for (const write of rawWrites) {
+    dedupedMap.set(`${write.roomId}:${write.kind}`, write);
+  }
+  const writes = [...dedupedMap.values()];
   const roomIds = [...new Set(writes.map((row) => row.roomId))];
   if (roomIds.length === 0) {
     throw new Error(
@@ -1025,96 +1015,378 @@ export async function bulkUpsertApartmentUtilities(params: {
     );
   }
 
-  const roomsRes = await pool.query(
-    `SELECT id
-     FROM rooms
-     WHERE id = ANY($1::uuid[])
-       AND COALESCE(is_active, true)`,
-    [roomIds]
-  );
-  if (roomsRes.rows.length !== roomIds.length) {
-    throw new Error('One or more units were not found');
+  interface SyncedBillPayload {
+    utilityBillId: string;
+    utilityType: string;
+    amount: number;
+    billStatus: string;
+    dueDate: string;
+    providerName: string;
+    buildingId: string;
+    roomId: string;
+    buildingName: string;
+    roomNumber: string;
+    notes: string | null;
   }
 
-  const existingRes = await pool.query(
-    `
-    SELECT DISTINCT ON (
-      ub.room_id,
-      CASE
-        WHEN LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity') THEN 'electricity'
-        ELSE 'water'
-      END
-    )
-      ub.id,
-      ub.room_id,
-      ub.utility_type
-    FROM utility_bills ub
-    WHERE ub.room_id = ANY($1::uuid[])
-      AND ub.parent_bill_id IS NULL
-      AND LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity', 'water')
-      AND ub.billing_period_start <= $3::date
-      AND ub.billing_period_end >= $2::date
-      AND ${UTILITY_BILL_LIVE}
-    ORDER BY
-      ub.room_id,
-      CASE
-        WHEN LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity') THEN 'electricity'
-        ELSE 'water'
-      END,
-      ub.due_date DESC NULLS LAST
-    `,
-    [roomIds, params.startDate, params.endDate]
-  );
-
-  const existingByKey = new Map<string, string>();
-  for (const row of existingRes.rows as Array<{
-    id: string;
-    room_id: string;
-    utility_type: string;
-  }>) {
-    const kind = normalizeUtilityKind(String(row.utility_type));
-    if (!kind) continue;
-    existingByKey.set(`${row.room_id}:${kind}`, String(row.id));
-  }
-
+  const billsToSync: SyncedBillPayload[] = [];
   let created = 0;
   let updated = 0;
   let cleared = 0;
 
-  for (const write of writes) {
-    const existingId = existingByKey.get(`${write.roomId}:${write.kind}`);
-    if (write.action === 'clear') {
-      if (existingId) {
-        await deleteRoomUtilityBill(existingId);
-        existingByKey.delete(`${write.roomId}:${write.kind}`);
-        cleared += 1;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const [roomsRes, existingRes] = await Promise.all([
+      client.query<{
+        id: string;
+        building_id: string;
+        room_number: string;
+        room_status: string | null;
+        building_name: string;
+        has_active_tenant: boolean;
+      }>(
+        `
+        SELECT
+          r.id,
+          r.building_id,
+          r.room_number,
+          r.room_status,
+          b.name AS building_name,
+          EXISTS (
+            SELECT 1
+            FROM tenant_room_assignments tra
+            WHERE tra.room_id = r.id
+              AND tra.assignment_status = 'active'
+              AND (tra.end_date IS NULL OR tra.end_date >= CURRENT_DATE)
+          ) AS has_active_tenant
+        FROM rooms r
+        JOIN buildings b ON b.id = r.building_id
+        WHERE r.id = ANY($1::uuid[])
+          AND COALESCE(r.is_active, true)
+        `,
+        [roomIds]
+      ),
+      client.query<{
+        id: string;
+        room_id: string;
+        utility_type: string;
+      }>(
+        `
+        SELECT DISTINCT ON (
+          ub.room_id,
+          CASE
+            WHEN LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity') THEN 'electricity'
+            ELSE 'water'
+          END
+        )
+          ub.id,
+          ub.room_id,
+          ub.utility_type
+        FROM utility_bills ub
+        WHERE ub.room_id = ANY($1::uuid[])
+          AND ub.parent_bill_id IS NULL
+          AND LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity', 'water')
+          AND ub.billing_period_start <= $3::date
+          AND ub.billing_period_end >= $2::date
+          AND ${UTILITY_BILL_LIVE}
+        ORDER BY
+          ub.room_id,
+          CASE
+            WHEN LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity') THEN 'electricity'
+            ELSE 'water'
+          END,
+          ub.due_date DESC NULLS LAST
+        `,
+        [roomIds, params.startDate, params.endDate]
+      ),
+    ]);
+
+    if (roomsRes.rows.length !== roomIds.length) {
+      throw new Error('One or more units were not found');
+    }
+
+    const roomMetaById = new Map(
+      roomsRes.rows.map((row) => [
+        String(row.id),
+        {
+          buildingId: String(row.building_id),
+          roomNumber: String(row.room_number),
+          buildingName: String(row.building_name),
+          costBearer:
+            !row.has_active_tenant ||
+            String(row.room_status || '').toLowerCase() === 'vacant'
+              ? ('OWNER' as const)
+              : ('TENANT' as const),
+        },
+      ])
+    );
+
+    const existingByKey = new Map<string, string>();
+    for (const row of existingRes.rows) {
+      const kind = normalizeUtilityKind(String(row.utility_type));
+      if (!kind) continue;
+      existingByKey.set(`${row.room_id}:${kind}`, String(row.id));
+    }
+
+    const clearIds: string[] = [];
+    const toUpdate: Array<{ id: string; write: ApartmentUtilityWrite }> = [];
+    const toInsert: ApartmentUtilityWrite[] = [];
+
+    for (const write of writes) {
+      const existingId = existingByKey.get(`${write.roomId}:${write.kind}`);
+      if (write.action === 'clear') {
+        if (existingId) {
+          clearIds.push(existingId);
+        }
+        continue;
       }
-      continue;
+      if (existingId) {
+        toUpdate.push({ id: existingId, write });
+      } else {
+        toInsert.push(write);
+      }
     }
-    if (existingId) {
-      await updateRoomUtilityBill(existingId, {
-        amount: write.amount,
-        billStatus: write.status,
-        billingPeriodStart: params.startDate,
-        billingPeriodEnd: params.endDate,
-        dueDate: params.endDate,
-      });
-      updated += 1;
-    } else {
-      await createRoomUtilityBill({
-        roomId: write.roomId,
-        utilityType: write.kind,
-        amount: write.amount,
-        billingPeriodStart: params.startDate,
-        billingPeriodEnd: params.endDate,
-        dueDate: params.endDate,
-        billStatus: write.status,
-        allocationMethod: 'SUBMETERED',
-        notes: params.notes || '[apartment-records-bulk]',
-        distributeAcrossUnits: false,
-      });
-      created += 1;
+
+    if (clearIds.length > 0) {
+      await client.query(
+        'DELETE FROM utility_bills WHERE parent_bill_id = ANY($1::uuid[])',
+        [clearIds]
+      );
+      const delRes = await client.query(
+        'DELETE FROM utility_bills WHERE id = ANY($1::uuid[])',
+        [clearIds]
+      );
+      cleared = delRes.rowCount ?? clearIds.length;
     }
+
+    if (toUpdate.length > 0) {
+      const ids = toUpdate.map((item) => item.id);
+      const amounts = toUpdate.map((item) => item.write.amount);
+      const statuses = toUpdate.map((item) => item.write.status);
+      const updRes = await client.query<{
+        id: string;
+        building_id: string;
+        room_id: string;
+        utility_type: string;
+        amount: unknown;
+        bill_status: string;
+        provider_name: string | null;
+        notes: string | null;
+      }>(
+        `
+        UPDATE utility_bills AS ub
+        SET
+          amount = v.amount,
+          bill_status = v.bill_status,
+          billing_period_start = $4::date,
+          billing_period_end = $5::date,
+          due_date = $5::date,
+          updated_at = CURRENT_TIMESTAMP
+        FROM UNNEST($1::uuid[], $2::numeric[], $3::text[]) AS v(id, amount, bill_status)
+        WHERE ub.id = v.id
+        RETURNING
+          ub.id,
+          ub.building_id,
+          ub.room_id,
+          ub.utility_type,
+          ub.amount,
+          ub.bill_status,
+          ub.provider_name,
+          ub.notes
+        `,
+        [ids, amounts, statuses, params.startDate, params.endDate]
+      );
+      updated = updRes.rowCount ?? toUpdate.length;
+      for (const row of updRes.rows) {
+        const meta = roomMetaById.get(String(row.room_id));
+        if (!meta) continue;
+        billsToSync.push({
+          utilityBillId: String(row.id),
+          utilityType: String(row.utility_type),
+          amount: num(row.amount),
+          billStatus: String(row.bill_status || 'pending'),
+          dueDate: params.endDate,
+          providerName:
+            String(row.provider_name || '').trim() ||
+            (row.utility_type === 'water' ? 'Water utility' : 'Electric utility'),
+          buildingId: String(row.building_id || meta.buildingId),
+          roomId: String(row.room_id),
+          buildingName: meta.buildingName,
+          roomNumber: meta.roomNumber,
+          notes: row.notes ? String(row.notes) : null,
+        });
+      }
+    }
+
+    if (toInsert.length > 0) {
+      let txnIds: Array<string | null> = new Array(toInsert.length).fill(null);
+      try {
+        const { allocateParentaTxnIdBatch } = await import(
+          '@/lib/services/transaction-id-service'
+        );
+        txnIds = await allocateParentaTxnIdBatch('b', toInsert.length, undefined, client);
+      } catch (err) {
+        console.error('Parenta txn batch allocate failed for utility bills (non-fatal):', err);
+      }
+
+      const noteValue = params.notes || '[apartment-records-bulk]';
+      const buildingIds: string[] = [];
+      const insRoomIds: string[] = [];
+      const utilityTypes: string[] = [];
+      const providerNames: string[] = [];
+      const amounts: number[] = [];
+      const usageUnits: string[] = [];
+      const statuses: string[] = [];
+      const costBearers: string[] = [];
+
+      for (const write of toInsert) {
+        const meta = roomMetaById.get(write.roomId);
+        if (!meta) throw new Error('Room not found');
+        buildingIds.push(meta.buildingId);
+        insRoomIds.push(write.roomId);
+        utilityTypes.push(write.kind);
+        providerNames.push(write.kind === 'electricity' ? 'Electric utility' : 'Water utility');
+        amounts.push(write.amount);
+        usageUnits.push(write.kind === 'electricity' ? 'kWh' : 'm³');
+        statuses.push(write.status);
+        costBearers.push(meta.costBearer);
+      }
+
+      const insRes = await client.query<{
+        id: string;
+        building_id: string;
+        room_id: string;
+        utility_type: string;
+        amount: unknown;
+        bill_status: string;
+        provider_name: string | null;
+        notes: string | null;
+      }>(
+        `
+        INSERT INTO utility_bills (
+          building_id,
+          room_id,
+          utility_type,
+          provider_name,
+          billing_period_start,
+          billing_period_end,
+          due_date,
+          amount,
+          usage_unit,
+          allocation_method,
+          bill_status,
+          notes,
+          cost_bearer,
+          parenta_txn_id
+        )
+        SELECT
+          v.building_id,
+          v.room_id,
+          v.utility_type,
+          v.provider_name,
+          $10::date,
+          $11::date,
+          $11::date,
+          v.amount,
+          v.usage_unit,
+          'SUBMETERED',
+          v.bill_status,
+          $12::text,
+          v.cost_bearer,
+          v.parenta_txn_id
+        FROM UNNEST(
+          $1::uuid[],
+          $2::uuid[],
+          $3::text[],
+          $4::text[],
+          $5::numeric[],
+          $6::text[],
+          $7::text[],
+          $8::text[],
+          $9::text[]
+        ) AS v(
+          building_id,
+          room_id,
+          utility_type,
+          provider_name,
+          amount,
+          usage_unit,
+          bill_status,
+          cost_bearer,
+          parenta_txn_id
+        )
+        RETURNING
+          id,
+          building_id,
+          room_id,
+          utility_type,
+          amount,
+          bill_status,
+          provider_name,
+          notes
+        `,
+        [
+          buildingIds,
+          insRoomIds,
+          utilityTypes,
+          providerNames,
+          amounts,
+          usageUnits,
+          statuses,
+          costBearers,
+          txnIds,
+          params.startDate,
+          params.endDate,
+          noteValue,
+        ]
+      );
+      created = insRes.rowCount ?? toInsert.length;
+      for (const row of insRes.rows) {
+        const meta = roomMetaById.get(String(row.room_id));
+        if (!meta) continue;
+        billsToSync.push({
+          utilityBillId: String(row.id),
+          utilityType: String(row.utility_type),
+          amount: num(row.amount),
+          billStatus: String(row.bill_status || 'pending'),
+          dueDate: params.endDate,
+          providerName:
+            String(row.provider_name || '').trim() ||
+            (row.utility_type === 'water' ? 'Water utility' : 'Electric utility'),
+          buildingId: String(row.building_id || meta.buildingId),
+          roomId: String(row.room_id),
+          buildingName: meta.buildingName,
+          roomNumber: meta.roomNumber,
+          notes: row.notes ? String(row.notes) : null,
+        });
+      }
+    }
+
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  invalidateDashboardCache();
+
+  // Sync affected bills to the hidden Expenses Kanban board after returning the HTTP response
+  // so bulk utility saves finish in milliseconds instead of waiting on N pipeline queries.
+  if (billsToSync.length > 0) {
+    runInBackground(async () => {
+      const { ensureUtilityBillPipelineCard } = await import('@/lib/api/pipeline');
+      for (const bill of billsToSync) {
+        try {
+          await ensureUtilityBillPipelineCard(bill);
+        } catch (err) {
+          console.error('Expenses pipeline sync after utility bill failed:', err);
+        }
+      }
+    });
   }
 
   return { created, updated, cleared };
@@ -1207,93 +1479,142 @@ export async function openApartmentBillingPeriod(params: {
     let invoicesCreated = 0;
     let invoicesSkipped = 0;
 
-    for (const tenant of tenants) {
-      const existing = await client.query(
+    if (tenants.length > 0) {
+      const tenantIds = tenants.map((t) => String(t.tenant_id));
+      const existingRes = await client.query<{ tenant_id: string }>(
         `
-        SELECT i.id
+        SELECT DISTINCT i.tenant_id
         FROM invoices i
         INNER JOIN invoice_line_items ili
           ON ili.invoice_id = i.id AND ili.item_type = 'rent'
-        WHERE i.tenant_id = $1
+        WHERE i.tenant_id = ANY($1::uuid[])
           AND i.invoice_status <> 'cancelled'
           AND TO_CHAR(COALESCE(i.billing_period_start, i.due_date, i.issue_date), 'YYYY-MM') = $2
-        LIMIT 1
         `,
-        [tenant.tenant_id, params.monthKey]
+        [tenantIds, params.monthKey]
       );
-      if (existing.rows.length > 0) {
-        invoicesSkipped += 1;
-        continue;
+      const existingTenantSet = new Set(existingRes.rows.map((r) => String(r.tenant_id)));
+
+      const invTenantIds: string[] = [];
+      const invNumbers: string[] = [];
+      const invDueDates: string[] = [];
+      const invRents: number[] = [];
+      const invNotes: string[] = [];
+
+      for (const tenant of tenants) {
+        if (existingTenantSet.has(String(tenant.tenant_id))) {
+          invoicesSkipped += 1;
+          continue;
+        }
+        const rent = num(tenant.monthly_rate);
+        if (rent <= 0) {
+          invoicesSkipped += 1;
+          continue;
+        }
+
+        const rentDueDay = resolveRentDueDay({
+          billingCycleStartDay:
+            tenant.billing_cycle_start_day != null
+              ? Number(tenant.billing_cycle_start_day)
+              : null,
+          startDate:
+            tenant.start_date instanceof Date ? tenant.start_date : String(tenant.start_date || ''),
+          fallbackDay: 5,
+        });
+        const dueDate = dueDateForBillingMonth(year, monthIndex, rentDueDay);
+        const dueDateIso = `${dueDate.getFullYear()}-${String(dueDate.getMonth() + 1).padStart(2, '0')}-${String(dueDate.getDate()).padStart(2, '0')}`;
+        const invoiceNumber = `INV-AR-${params.monthKey.replace('-', '')}-${String(tenant.room_number)
+          .replace(/[^a-zA-Z0-9]/g, '')
+          .slice(0, 12)
+          .toUpperCase()}-${tenant.tenant_id.replace(/-/g, '').slice(0, 8)}`;
+
+        invTenantIds.push(tenant.tenant_id);
+        invNumbers.push(invoiceNumber);
+        invDueDates.push(dueDateIso);
+        invRents.push(rent);
+        invNotes.push(
+          `Monthly rent ${monthLabel} · ${String(tenant.building_name || '').trim()} ${tenant.room_number} ${noteTag}`
+        );
       }
 
-      const rent = num(tenant.monthly_rate);
-      if (rent <= 0) {
-        invoicesSkipped += 1;
-        continue;
+      if (invTenantIds.length > 0) {
+        const insertedInvoices = await client.query<{ id: string; subtotal: unknown }>(
+          `
+          INSERT INTO invoices (
+            tenant_id,
+            invoice_number,
+            issue_date,
+            due_date,
+            billing_period_start,
+            billing_period_end,
+            subtotal,
+            tax_amount,
+            total_amount,
+            amount_paid,
+            invoice_status,
+            bill_status,
+            notes
+          )
+          SELECT
+            v.tenant_id,
+            v.invoice_number,
+            $6::date,
+            v.due_date,
+            $7::date,
+            $8::date,
+            v.rent,
+            0,
+            v.rent,
+            0,
+            $9::text,
+            'UNPAID',
+            v.notes
+          FROM UNNEST(
+            $1::uuid[],
+            $2::text[],
+            $3::date[],
+            $4::numeric[],
+            $5::text[]
+          ) AS v(tenant_id, invoice_number, due_date, rent, notes)
+          RETURNING id, subtotal
+          `,
+          [
+            invTenantIds,
+            invNumbers,
+            invDueDates,
+            invRents,
+            invNotes,
+            issueDate,
+            periodStart,
+            periodEnd,
+            invoiceStatus,
+          ]
+        );
+
+        const lineInvoiceIds = insertedInvoices.rows.map((r) => r.id);
+        const linePrices = insertedInvoices.rows.map((r) => num(r.subtotal));
+        await client.query(
+          `
+          INSERT INTO invoice_line_items (
+            invoice_id, description, quantity, unit_price, item_type
+          )
+          SELECT
+            v.invoice_id,
+            $3::text,
+            1,
+            v.unit_price,
+            'rent'
+          FROM UNNEST($1::uuid[], $2::numeric[]) AS v(invoice_id, unit_price)
+          `,
+          [lineInvoiceIds, linePrices, `Monthly Rent - ${monthLabel}`]
+        );
+
+        invoicesCreated = insertedInvoices.rows.length;
       }
-
-      const rentDueDay = resolveRentDueDay({
-        billingCycleStartDay:
-          tenant.billing_cycle_start_day != null
-            ? Number(tenant.billing_cycle_start_day)
-            : null,
-        startDate: tenant.start_date instanceof Date ? tenant.start_date : String(tenant.start_date || ''),
-        fallbackDay: 5,
-      });
-      const dueDate = dueDateForBillingMonth(year, monthIndex, rentDueDay);
-      const dueDateIso = `${dueDate.getFullYear()}-${String(dueDate.getMonth() + 1).padStart(2, '0')}-${String(dueDate.getDate()).padStart(2, '0')}`;
-      const invoiceNumber = `INV-AR-${params.monthKey.replace('-', '')}-${String(tenant.room_number)
-        .replace(/[^a-zA-Z0-9]/g, '')
-        .slice(0, 12)
-        .toUpperCase()}-${tenant.tenant_id.replace(/-/g, '').slice(0, 8)}`;
-
-      const invoiceResult = await client.query(
-        `
-        INSERT INTO invoices (
-          tenant_id,
-          invoice_number,
-          issue_date,
-          due_date,
-          billing_period_start,
-          billing_period_end,
-          subtotal,
-          tax_amount,
-          total_amount,
-          amount_paid,
-          invoice_status,
-          bill_status,
-          notes
-        ) VALUES (
-          $1, $2, $3::date, $4::date, $5::date, $6::date,
-          $7, 0, $7, 0, $8, 'UNPAID', $9
-        )
-        RETURNING id
-        `,
-        [
-          tenant.tenant_id,
-          invoiceNumber,
-          issueDate,
-          dueDateIso,
-          periodStart,
-          periodEnd,
-          rent,
-          invoiceStatus,
-          `Monthly rent ${monthLabel} · ${String(tenant.building_name || '').trim()} ${tenant.room_number} ${noteTag}`,
-        ]
-      );
-
-      await client.query(
-        `
-        INSERT INTO invoice_line_items (
-          invoice_id, description, quantity, unit_price, item_type
-        ) VALUES ($1, $2, 1, $3, 'rent')
-        `,
-        [invoiceResult.rows[0].id, `Monthly Rent - ${monthLabel}`, rent]
-      );
-      invoicesCreated += 1;
     }
 
     await client.query('COMMIT');
+    invalidateDashboardCache();
 
     return {
       monthKey: range.monthKey,

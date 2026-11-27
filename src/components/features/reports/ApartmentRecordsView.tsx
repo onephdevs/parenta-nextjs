@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -35,6 +35,7 @@ import { useAppDialog } from '@/hooks/useAppDialog';
 import type {
   ApartmentBuildingSheet,
   ApartmentExpenseItem,
+  ApartmentLedgerLine,
   ApartmentPayStatus,
   ApartmentRecordsData,
   ApartmentUnitBlock,
@@ -42,8 +43,10 @@ import type {
 import {
   EXPENSE_CATEGORIES,
   EXPENSE_CATEGORY_LABELS,
+  formatReportCategoryLabel,
   type ExpenseCategory,
 } from '@/lib/constants/bills-expenses';
+import { isCashAllowanceCategory } from '@/lib/services/period-money-rules';
 
 function buildingTabOrder(name: string): number {
   const upper = name.toUpperCase();
@@ -53,6 +56,7 @@ function buildingTabOrder(name: string): number {
 }
 
 interface ImportPreviewRow {
+  roomId?: string | null;
   buildingKey: string;
   unitKey: string;
   unitLabel: string;
@@ -152,10 +156,221 @@ interface UtilityDraft {
   water: string;
 }
 
-export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsData }) {
+function round2(v: number): number {
+  return Math.round((Number(v) || 0) * 100) / 100;
+}
+
+function formatClientExcelDay(iso: string): string {
+  const clean = iso.slice(0, 10);
+  const d = new Date(`${clean}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return clean;
+  const day = d.toLocaleDateString('en-GB', { day: '2-digit', timeZone: 'UTC' });
+  const month = d.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' });
+  const year = d.toLocaleDateString('en-GB', { year: '2-digit', timeZone: 'UTC' });
+  return `${day}-${month}-${year}`;
+}
+
+/**
+ * Recompute unit utility rollups, per-building sheets, and period summary after
+ * any optimistic edit so UI numbers update in 0ms without waiting on a round-trip.
+ */
+function rebuildRecordsState(params: {
+  base: ApartmentRecordsData;
+  sheets: ApartmentBuildingSheet[];
+  nonUnitExpenses: ApartmentExpenseItem[];
+  cashAllowance: number;
+  cashAllowanceByBuilding?: Map<string, number>;
+}): ApartmentRecordsData {
+  const { base, nonUnitExpenses, cashAllowance, cashAllowanceByBuilding } = params;
+  const unitUtilityItems: ApartmentExpenseItem[] = [];
+
+  const updatedSheets = params.sheets.map((sheet) => {
+    const electricTotal = round2(
+      sheet.units.reduce(
+        (s, u) => s + u.lines.reduce((ls, line) => ls + (line.electric || 0), 0),
+        0
+      )
+    );
+    const waterTotal = round2(
+      sheet.units.reduce(
+        (s, u) => s + u.lines.reduce((ls, line) => ls + (line.water || 0), 0),
+        0
+      )
+    );
+    if (electricTotal > 0) {
+      unitUtilityItems.push({
+        id: `unit-util-${sheet.buildingId}-electricity`,
+        date: base.endDate,
+        description: 'Electricity — all units',
+        amount: electricTotal,
+        category: 'electricity',
+        categoryLabel: 'Utilities — electricity',
+        buildingId: sheet.buildingId,
+        buildingName: sheet.shortName,
+        unit: null,
+        source: 'unit_utility',
+      });
+    }
+    if (waterTotal > 0) {
+      unitUtilityItems.push({
+        id: `unit-util-${sheet.buildingId}-water`,
+        date: base.endDate,
+        description: 'Water — all units',
+        amount: waterTotal,
+        category: 'water',
+        categoryLabel: 'Utilities — water',
+        buildingId: sheet.buildingId,
+        buildingName: sheet.shortName,
+        unit: null,
+        source: 'unit_utility',
+      });
+    }
+    return {
+      ...sheet,
+      electricTotal,
+      waterTotal,
+    };
+  });
+
+  const allExpenses = [...nonUnitExpenses, ...unitUtilityItems].sort((a, b) =>
+    a.date < b.date ? -1 : a.date > b.date ? 1 : 0
+  );
+
+  const finalSheets = updatedSheets.map((sheet) => {
+    const sheetExpenses = base.buildingId
+      ? allExpenses
+      : allExpenses.filter((item) => item.buildingId === sheet.buildingId);
+    return {
+      ...sheet,
+      expenses: sheetExpenses,
+      expenseTotal: round2(sheetExpenses.reduce((s, e) => s + e.amount, 0)),
+      cashAllowance:
+        cashAllowanceByBuilding?.get(sheet.buildingId) ?? sheet.cashAllowance ?? 0,
+    };
+  });
+
+  const expensesTotal = round2(allExpenses.reduce((s, e) => s + e.amount, 0));
+  const electricTotal = round2(finalSheets.reduce((s, sh) => s + sh.electricTotal, 0));
+  const waterTotal = round2(finalSheets.reduce((s, sh) => s + sh.waterTotal, 0));
+  const collection = base.summary.collection;
+  const cheque = base.summary.cheque;
+  const roundedCashAllowance = round2(cashAllowance);
+
+  return {
+    ...base,
+    expenses: allExpenses,
+    sheets: finalSheets,
+    summary: {
+      ...base.summary,
+      expenses: expensesTotal,
+      electricTotal,
+      waterTotal,
+      cashAllowance: roundedCashAllowance,
+      netIncome: round2(collection - expensesTotal),
+      grandTotal: round2(collection - expensesTotal - roundedCashAllowance + cheque),
+    },
+  };
+}
+
+function applyOptimisticUtilitiesToRecords(
+  prev: ApartmentRecordsData,
+  updates: Array<{
+    roomId: string;
+    electric?: number | null;
+    water?: number | null;
+    electricStatus?: 'pending' | 'paid';
+    waterStatus?: 'pending' | 'paid';
+  }>,
+  defaultBillStatus: 'pending' | 'paid'
+): ApartmentRecordsData {
+  const byRoom = new Map(updates.map((u) => [u.roomId, u]));
+  const paidDateLabel = formatClientExcelDay(prev.defaultExpenseDate);
+
+  const nextSheets = prev.sheets.map((sheet) => ({
+    ...sheet,
+    units: sheet.units.map((unit) => {
+      const change = byRoom.get(unit.roomId);
+      if (!change) return unit;
+
+      const prevElectricLine = unit.lines.find((l) => l.kind === 'electric');
+      const prevWaterLine = unit.lines.find((l) => l.kind === 'water');
+
+      const nextElectric =
+        change.electric !== undefined && change.electric !== null
+          ? change.electric > 0
+            ? change.electric
+            : null
+          : (prevElectricLine?.electric ?? null);
+      const nextWater =
+        change.water !== undefined && change.water !== null
+          ? change.water > 0
+            ? change.water
+            : null
+          : (prevWaterLine?.water ?? null);
+
+      const elecPaid =
+        change.electric !== undefined && change.electric !== null
+          ? (change.electricStatus ?? defaultBillStatus) === 'paid'
+          : Boolean(prevElectricLine && !prevElectricLine.unpaid);
+      const waterPaid =
+        change.water !== undefined && change.water !== null
+          ? (change.waterStatus ?? defaultBillStatus) === 'paid'
+          : Boolean(prevWaterLine && !prevWaterLine.unpaid);
+
+      const baseLines: ApartmentLedgerLine[] = unit.lines.filter(
+        (l) => l.kind !== 'electric' && l.kind !== 'water'
+      );
+      if (nextElectric != null && nextElectric > 0) {
+        baseLines.push({
+          kind: 'electric',
+          label: 'Electric Bill',
+          amountPaid: elecPaid ? nextElectric : null,
+          datePaid: elecPaid ? prevElectricLine?.datePaid || paidDateLabel : null,
+          electric: nextElectric,
+          water: null,
+          unpaid: !elecPaid,
+        });
+      }
+      if (nextWater != null && nextWater > 0) {
+        baseLines.push({
+          kind: 'water',
+          label: 'Water Bill',
+          amountPaid: waterPaid ? nextWater : null,
+          datePaid: waterPaid ? prevWaterLine?.datePaid || paidDateLabel : null,
+          electric: null,
+          water: nextWater,
+          unpaid: !waterPaid,
+        });
+      }
+
+      return { ...unit, lines: baseLines };
+    }),
+  }));
+
+  const nonUnitExpenses = prev.expenses.filter((item) => item.source !== 'unit_utility');
+  return rebuildRecordsState({
+    base: prev,
+    sheets: nextSheets,
+    nonUnitExpenses,
+    cashAllowance: prev.summary.cashAllowance,
+  });
+}
+
+export default function ApartmentRecordsView({
+  data: serverData,
+  initialBuildingId = null,
+}: {
+  data: ApartmentRecordsData;
+  initialBuildingId?: string | null;
+}) {
   const router = useRouter();
   const { showNotification } = useNotifications();
   const { confirm, dialog } = useAppDialog();
+  const [isPendingRoute, startRouteTransition] = useTransition();
+  const [records, setRecords] = useState<ApartmentRecordsData>(serverData);
+  const [activeBuildingId, setActiveBuildingId] = useState<string | null>(
+    initialBuildingId ?? serverData.buildingId ?? null
+  );
   const [bulkMode, setBulkMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<Record<string, UtilityDraft>>({});
@@ -173,19 +388,92 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
   const [expenseAmount, setExpenseAmount] = useState('');
   const [expenseDescription, setExpenseDescription] = useState('');
   const [expenseCategory, setExpenseCategory] = useState<ExpenseCategory>('other');
-  const [expenseDate, setExpenseDate] = useState(data.defaultExpenseDate);
-  const [expenseBuildingId, setExpenseBuildingId] = useState(data.buildingId || '');
+  const [expenseDate, setExpenseDate] = useState(serverData.defaultExpenseDate);
+  const [expenseBuildingId, setExpenseBuildingId] = useState(
+    initialBuildingId || serverData.buildingId || ''
+  );
   const [expenseRoomId, setExpenseRoomId] = useState('');
-  const selectedBuilding = data.buildingId || 'ALL';
+
+  useEffect(() => {
+    setRecords(serverData);
+  }, [serverData]);
+
+  // Instant 0ms client-side filter for apartment tabs when all buildings are loaded.
+  const data = useMemo<ApartmentRecordsData>(() => {
+    if (!activeBuildingId || records.buildingId === activeBuildingId) {
+      return records;
+    }
+    const filteredSheets = records.sheets.filter(
+      (sheet) => sheet.buildingId === activeBuildingId
+    );
+    const sheet = filteredSheets[0];
+    const filteredExpenses = sheet
+      ? sheet.expenses
+      : records.expenses.filter((item) => item.buildingId === activeBuildingId);
+    const collection = sheet ? sheet.collection : 0;
+    const expensesTotal = sheet
+      ? sheet.expenseTotal
+      : round2(filteredExpenses.reduce((s, e) => s + e.amount, 0));
+    const cashAllowance = sheet?.cashAllowance ?? 0;
+    const cheque = sheet?.cheque ?? 0;
+
+    return {
+      ...records,
+      buildingId: activeBuildingId,
+      sheets: filteredSheets,
+      expenses: filteredExpenses,
+      summary: {
+        collection,
+        expenses: expensesTotal,
+        cashAllowance,
+        cheque,
+        netIncome: round2(collection - expensesTotal),
+        grandTotal: round2(collection - expensesTotal - cashAllowance + cheque),
+        electricTotal: sheet ? sheet.electricTotal : 0,
+        waterTotal: sheet ? sheet.waterTotal : 0,
+        paidUnits: sheet ? sheet.paidUnits : 0,
+        unpaidUnits: sheet ? sheet.unpaidUnits : 0,
+        vacantUnits: sheet ? sheet.vacantUnits : 0,
+        newTenantUnits: sheet ? sheet.newTenantUnits : 0,
+        occupiedUnits: sheet ? sheet.occupiedUnits : 0,
+        totalUnits: sheet ? sheet.totalUnits : 0,
+      },
+    };
+  }, [records, activeBuildingId]);
+
+  const selectedBuilding = activeBuildingId || 'ALL';
+
+  const buildRecordsUrl = (monthKey: string, bldg: string) => {
+    const params = new URLSearchParams();
+    if (monthKey) params.set('month', monthKey);
+    if (bldg && bldg !== 'ALL') params.set('buildingId', bldg);
+    const qs = params.toString();
+    return qs ? `/admin/reports/apartment-records?${qs}` : '/admin/reports/apartment-records';
+  };
 
   const setQuery = (next: { month?: string; buildingId?: string }) => {
-    const params = new URLSearchParams();
-    const month = next.month ?? data.monthKey;
-    const buildingId = next.buildingId ?? selectedBuilding;
-    if (month) params.set('month', month);
-    if (buildingId && buildingId !== 'ALL') params.set('buildingId', buildingId);
-    const qs = params.toString();
-    router.push(qs ? `/admin/reports/apartment-records?${qs}` : '/admin/reports/apartment-records');
+    const nextBldg = next.buildingId ?? selectedBuilding;
+    const nextMonth = next.month ?? data.monthKey;
+
+    // Switching apartments within the same loaded month needs zero server calls.
+    if (next.month === undefined || next.month === records.monthKey) {
+      const normalized = nextBldg === 'ALL' ? null : nextBldg;
+      setActiveBuildingId(normalized);
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', buildRecordsUrl(nextMonth, nextBldg));
+      }
+      return;
+    }
+
+    startRouteTransition(() => {
+      router.push(buildRecordsUrl(nextMonth, nextBldg));
+    });
+  };
+
+  const refreshInBackground = () => {
+    startRouteTransition(() => {
+      router.refresh();
+    });
   };
 
   const orderedSheets = useMemo(() => {
@@ -206,9 +494,9 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
   const expenseUnitOptions = useMemo(() => {
     const buildingId = data.buildingId || expenseBuildingId;
     if (!buildingId) return [];
-    const sheet = data.sheets.find((item) => item.buildingId === buildingId);
+    const sheet = records.sheets.find((item) => item.buildingId === buildingId);
     return sheet ? sheet.units : [];
-  }, [data.buildingId, data.sheets, expenseBuildingId]);
+  }, [data.buildingId, records.sheets, expenseBuildingId]);
 
   const visibleUnits = useMemo(
     () => orderedSheets.flatMap((sheet) => sheet.units),
@@ -269,6 +557,13 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
     });
   };
 
+  // Opening bulk edit selects every unit on screen, so the electric and water fields are
+  // editable straight away. Untick a unit to leave it out.
+  const enterBulkMode = () => {
+    setBulkMode(true);
+    applySelection(visibleIds);
+  };
+
   const toggleUnit = (roomId: string) => {
     applySelection(
       selectedIds.includes(roomId)
@@ -318,12 +613,20 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
   };
 
   const saveBulk = async () => {
-    const updates = selectedIds
-      .map((roomId) => ({
-        roomId,
-        electric: parseDraftAmount(drafts[roomId]?.electric ?? ''),
-        water: parseDraftAmount(drafts[roomId]?.water ?? ''),
-      }))
+    // Only send units and fields that actually changed — avoids rewriting untouched units.
+    const updates = dirtyIds
+      .map((roomId) => {
+        const unit = unitsById.get(roomId);
+        const draft = drafts[roomId];
+        const saved = unit ? draftFromUnit(unit) : { electric: '', water: '' };
+        const electricChanged = (draft?.electric ?? '') !== saved.electric;
+        const waterChanged = (draft?.water ?? '') !== saved.water;
+        return {
+          roomId,
+          electric: electricChanged ? parseDraftAmount(draft?.electric ?? '') : null,
+          water: waterChanged ? parseDraftAmount(draft?.water ?? '') : null,
+        };
+      })
       .filter((row) => row.electric != null || row.water != null);
 
     if (updates.length === 0) {
@@ -348,7 +651,16 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
       return;
     }
 
+    const snapshotRecords = records;
+    const snapshotSelected = selectedIds;
+    const snapshotDrafts = drafts;
+    const snapshotStatus = billStatus;
+
+    // Apply optimistic update immediately so numbers & totals reflect in 0ms.
+    setRecords((prev) => applyOptimisticUtilitiesToRecords(prev, updates, snapshotStatus));
+    exitBulkMode();
     setSaving(true);
+
     try {
       const response = await fetch('/api/reports/apartment-records/utilities', {
         method: 'POST',
@@ -357,7 +669,7 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
           updates,
           startDate: data.startDate,
           endDate: data.endDate,
-          billStatus,
+          billStatus: snapshotStatus,
         }),
       });
       const json = await response.json();
@@ -369,9 +681,13 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
         title: 'Utilities saved',
         message: json.message || `Updated ${updates.length} units`,
       });
-      exitBulkMode();
-      router.refresh();
+      refreshInBackground();
     } catch (err) {
+      setRecords(snapshotRecords);
+      setBulkMode(true);
+      setSelectedIds(snapshotSelected);
+      setDrafts(snapshotDrafts);
+      setBillStatus(snapshotStatus);
       showNotification({
         type: 'error',
         title: 'Could not save',
@@ -389,12 +705,12 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
     setImportPreview(null);
   };
 
-  const postImport = async (file: File, dryRun: boolean) => {
+  const postImportPreview = async (file: File) => {
     const form = new FormData();
     form.append('file', file);
     form.append('startDate', data.startDate);
     form.append('endDate', data.endDate);
-    form.append('dryRun', dryRun ? 'true' : 'false');
+    form.append('dryRun', 'true');
     if (data.buildingId) form.append('buildingId', data.buildingId);
     const response = await fetch('/api/reports/apartment-records/import', {
       method: 'POST',
@@ -412,7 +728,7 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
     setImportPreview(null);
     setImporting(true);
     try {
-      const json = await postImport(file, true);
+      const json = await postImportPreview(file);
       setImportPreview(json.data as ImportPreview);
     } catch (err) {
       setImportFile(null);
@@ -427,10 +743,38 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
   };
 
   const commitImport = async () => {
-    if (!importFile) return;
+    if (!importPreview) return;
+    const previewToCommit = importPreview;
+    const optimisticUpdates = previewToCommit.rows
+      .filter((row) => row.matched && row.roomId)
+      .map((row) => ({
+        roomId: String(row.roomId),
+        electric: row.electric,
+        water: row.water,
+        electricStatus: row.electricStatus,
+        waterStatus: row.waterStatus,
+      }));
+
     setImporting(true);
     try {
-      const json = await postImport(importFile, false);
+      const response = await fetch('/api/reports/apartment-records/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          preview: previewToCommit,
+          startDate: data.startDate,
+          endDate: data.endDate,
+        }),
+      });
+      const json = await response.json();
+      if (!response.ok || !json.success) {
+        throw new Error(json.error || 'Failed to import apartment records');
+      }
+      if (optimisticUpdates.length > 0) {
+        setRecords((prev) =>
+          applyOptimisticUtilitiesToRecords(prev, optimisticUpdates, 'pending')
+        );
+      }
       showNotification({
         type: 'success',
         title: 'Import saved',
@@ -439,7 +783,7 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
       setImportOpen(false);
       setImportFile(null);
       setImportPreview(null);
-      router.refresh();
+      refreshInBackground();
     } catch (err) {
       showNotification({
         type: 'error',
@@ -453,13 +797,15 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
 
   const openNextPeriod = async () => {
     if (!data.nextPeriod) return;
+    const targetMonthKey = data.nextPeriod.monthKey;
+    const targetLabel = data.nextPeriod.periodShortLabel;
     setOpeningPeriod(true);
     try {
       const response = await fetch('/api/reports/apartment-records/period', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          monthKey: data.nextPeriod.monthKey,
+          monthKey: targetMonthKey,
           buildingId: data.buildingId || undefined,
         }),
       });
@@ -470,11 +816,12 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
       showNotification({
         type: 'success',
         title: 'Next period opened',
-        message: json.message || `Opened ${data.nextPeriod.periodShortLabel}`,
+        message: json.message || `Opened ${targetLabel}`,
       });
       setPeriodOpen(false);
-      setQuery({ month: data.nextPeriod.monthKey });
-      router.refresh();
+      startRouteTransition(() => {
+        router.push(buildRecordsUrl(targetMonthKey, selectedBuilding));
+      });
     } catch (err) {
       showNotification({
         type: 'error',
@@ -528,7 +875,59 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
       return;
     }
 
+    const chosenCategory = expenseCategory;
+    const chosenDate = expenseDate;
+    const chosenRoomId = expenseRoomId;
+    const targetBuilding = records.buildings.find((b) => b.id === buildingId);
+    const targetUnit = expenseUnitOptions.find((u) => u.roomId === chosenRoomId);
+    const tempId = `optimistic-exp-${Date.now()}`;
+    const snapshotRecords = records;
+
+    // Optimistic immediate UI update + close modal right away.
+    setRecords((prev) => {
+      const nonUnit = prev.expenses.filter((item) => item.source !== 'unit_utility');
+      if (isCashAllowanceCategory(chosenCategory)) {
+        const cashByBldg = new Map<string, number>();
+        for (const sh of prev.sheets) {
+          cashByBldg.set(sh.buildingId, sh.cashAllowance ?? 0);
+        }
+        cashByBldg.set(buildingId, round2((cashByBldg.get(buildingId) || 0) + amount));
+        return rebuildRecordsState({
+          base: prev,
+          sheets: prev.sheets,
+          nonUnitExpenses: nonUnit,
+          cashAllowance: round2(prev.summary.cashAllowance + amount),
+          cashAllowanceByBuilding: cashByBldg,
+        });
+      }
+
+      const newItem: ApartmentExpenseItem = {
+        id: tempId,
+        date: formatClientExcelDay(chosenDate),
+        description,
+        amount,
+        category: chosenCategory,
+        categoryLabel: formatReportCategoryLabel(chosenCategory),
+        buildingId,
+        buildingName: targetBuilding?.shortName ?? null,
+        unit: targetUnit?.unit ?? null,
+        source: 'expense',
+      };
+      return rebuildRecordsState({
+        base: prev,
+        sheets: prev.sheets,
+        nonUnitExpenses: [...nonUnit, newItem],
+        cashAllowance: prev.summary.cashAllowance,
+      });
+    });
+
+    setExpenseOpen(false);
+    setExpenseAmount('');
+    setExpenseDescription('');
+    setExpenseCategory('other');
+    setExpenseRoomId('');
     setSavingExpense(true);
+
     try {
       const response = await fetch('/api/expenses', {
         method: 'POST',
@@ -536,28 +935,39 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
         body: JSON.stringify({
           amount,
           description,
-          category: expenseCategory,
-          expenseDate,
+          category: chosenCategory,
+          expenseDate: chosenDate,
           buildingId,
-          ...(expenseRoomId ? { roomId: expenseRoomId } : {}),
+          ...(chosenRoomId ? { roomId: chosenRoomId } : {}),
         }),
       });
       const json = await response.json();
       if (!response.ok) {
         throw new Error(json.error || 'Failed to add expense');
       }
+      const realId = json?.expense?.id ? String(json.expense.id) : null;
+      if (realId) {
+        setRecords((prev) => ({
+          ...prev,
+          expenses: prev.expenses.map((item) =>
+            item.id === tempId ? { ...item, id: realId } : item
+          ),
+          sheets: prev.sheets.map((sh) => ({
+            ...sh,
+            expenses: sh.expenses.map((item) =>
+              item.id === tempId ? { ...item, id: realId } : item
+            ),
+          })),
+        }));
+      }
       showNotification({
         type: 'success',
         title: 'Expense added',
         message: `${description} saved to ${data.periodShortLabel}`,
       });
-      setExpenseOpen(false);
-      setExpenseAmount('');
-      setExpenseDescription('');
-      setExpenseCategory('other');
-      setExpenseRoomId('');
-      router.refresh();
+      refreshInBackground();
     } catch (err) {
+      setRecords(snapshotRecords);
       showNotification({
         type: 'error',
         title: 'Could not add expense',
@@ -577,7 +987,20 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
     });
     if (!ok) return;
 
+    const snapshotRecords = records;
     setDeletingExpenseId(item.id);
+    setRecords((prev) => {
+      const nonUnit = prev.expenses.filter(
+        (row) => row.source !== 'unit_utility' && row.id !== item.id
+      );
+      return rebuildRecordsState({
+        base: prev,
+        sheets: prev.sheets,
+        nonUnitExpenses: nonUnit,
+        cashAllowance: prev.summary.cashAllowance,
+      });
+    });
+
     try {
       const response = await fetch(`/api/expenses/${item.id}`, { method: 'DELETE' });
       const json = await response.json().catch(() => ({}));
@@ -589,8 +1012,9 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
         title: 'Expense deleted',
         message: `${item.description} removed from ${data.periodShortLabel}`,
       });
-      router.refresh();
+      refreshInBackground();
     } catch (err) {
+      setRecords(snapshotRecords);
       showNotification({
         type: 'error',
         title: 'Could not delete expense',
@@ -666,6 +1090,11 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
             </div>
           </div>
           <div className="flex flex-wrap items-end gap-2">
+            {isPendingRoute ? (
+              <span className="self-center text-xs font-medium text-gray-500" aria-live="polite">
+                Syncing…
+              </span>
+            ) : null}
             <label className="text-sm text-gray-600">
               Billing period
               <select
@@ -720,7 +1149,7 @@ export default function ApartmentRecordsView({ data }: { data: ApartmentRecordsD
             saving={saving}
             dirtyCount={dirtyIds.length}
             onBillStatusChange={setBillStatus}
-            onToggleBulk={() => (bulkMode ? void leaveBulkMode() : setBulkMode(true))}
+            onToggleBulk={() => (bulkMode ? void leaveBulkMode() : enterBulkMode())}
             onImport={() => setImportOpen(true)}
             onSave={() => void saveBulk()}
           />
@@ -1062,7 +1491,7 @@ function TenantListToolbar({
     <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
       <p className="min-w-0 flex-1 text-sm text-gray-600">
         {bulkMode
-          ? 'Tick units, then type electric and water. Type 0 to remove a bill.'
+          ? 'Every unit is ready for electric and water. Untick any unit to skip it. Type 0 to remove a bill.'
           : 'Rent, electric and water for each unit this cycle.'}
       </p>
       <div className="flex shrink-0 flex-wrap items-center gap-2">

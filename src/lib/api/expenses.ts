@@ -1,6 +1,7 @@
 import pool from '../db';
 import { Expense } from '@/types/database';
 import { clampPageLimit } from '@/lib/db/query-limits';
+import { runInBackground } from '@/lib/server/background';
 
 interface ExpenseFilters {
   search?: string;
@@ -43,14 +44,19 @@ async function syncExpenseToExpensesBoard(expense: Expense): Promise<void> {
 }
 
 async function afterExpenseWrite(expense: Expense): Promise<Expense> {
-  const full = (await getExpenseById(expense.id)) || expense;
-  await syncExpenseToExpensesBoard(full);
+  const needsNames =
+    (expense.buildingId && !expense.buildingName) || (expense.roomId && !expense.roomNumber);
+  const full = needsNames ? (await getExpenseById(expense.id)) || expense : expense;
   try {
-    const { invalidateDashboardCache } = await import('@/lib/cache/memory-cache');
+    const { invalidateDashboardCache, invalidateApartmentRecordsMetaCache } = await import(
+      '@/lib/cache/memory-cache'
+    );
     invalidateDashboardCache();
+    invalidateApartmentRecordsMetaCache();
   } catch (err) {
     console.error('Dashboard cache invalidation after expense failed:', err);
   }
+  runInBackground(() => syncExpenseToExpensesBoard(full));
   return full;
 }
 
@@ -225,12 +231,22 @@ export async function createExpense(expenseData: Partial<Expense>): Promise<Expe
     
     if (hasRoomId) {
       query = `
-        INSERT INTO expenses (
-          building_id, room_id, category, amount, description,
-          vendor_name, expense_date, receipt_url, notes, parenta_txn_id
+        WITH inserted AS (
+          INSERT INTO expenses (
+            building_id, room_id, category, amount, description,
+            vendor_name, expense_date, receipt_url, notes, parenta_txn_id
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+          RETURNING *
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-        RETURNING *
+        SELECT
+          inserted.*,
+          b.name AS building_name,
+          b.address_line1 AS building_address,
+          r.room_number
+        FROM inserted
+        LEFT JOIN buildings b ON inserted.building_id = b.id
+        LEFT JOIN rooms r ON inserted.room_id = r.id
       `;
       
       values = [
@@ -247,12 +263,20 @@ export async function createExpense(expenseData: Partial<Expense>): Promise<Expe
       ];
     } else {
       query = `
-        INSERT INTO expenses (
-          building_id, category, amount, description,
-          vendor_name, expense_date, receipt_url, notes, parenta_txn_id
+        WITH inserted AS (
+          INSERT INTO expenses (
+            building_id, category, amount, description,
+            vendor_name, expense_date, receipt_url, notes, parenta_txn_id
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          RETURNING *
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-        RETURNING *
+        SELECT
+          inserted.*,
+          b.name AS building_name,
+          b.address_line1 AS building_address
+        FROM inserted
+        LEFT JOIN buildings b ON inserted.building_id = b.id
       `;
       
       values = [
@@ -385,7 +409,7 @@ export async function updateExpense(
 /**
  * Delete an expense (soft delete — cancelled, excluded from apartment records and lists)
  */
-export async function deleteExpense(id: string): Promise<void> {
+export async function deleteExpense(id: string): Promise<Expense | null> {
   try {
     const query = `
       UPDATE expenses
@@ -393,6 +417,7 @@ export async function deleteExpense(id: string): Promise<void> {
           updated_at = NOW()
       WHERE id = $1
         AND COALESCE(expense_status, 'pending') IS DISTINCT FROM 'cancelled'
+      RETURNING *
     `;
     
     const result = await pool.query(query, [id]);
@@ -406,6 +431,8 @@ export async function deleteExpense(id: string): Promise<void> {
     } catch (err) {
       console.error('Dashboard cache invalidation after expense delete failed:', err);
     }
+    const row = result.rows[0] as Record<string, unknown> | undefined;
+    return row && row.amount !== undefined ? mapRowToExpense(row) : null;
   } catch (error) {
     console.error('Error deleting expense:', error);
     throw error;

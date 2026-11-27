@@ -3,6 +3,7 @@ import {
   CASH_ALLOWANCE_CATEGORIES,
   cashAllowanceExpenseSql,
   expenseLiveSql,
+  isCashAllowanceCategory,
   operatingExpenseSql,
   utilityBillInPeriodSql,
   utilityBillLiveSql,
@@ -11,6 +12,10 @@ import {
 describe('period-money-rules', () => {
   it('treats cash allowance and owner draw as non-operating categories', () => {
     expect(CASH_ALLOWANCE_CATEGORIES).toEqual(['cash_allowance', 'owner_draw']);
+    expect(isCashAllowanceCategory('cash_allowance')).toBe(true);
+    expect(isCashAllowanceCategory('owner_draw')).toBe(true);
+    expect(isCashAllowanceCategory('cleaning')).toBe(false);
+    expect(isCashAllowanceCategory(null)).toBe(false);
     expect(operatingExpenseSql('e')).toBe(
       "COALESCE(e.category, 'other') NOT IN ('cash_allowance', 'owner_draw')"
     );

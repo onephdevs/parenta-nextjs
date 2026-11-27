@@ -107,8 +107,10 @@ function createPool(): Pool {
       connectionString,
       ssl: useSsl ? { rejectUnauthorized: false } : false,
       max: 10, // single PM2 process; keep conservative vs Supabase pooler limits
-      // Recycle before remote idle killers; keepAlive detects half-open sockets.
-      idleTimeoutMillis: 15_000,
+      // Keep warm TLS sockets alive while users read/edit on a page (15s was killing
+      // connections mid-edit and forcing a fresh SSL handshake on Save); keepAlive +
+      // one-shot retry handle half-open NAT sockets.
+      idleTimeoutMillis: 60_000,
       connectionTimeoutMillis: 10_000, // fail fast under exhaustion (default 0 waits forever)
       keepAlive: true,
       keepAliveInitialDelayMillis: 10_000,

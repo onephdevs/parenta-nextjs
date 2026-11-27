@@ -42,10 +42,18 @@ export const PUBLIC_PORTFOLIO_KEY = 'public:portfolio';
 /** Homepage portfolio aggregates — safe to cache a few minutes. */
 export const PUBLIC_PORTFOLIO_TTL_MS = 5 * 60_000;
 
+export const APARTMENT_RECORDS_META_KEY = 'apartment-records:meta';
+/** Active building list + earliest ledger date rarely change. */
+export const APARTMENT_RECORDS_META_TTL_MS = 60_000;
+
 export function invalidateDashboardCache(): void {
   cacheDelete(DASHBOARD_METRICS_KEY);
   cacheDelete(DASHBOARD_STATS_KEY);
   cacheDeletePrefix('dashboard:');
+}
+
+export function invalidateApartmentRecordsMetaCache(): void {
+  cacheDelete(APARTMENT_RECORDS_META_KEY);
 }
 
 export function invalidatePublicPortfolioCache(): void {

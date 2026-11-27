@@ -10,7 +10,7 @@
 ## Steps
 1. Sidebar **Apartment records** (`/admin/reports/apartment-records`). Pick **All apartments** to see both buildings (each building has its own table), or pick **Balibago** or **Villasol** for one building. Set **Billing period** (16th–15th cycle).
 2. At cycle start, if **Add next period** is visible: click it → **Open {dates}**. That creates missing rent invoices for occupied units (future months stay draft). Do not use this to record cash. To look at a period already opened, only change **Billing period**.
-3. Electric and water: **Import CSV** if you have the APRT. RECORDS file (drop `.xlsx` / CSV, check **Matched** vs **No room**, **Import {n} units**). Rent and expenses are not imported. Or **Edit bulk** → tick units → type amounts → **Unpaid** or **Paid** → **Save utilities** → **Done**. Type **0** to remove electric or water. Leave a field blank to leave that bill unchanged.
+3. Electric and water: **Import CSV** if you have the APRT. RECORDS file (drop `.xlsx` / CSV, check **Matched** vs **No room**, **Import {n} units**). Rent and expenses are not imported. Or **Edit bulk** → every unit is ready at once → type amounts (untick any unit to skip it) → **Unpaid** or **Paid** → **Save utilities** → **Done**. Type **0** to remove electric or water. Leave a field blank to leave that bill unchanged.
 4. On the right, **Add expense** for a cost in this cycle (**Amount**, **Description**, **Category**, **Date** inside the 16th–15th; **Apartment** if **All apartments** is selected). **Save expense**. Trash **Delete** on a row removes a mistaken line (confirm **Delete expense?**). Rent cash is still recorded from the tenant’s unit row (click the row, or **Payments**). Optional: **Print**.
 
 ## Which button when
@@ -22,7 +22,7 @@ Use this table for the video walkthrough and for day-to-day.
 | **Billing period** | Look at a 16th–15th cycle already opened. | Pick a labelled cycle (e.g. Jun 16–Jul 15). | Creating the next cycle — that is **Add next period**. |
 | **Add next period** | Cycle start: the following 16th–15th is not open yet. Hidden when that period already exists, or if you are more than one cycle ahead. | Click **Add next period** → **Open {dates}**. Creates missing rent invoices for occupied units (future months stay draft). Then add electric, water, and expenses on that period. | Re-opening a period already in the dropdown. |
 | **Import CSV** | You have the APRT. RECORDS spreadsheet (or a CSV) of electric and water for the cycle on screen. | Drop `.xlsx` / `.csv` (or **Download CSV template**) → check **Matched** / **No room** → **Import {n} units**. | Rent, expenses, or due dates. Those are not in the file. |
-| **Edit bulk** | No spreadsheet, or you need to fix a few units’ electric / water (including **0**). | Tick units (or the header checkbox) → type amounts → **Unpaid** or **Paid** → **Save utilities** → **Done**. | Changing rent paid/unpaid. |
+| **Edit bulk** | No spreadsheet, or you need to fix a few units’ electric / water (including **0**). | Click **Edit bulk** (all units are selected and ready) → type amounts (untick a unit to skip it) → **Unpaid** or **Paid** → **Save utilities** → **Done**. | Changing rent paid/unpaid. |
 | **Unpaid** / **Paid** | After **Edit bulk**, for the amounts you are about to save. | **Unpaid** = still owes. **Paid** = already collected. Applies to every ticked unit on **Save utilities**. | Leaving unsaved amounts — use **Save utilities** first. |
 | **Save utilities** | You typed at least one electric or water amount on a ticked unit, including **0**. The button shows how many units will be saved, for example **Save 6 units**. | Toast **Utilities saved**. **0** removes that bill for this cycle (cell goes back to **—**). Blank fields are left unchanged. | Nothing to save: the button stays off until you change an amount. |
 | **Done** | Leave bulk edit after saving. | Clears ticks and amount fields. If you typed amounts that are not saved yet, the button reads **Discard changes** and the page asks before it throws them away. | Saving — use **Save utilities** first. |
@@ -52,7 +52,7 @@ Use this table for the video walkthrough and for day-to-day.
 - **Import CSV** or **Edit bulk** for electric and water. **Add expense** on the right. Rent invoices for occupied units are created when you open the next billing period.
 
 **Tenant list toolbar**
-- Hint line: **Rent, electric and water for each unit this cycle.** While editing: **Tick units, then type electric and water. Type 0 to remove a bill.**
+- Hint line: **Rent, electric and water for each unit this cycle.** While editing: **Every unit is ready for electric and water. Untick any unit to skip it. Type 0 to remove a bill.**
 - **Import CSV** — dialog **Import CSV**. Dropzone: **Drop the apartment records spreadsheet or CSV**. Hint: APRT. RECORDS (Balibago left, Villasol right) or `building,unit,electric,water` CSV. **Download CSV template**. Preview columns: **Unit**, **Electric**, **Water**, **Match**. Footer **Cancel** / **Import {n} units** (disabled until at least one row matches a room). Unmatched rows are skipped.
 - **Edit bulk** becomes **Done** while editing, or **Discard changes** when amounts are typed but not saved.
 - While bulk: **Unpaid** / **Paid** select (aria **Bill status for selected units**), **Save utilities**.
