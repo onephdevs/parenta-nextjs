@@ -1,16 +1,21 @@
 'use client';
 
-import { useEffect, useMemo, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   ArrowLeft,
   Calendar,
+  Mail,
   Pencil,
+  Phone,
   Plus,
   Printer,
   Trash2,
   Upload,
+  Wallet,
+  X,
   Zap,
 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -393,6 +398,7 @@ export default function ApartmentRecordsView({
     initialBuildingId || serverData.buildingId || ''
   );
   const [expenseRoomId, setExpenseRoomId] = useState('');
+  const [openRoomId, setOpenRoomId] = useState<string | null>(null);
 
   useEffect(() => {
     setRecords(serverData);
@@ -503,6 +509,14 @@ export default function ApartmentRecordsView({
     [orderedSheets]
   );
   const visibleIds = useMemo(() => visibleUnits.map((unit) => unit.roomId), [visibleUnits]);
+  const openUnitPanel = useMemo(() => {
+    if (!openRoomId) return null;
+    for (const sheet of orderedSheets) {
+      const unit = sheet.units.find((row) => row.roomId === openRoomId);
+      if (unit) return { unit, buildingName: sheet.shortName || sheet.name };
+    }
+    return null;
+  }, [openRoomId, orderedSheets]);
   const unitsById = useMemo(
     () => new Map(visibleUnits.map((unit) => [unit.roomId, unit])),
     [visibleUnits]
@@ -560,6 +574,7 @@ export default function ApartmentRecordsView({
   // Opening bulk edit selects every unit on screen, so the electric and water fields are
   // editable straight away. Untick a unit to leave it out.
   const enterBulkMode = () => {
+    setOpenRoomId(null);
     setBulkMode(true);
     applySelection(visibleIds);
   };
@@ -1169,6 +1184,7 @@ export default function ApartmentRecordsView({
                 onToggleUnit={toggleUnit}
                 onToggleSheet={() => toggleSheet(sheet.units)}
                 onDraftChange={setDraftValue}
+                onOpenUnit={setOpenRoomId}
               />
             ))
           )}
@@ -1353,7 +1369,7 @@ export default function ApartmentRecordsView({
               <li>Rent: one invoice per occupied unit for this month, skipped if it already exists</li>
               <li>Electric and water: Import CSV or Edit bulk after the period opens</li>
               <li>Expenses: Add expense on the right-hand list</li>
-              <li>Rent payments: open a tenant&apos;s unit row to record them</li>
+              <li>Rent payments: open the unit panel, then Payment, or use Payments</li>
             </ul>
           </div>
         ) : (
@@ -1461,6 +1477,14 @@ export default function ApartmentRecordsView({
           </FormField>
         </div>
       </Dialog>
+      {openUnitPanel ? (
+        <UnitTenantPanel
+          unit={openUnitPanel.unit}
+          buildingName={openUnitPanel.buildingName}
+          periodLabel={data.periodShortLabel}
+          onClose={() => setOpenRoomId(null)}
+        />
+      ) : null}
       {dialog}
     </div>
   );
@@ -1618,6 +1642,7 @@ function BuildingTenantList({
   onToggleUnit,
   onToggleSheet,
   onDraftChange,
+  onOpenUnit,
 }: {
   sheet: ApartmentBuildingSheet;
   showTitle: boolean;
@@ -1627,6 +1652,7 @@ function BuildingTenantList({
   onToggleUnit: (roomId: string) => void;
   onToggleSheet: () => void;
   onDraftChange: (roomId: string, field: keyof UtilityDraft, value: string) => void;
+  onOpenUnit: (roomId: string) => void;
 }) {
   const sheetIds = sheet.units.map((unit) => unit.roomId);
   const selectedInSheet = sheetIds.filter((id) => selectedIds.includes(id)).length;
@@ -1678,6 +1704,7 @@ function BuildingTenantList({
               draft={drafts[unit.roomId]}
               onToggle={() => onToggleUnit(unit.roomId)}
               onDraftChange={onDraftChange}
+              onOpen={() => onOpenUnit(unit.roomId)}
             />
           ))}
         </div>
@@ -1707,6 +1734,7 @@ function UnitRecordRow({
   draft,
   onToggle,
   onDraftChange,
+  onOpen,
 }: {
   unit: ApartmentUnitBlock;
   bulkMode: boolean;
@@ -1714,13 +1742,14 @@ function UnitRecordRow({
   draft?: UtilityDraft;
   onToggle: () => void;
   onDraftChange: (roomId: string, field: keyof UtilityDraft, value: string) => void;
+  onOpen: () => void;
 }) {
   const rent = unitRentAmount(unit);
   const dateInfo = unitDate(unit);
 
   return (
     <WorkItemRow
-      href={bulkMode ? undefined : unit.href}
+      onClick={bulkMode ? undefined : onOpen}
       leading={
         bulkMode ? (
           <Checkbox
@@ -2124,5 +2153,211 @@ function SummaryRow({
       <span className={labelClass}>{label}</span>
       <span className={valueClass}>{display}</span>
     </div>
+  );
+}
+
+function formatPanelDate(iso: string | null): string {
+  if (!iso) return '—';
+  const day = iso.slice(0, 10);
+  const date = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString('en-PH', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+function panelLineAmount(unit: ApartmentUnitBlock, line: ApartmentLedgerLine): number | null {
+  if (line.amountPaid != null) return line.amountPaid;
+  if (line.kind === 'electric' && line.electric != null) return line.electric;
+  if (line.kind === 'water' && line.water != null) return line.water;
+  if (line.kind === 'rent' && line.unpaid && unit.monthlyRate > 0) return unit.monthlyRate;
+  return null;
+}
+
+function UnitTenantPanel({
+  unit,
+  buildingName,
+  periodLabel,
+  onClose,
+}: {
+  unit: ApartmentUnitBlock;
+  buildingName: string;
+  periodLabel: string;
+  onClose: () => void;
+}) {
+  const [mounted, setMounted] = useState(false);
+  const [slidIn, setSlidIn] = useState(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const occupied = Boolean(unit.tenantId);
+  const name = unit.tenantName || (unit.payStatus === 'vacant' ? 'Vacant' : 'No tenant');
+  const moneyLines = unit.lines.filter((line) => line.kind !== 'vacant' && line.kind !== 'newTenant');
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setSlidIn(true));
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onCloseRef.current();
+    };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
+  if (!mounted || typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div className="fixed inset-0 z-[110] overflow-hidden">
+      <div
+        className={`absolute inset-0 bg-gray-900/50 transition-opacity duration-300 lg:left-64 ${
+          slidIn ? 'opacity-100' : 'opacity-0'
+        }`}
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <div className="pointer-events-none absolute inset-y-0 left-0 right-0 flex justify-end lg:left-64">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={name}
+          className={`pointer-events-auto flex h-full w-full max-w-md flex-col bg-white shadow-2xl transition-transform duration-300 ease-out ${
+            slidIn ? 'translate-x-0' : 'translate-x-full'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
+            <div className="min-w-0">
+              <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
+                Unit {unit.unit} · {buildingName}
+              </p>
+              <h2 className="mt-1 truncate text-lg font-semibold text-gray-900">{name}</h2>
+              <span
+                className={`mt-2 inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${statusPillClass(rentStatusTone(unit.payStatus))}`}
+              >
+                {rentStatusWord(unit)}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md p-1 text-gray-400 hover:text-gray-700"
+              aria-label="Close"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-5">
+            {occupied ? (
+              <section className="space-y-3">
+                <h3 className="text-sm font-semibold text-gray-900">Tenant</h3>
+                <div className="space-y-2 text-sm text-gray-700">
+                  <p className="flex items-center gap-2">
+                    <Phone className="h-4 w-4 text-gray-400" />
+                    {unit.phone ? (
+                      <a href={`tel:${unit.phone}`} className="hover:text-gray-900">
+                        {unit.phone}
+                      </a>
+                    ) : (
+                      <span className="text-gray-400">No phone</span>
+                    )}
+                  </p>
+                  <p className="flex items-center gap-2">
+                    <Mail className="h-4 w-4 text-gray-400" />
+                    {unit.email ? (
+                      <a href={`mailto:${unit.email}`} className="truncate hover:text-gray-900">
+                        {unit.email}
+                      </a>
+                    ) : (
+                      <span className="text-gray-400">No email</span>
+                    )}
+                  </p>
+                </div>
+                <dl className="grid grid-cols-2 gap-3 text-sm">
+                  <div>
+                    <dt className="text-[11px] font-medium uppercase tracking-wide text-gray-500">Lease start</dt>
+                    <dd className="mt-1 text-gray-900">{formatPanelDate(unit.leaseStart)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] font-medium uppercase tracking-wide text-gray-500">Lease end</dt>
+                    <dd className="mt-1 text-gray-900">{formatPanelDate(unit.leaseEnd)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] font-medium uppercase tracking-wide text-gray-500">Monthly rent</dt>
+                    <dd className="mt-1 tabular-nums text-gray-900">
+                      {unit.monthlyRate > 0 ? formatCurrency(unit.monthlyRate) : '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] font-medium uppercase tracking-wide text-gray-500">Due date</dt>
+                    <dd className="mt-1 text-gray-900">{unit.dueDate || '—'}</dd>
+                  </div>
+                </dl>
+              </section>
+            ) : (
+              <p className="text-sm text-gray-600">No tenant is assigned to this unit.</p>
+            )}
+
+            <section>
+              <h3 className="text-sm font-semibold text-gray-900">This period</h3>
+              <p className="mt-0.5 text-xs text-gray-500">{periodLabel}</p>
+              {moneyLines.length === 0 ? (
+                <p className="mt-3 text-sm text-gray-500">Nothing recorded for this unit yet.</p>
+              ) : (
+                <ul className="mt-3 divide-y divide-gray-100 border-y border-gray-100">
+                  {moneyLines.map((line) => {
+                    const amount = panelLineAmount(unit, line);
+                    return (
+                      <li key={`${line.kind}-${line.label}`} className="flex items-center justify-between gap-3 py-2.5">
+                        <div className="min-w-0">
+                          <p className="text-sm text-gray-900">{line.label}</p>
+                          <p className="text-xs text-gray-500">
+                            {line.datePaid ? `Paid ${line.datePaid}` : line.unpaid ? 'Unpaid' : '—'}
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 text-sm tabular-nums ${
+                            line.unpaid ? 'font-medium text-rose-700' : 'text-gray-900'
+                          }`}
+                        >
+                          {amount == null ? '—' : formatCurrency(amount)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          </div>
+
+          {occupied && unit.tenantId ? (
+            <div className="flex items-center justify-between gap-3 border-t border-gray-200 px-5 py-4">
+              <Link
+                href={unit.href}
+                className="text-sm font-medium text-gray-600 hover:text-gray-900"
+              >
+                Full profile
+              </Link>
+              <Link href={`/admin/financial/payments/new?tenantId=${unit.tenantId}`}>
+                <Button size="sm" leftIcon={<Wallet className="h-4 w-4" />}>
+                  Payment
+                </Button>
+              </Link>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>,
+    document.body
   );
 }

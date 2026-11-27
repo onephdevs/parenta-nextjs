@@ -11,7 +11,7 @@
 1. Sidebar **Apartment records** (`/admin/reports/apartment-records`). Pick **All apartments** to see both buildings (each building has its own table), or pick **Balibago** or **Villasol** for one building. Set **Billing period** (16th–15th cycle).
 2. At cycle start, if **Add next period** is visible: click it → **Open {dates}**. That creates missing rent invoices for occupied units (future months stay draft). Do not use this to record cash. To look at a period already opened, only change **Billing period**.
 3. Electric and water: **Import CSV** if you have the APRT. RECORDS file (drop `.xlsx` / CSV, check **Matched** vs **No room**, **Import {n} units**). Rent and expenses are not imported. Or **Edit bulk** → every unit is ready at once → type amounts (untick any unit to skip it) → **Unpaid** or **Paid** → **Save utilities** → **Done**. Type **0** to remove electric or water. Leave a field blank to leave that bill unchanged.
-4. On the right, **Add expense** for a cost in this cycle (**Amount**, **Description**, **Category**, **Date** inside the 16th–15th; **Apartment** if **All apartments** is selected). **Save expense**. Trash **Delete** on a row removes a mistaken line (confirm **Delete expense?**). Rent cash is still recorded from the tenant’s unit row (click the row, or **Payments**). Optional: **Print**.
+4. On the right, **Add expense** for a cost in this cycle (**Amount**, **Description**, **Category**, **Date** inside the 16th–15th; **Apartment** if **All apartments** is selected). **Save expense**. Trash **Delete** on a row removes a mistaken line (confirm **Delete expense?**). Click a unit row to open that tenant in a side panel. **Payment** on the panel records rent. Optional: **Print**.
 
 ## Which button when
 Use this table for the video walkthrough and for day-to-day.
@@ -29,7 +29,7 @@ Use this table for the video walkthrough and for day-to-day.
 | **Add expense** | A cash-out belongs in this 16th–15th cycle. | **Amount**, **Description**, **Category**, **Date** (inside the cycle); **Apartment** if **All apartments** is selected; **Save expense**. | Electric / water (use Import CSV or Edit bulk). |
 | Expense **Delete** (trash) | A period expense was entered by mistake. | Click the trash → confirm **Delete expense?**. The line leaves this cycle’s list and totals. | Changing the amount — open the row and use **Edit Expense**. |
 | **View all expenses** | You need the full Expenses list. | Opens `/admin/financial/expenses`. | Adding this period’s line — stay on **Add expense**. |
-| Unit row | Open that tenant (or vacant room) to collect rent or check the lease. | Occupied → tenant profile. Vacant → room. Off during **Edit bulk**. | Typing rent on this page — there is no rent amount field here. |
+| Unit row | See who is in the unit without leaving this page. | Side panel: name, phone, email, lease, and this period’s rent, electric, and water (from the page already loaded). **Payment** records rent. **Full profile** opens the tenant page. Vacant units show no tenant. Off during **Edit bulk**. | Typing rent on this page — there is no rent amount field here. |
 | Expense row | Open that expense’s detail. | `/admin/financial/expenses/[id]` (**Edit Expense** / **Delete**). | Adding a new expense. |
 | **Print** | Paper copy of the ledger on screen. | Browser print dialog. | Excel export — this page has no Export button. |
 | **All reports** | Leave this ledger for another report. | Back to `/admin/reports`. | Switching buildings — use the apartment buttons. |
@@ -43,7 +43,7 @@ Use this table for the video walkthrough and for day-to-day.
 **Apartment + period bar**
 - Apartment buttons: **All apartments**, then each building short name (**Balibago**, **Villasol**). Only one is selected at a time.
 - **Billing period** select — labelled 16th–15th ranges, not calendar months.
-- **Add next period** — only if the next cycle is allowed (one period ahead of the current Manila cycle). Dialog title **Add next billing period**. Confirm **Open {short dates}**. **Cancel**. Dialog copy: rent invoices for occupied units (skip if they already exist); then Import CSV / Edit bulk / Add expense; rent payments are recorded from the tenant’s unit row.
+- **Add next period** — only if the next cycle is allowed (one period ahead of the current Manila cycle). Dialog title **Add next billing period**. Confirm **Open {short dates}**. **Cancel**. Dialog copy: rent invoices for occupied units (skip if they already exist); then Import CSV / Edit bulk / Add expense; rent payments are recorded from **Payment** on the unit panel, or Payments.
 
 **Status line** (above the ledger)
 - One line for the units on screen: **{n} unpaid**, **{n} partial**, **{n} paid**, **{n} vacant** (plus **{n} new** when there are new tenants), and **{amount} rent still due this cycle** when anything is owed.
@@ -82,14 +82,14 @@ Use this table for the video walkthrough and for day-to-day.
 
 **Not on this page**
 - No search, pagination, column sort, bulk delete of units, or Excel/PDF export.
-- No **Process Payment** / **Collect rent** button — go to **Payments** (or click the tenant row, then collect).
+- No **Process Payment** / **Collect rent** button on the ledger. Open a unit, then **Payment**, or go to **Payments**.
 - Related reports: **Unit × Month Collections**, **Disbursement / Cash-flow**.
 
 ## Done when
 Each unit shows rent, due date (from the lease, or date paid once collected), electric, water, and paid/unpaid status. A mistaken expense can be deleted from this page. Electric or water typed as **0** is gone after refresh. Collection, electric, water, and expenses match the period you selected, and the Expenses card total matches **Less expenses** in the summary.
 
 ## Watch out for
-Use **Collect rent** to record a rent payment — there is no rent amount field here. Vacant meter amounts are not tenant collection. Import, bulk electric/water, and **Add expense** update the billing period on screen. You can only open one period ahead of the current cycle. **Save utilities** before **Done**. If you click **Done** with amounts still unsaved, the page asks before discarding them. Type **0** in Electric or Water to remove that bill; leave the field blank to leave it unchanged. Expense **Date** outside the cycle on screen will not save. **Delete expense** cannot be undone from this screen.
+Use **Payment** on the unit panel (or **Payments**) to record rent — there is no rent amount field on the ledger. Clicking a unit stays on this page. Vacant meter amounts are not tenant collection. Import, bulk electric/water, and **Add expense** update the billing period on screen. You can only open one period ahead of the current cycle. **Save utilities** before **Done**. If you click **Done** with amounts still unsaved, the page asks before discarding them. Type **0** in Electric or Water to remove that bill; leave the field blank to leave it unchanged. Expense **Date** outside the cycle on screen will not save. **Delete expense** cannot be undone from this screen.
 
 ## Video
 https://youtu.be/UnoXLo2l17U

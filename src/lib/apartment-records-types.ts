@@ -49,7 +49,12 @@ export interface ApartmentUnitBlock {
   unit: string;
   tenantName: string | null;
   tenantId: string | null;
+  /** Kept for the full profile. The unit row opens a panel from this payload instead of navigating. */
   href: string;
+  phone: string | null;
+  email: string | null;
+  leaseStart: string | null;
+  leaseEnd: string | null;
   payStatus: ApartmentPayStatus;
   monthlyRate: number;
   dueDate: string | null;

@@ -256,6 +256,8 @@ interface RoomRow {
   billing_cycle_start_day: unknown;
   tenant_id: string | null;
   tenant_name: string | null;
+  tenant_phone: string | null;
+  tenant_email: string | null;
   due_date: unknown;
 }
 
@@ -474,6 +476,10 @@ function buildUnit(params: {
     tenantName,
     tenantId: room.tenant_id,
     href: room.tenant_id ? `/admin/tenants/${room.tenant_id}` : `/admin/rooms/${room.room_id}`,
+    phone: vacant ? null : room.tenant_phone?.trim() || null,
+    email: vacant ? null : room.tenant_email?.trim() || null,
+    leaseStart: vacant ? null : isoDate(room.start_date),
+    leaseEnd: vacant ? null : isoDate(room.end_date),
     payStatus,
     monthlyRate,
     dueDate: vacant ? null : dueDate,
@@ -522,6 +528,8 @@ export async function getApartmentRecords(params: {
         tra.billing_cycle_start_day,
         t.id AS tenant_id,
         NULLIF(TRIM(CONCAT(COALESCE(t.first_name, ''), ' ', COALESCE(t.last_name, ''))), '') AS tenant_name,
+        NULLIF(TRIM(t.phone), '') AS tenant_phone,
+        NULLIF(TRIM(t.email), '') AS tenant_email,
         inv.due_date
       FROM rooms r
       JOIN buildings b ON b.id = r.building_id
