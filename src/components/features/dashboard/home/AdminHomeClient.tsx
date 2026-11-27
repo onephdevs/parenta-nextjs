@@ -2,11 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Moon, Plus, Settings2, Sun } from 'lucide-react';
-import { Dialog } from '@/components/ui/Dialog';
-import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
 import { useNotifications } from '@/hooks/useNotifications';
-import type { NeedsAttentionCard } from '@/lib/services/needs-attention-service';
 import {
   ACTIVITY_CATEGORIES,
   CATEGORY_DEFAULTS,
@@ -15,51 +11,35 @@ import {
 import type { AdminHomeSticky } from '@/lib/admin-home-stickies-shared';
 import {
   DEFAULT_WIDGETS,
-  PINNED_LINKS_STORAGE_KEY,
   WIDGETS_STORAGE_KEY,
   formatHomeClock,
   greetingForHour,
   readJson,
   writeJson,
   type HomeWidgetVisibility,
-  type PinnedQuickLink,
 } from './home-utils';
-import HomeQuickLinks from './HomeQuickLinks';
+import InquiryStatus from './InquiryStatus';
 import HomeRecents from './HomeRecents';
 import HomeStickies from './HomeStickies';
 import PortfolioLedger from './PortfolioLedger';
 import DashboardActionRail from './DashboardActionRail';
-
-const PIN_PRESETS: PinnedQuickLink[] = [
-  { id: 'preset-properties', title: 'Properties', href: '/admin/properties' },
-  { id: 'preset-tenants', title: 'Tenants', href: '/admin/tenants' },
-  { id: 'preset-invoices', title: 'Invoices', href: '/admin/financial/invoices' },
-  { id: 'preset-tasks', title: 'All tasks', href: '/admin/tasks' },
-];
 
 interface AdminHomeClientProps {
   firstName: string;
 }
 
 export default function AdminHomeClient({ firstName }: AdminHomeClientProps) {
-  const { showError, showSuccess } = useNotifications();
+  const { showError } = useNotifications();
   const [now, setNow] = useState(() => new Date());
   const [widgets, setWidgets] = useState<HomeWidgetVisibility>(DEFAULT_WIDGETS);
-  const [pinned, setPinned] = useState<PinnedQuickLink[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [widgetsOpen, setWidgetsOpen] = useState(false);
-  const [pinOpen, setPinOpen] = useState(false);
-  const [pinTitle, setPinTitle] = useState('');
-  const [pinHref, setPinHref] = useState('');
-  const [cards, setCards] = useState<NeedsAttentionCard[]>([]);
-  const [attentionLoading, setAttentionLoading] = useState(true);
   const [stickies, setStickies] = useState<AdminHomeSticky[]>([]);
   const [recentsFilter, setRecentsFilter] = useState<'all' | ActivityCategory>('all');
   const widgetsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setWidgets({ ...DEFAULT_WIDGETS, ...readJson(WIDGETS_STORAGE_KEY, DEFAULT_WIDGETS) });
-    setPinned(readJson(PINNED_LINKS_STORAGE_KEY, [] as PinnedQuickLink[]));
     setHydrated(true);
   }, []);
 
@@ -74,32 +54,12 @@ export default function AdminHomeClient({ firstName }: AdminHomeClientProps) {
   }, [hydrated, widgets]);
 
   useEffect(() => {
-    if (!hydrated) return;
-    writeJson(PINNED_LINKS_STORAGE_KEY, pinned);
-  }, [hydrated, pinned]);
-
-  useEffect(() => {
     const onPointer = (e: MouseEvent) => {
       if (!widgetsRef.current?.contains(e.target as Node)) setWidgetsOpen(false);
     };
     if (widgetsOpen) document.addEventListener('mousedown', onPointer);
     return () => document.removeEventListener('mousedown', onPointer);
   }, [widgetsOpen]);
-
-  const loadAttention = useCallback(async () => {
-    try {
-      setAttentionLoading(true);
-      const res = await fetch('/api/admin/dashboard/needs-attention', { credentials: 'include' });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to load');
-      setCards(json.data?.cards || []);
-    } catch (err) {
-      showError(err instanceof Error ? err.message : 'Failed to load quick links');
-      setCards([]);
-    } finally {
-      setAttentionLoading(false);
-    }
-  }, [showError]);
 
   const loadStickies = useCallback(async () => {
     try {
@@ -113,11 +73,8 @@ export default function AdminHomeClient({ firstName }: AdminHomeClientProps) {
   }, [showError]);
 
   useEffect(() => {
-    void loadAttention();
     void loadStickies();
-    const interval = setInterval(() => void loadAttention(), 60_000);
-    return () => clearInterval(interval);
-  }, [loadAttention, loadStickies]);
+  }, [loadStickies]);
 
   const hour = now.getHours();
   const greeting = `${greetingForHour(hour)}, ${firstName || 'there'}.`;
@@ -138,32 +95,6 @@ export default function AdminHomeClient({ firstName }: AdminHomeClientProps) {
     } catch (err) {
       showError(err instanceof Error ? err.message : 'Failed to add sticky');
     }
-  };
-
-  const addPinned = (link: PinnedQuickLink) => {
-    setPinned((prev) => {
-      if (prev.some((p) => p.href === link.href)) return prev;
-      return [...prev, link];
-    });
-    setWidgets((prev) => ({ ...prev, quickLinks: true }));
-    setPinOpen(false);
-    setPinTitle('');
-    setPinHref('');
-    showSuccess('Quick link pinned');
-  };
-
-  const saveCustomPin = () => {
-    const title = pinTitle.trim();
-    const href = pinHref.trim();
-    if (!title || !href) {
-      showError('Title and link are required');
-      return;
-    }
-    addPinned({
-      id: `pin-${Date.now()}`,
-      title,
-      href: href.startsWith('/') || href.startsWith('http') ? href : `/${href}`,
-    });
   };
 
   const railButton =
@@ -194,7 +125,7 @@ export default function AdminHomeClient({ firstName }: AdminHomeClientProps) {
               <p className="mb-2 text-xs font-medium uppercase tracking-wide text-gray-400">Visible on Home</p>
               {(
                 [
-                  ['quickLinks', 'Quick links'],
+                  ['quickLinks', 'Inquiry status'],
                   ['ledger', 'Portfolio ledger'],
                   ['recents', 'Recents'],
                   ['stickies', 'Your stickies'],
@@ -215,23 +146,9 @@ export default function AdminHomeClient({ firstName }: AdminHomeClientProps) {
         </div>
 
         {widgets.quickLinks && (
-          <>
-            <h2 className="mb-3 text-lg font-semibold text-gray-900">Quick links</h2>
-            <div className="mb-3 flex items-start justify-end">
-              <button type="button" className={railButton} onClick={() => setPinOpen(true)}>
-                <Plus className="h-4 w-4" />
-                Add quick link
-              </button>
-            </div>
-            <div className="mb-10 lg:col-span-2">
-              <HomeQuickLinks
-                cards={cards}
-                isLoading={attentionLoading}
-                pinned={pinned}
-                onRemovePinned={(id) => setPinned((prev) => prev.filter((p) => p.id !== id))}
-              />
-            </div>
-          </>
+          <div className="mb-10 lg:col-span-2">
+            <InquiryStatus />
+          </div>
         )}
 
         {widgets.ledger && (
@@ -284,49 +201,6 @@ export default function AdminHomeClient({ firstName }: AdminHomeClientProps) {
       </div>
 
       <DashboardActionRail />
-
-      <Dialog
-        isOpen={pinOpen}
-        onClose={() => setPinOpen(false)}
-        title="Add quick link"
-        description="Pin a page you open often, or add a custom destination."
-        size="sm"
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setPinOpen(false)}>
-              Cancel
-            </Button>
-            <Button onClick={saveCustomPin}>Pin link</Button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <div className="flex flex-wrap gap-2">
-            {PIN_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => addPinned(preset)}
-                className="rounded-full border border-gray-200 px-3 py-1 text-xs font-medium text-gray-700 hover:border-gray-300 hover:bg-gray-50"
-              >
-                {preset.title}
-              </button>
-            ))}
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-gray-600">Title</label>
-            <Input value={pinTitle} onChange={(e) => setPinTitle(e.target.value)} placeholder="Deposits report" />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-gray-600">Link</label>
-            <Input
-              value={pinHref}
-              onChange={(e) => setPinHref(e.target.value)}
-              placeholder="/admin/reports/deposits"
-            />
-          </div>
-        </div>
-      </Dialog>
     </div>
   );
 }

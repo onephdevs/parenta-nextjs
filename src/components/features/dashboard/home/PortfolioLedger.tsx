@@ -8,7 +8,6 @@ import {
   Home,
   Zap,
   Droplet,
-  Clock,
   AlertTriangle,
   CheckCircle2,
   ArrowRight,
@@ -21,6 +20,7 @@ import {
   Plus,
   Minus,
   Search,
+  Download,
   type LucideIcon,
 } from 'lucide-react';
 import type {
@@ -38,6 +38,34 @@ const TEAL = '#39CCCC';
 
 const peso = (n: number) =>
   `${n < 0 ? '-₱' : '₱'}${Math.abs(n).toLocaleString('en-PH', { maximumFractionDigits: 0 })}`;
+
+function csvCell(value: string | number) {
+  const text = String(value);
+  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function exportPeriodCsv(row: {
+  property: string;
+  period: string;
+  rent: number;
+  electricity: number;
+  water: number;
+  expenses: number;
+  netIncome: number;
+}) {
+  const lines = [
+    ['Property', 'Billing period', 'Rent payment', 'Electricity', 'Water', 'Expenses', 'Net income'],
+    [row.property, row.period, row.rent, row.electricity, row.water, row.expenses, row.netIncome],
+  ];
+  const csv = lines.map((line) => line.map(csvCell).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `portfolio-${row.period.replace(/[^\w]+/g, '-').toLowerCase()}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
 
 const STATUS_STYLE: Record<
   RentRollStatus,
@@ -142,6 +170,13 @@ export default function PortfolioLedger() {
 
   const k = data.kpis;
   const expenseTotal = data.expenses.reduce((s, c) => s + c.value, 0) || 1;
+  const electricity = data.rentRoll.reduce((sum, row) => sum + (row.elec || 0), 0);
+  const water = data.rentRoll.reduce((sum, row) => sum + (row.water || 0), 0);
+  const propertyName =
+    scope === 'ALL'
+      ? 'All properties'
+      : (buildings.length > 0 ? buildings : data.buildings).find((b) => b.id === scope)?.shortName ||
+        'Property';
   let running = 0;
   const runningTotals = data.waterfall.map((step) => {
     running += step.value;
@@ -151,10 +186,28 @@ export default function PortfolioLedger() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-semibold tracking-tight text-slate-900">Portfolio overview</h2>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <label className="text-sm text-slate-500" htmlFor="ledger-month">
+        <h2 className="text-2xl font-semibold tracking-tight text-slate-900">Portfolio overview</h2>
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="flex flex-col gap-1">
+            <label className="text-xs text-slate-500" htmlFor="ledger-property">
+              Property
+            </label>
+            <select
+              id="ledger-property"
+              value={scope}
+              onChange={(e) => setScope(e.target.value)}
+              className="min-w-[10.5rem] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-800 shadow-sm"
+            >
+              <option value="ALL">All properties</option>
+              {(buildings.length > 0 ? buildings : data.buildings).map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.shortName}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className="text-xs text-slate-500" htmlFor="ledger-month">
               Billing period
             </label>
             <select
@@ -173,26 +226,24 @@ export default function PortfolioLedger() {
               ))}
             </select>
           </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-2">
-            <label className="text-sm text-slate-500" htmlFor="ledger-property">
-              Property
-            </label>
-            <select
-              id="ledger-property"
-              value={scope}
-              onChange={(e) => setScope(e.target.value)}
-              className="min-w-[10.5rem] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-800 shadow-sm"
-            >
-              <option value="ALL">All properties</option>
-              {(buildings.length > 0 ? buildings : data.buildings).map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.shortName}
-                </option>
-              ))}
-            </select>
-          </div>
+          <button
+            type="button"
+            onClick={() =>
+              exportPeriodCsv({
+                property: propertyName,
+                period: data.periodLabel,
+                rent: k.collection,
+                electricity,
+                water,
+                expenses: k.expenses,
+                netIncome: k.netIncome,
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-800 shadow-sm hover:bg-slate-50"
+          >
+            <Download className="h-4 w-4" />
+            Export
+          </button>
           <Link
             href="/admin/reports/apartment-records"
             className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-800 shadow-sm hover:bg-slate-50"
@@ -212,16 +263,30 @@ export default function PortfolioLedger() {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         <Kpi
           icon={Wallet}
-          label="Total collection"
+          label="Rent payment"
           value={peso(k.collection)}
-          sub={k.priorCollection ? `vs ${peso(k.priorCollection)} prior` : 'This period'}
+          sub="Collected this period"
+          tone="ink"
+        />
+        <Kpi
+          icon={Zap}
+          label="Electricity"
+          value={peso(electricity)}
+          sub="Billed to units"
+          tone="ink"
+        />
+        <Kpi
+          icon={Droplet}
+          label="Water"
+          value={peso(water)}
+          sub="Billed to units"
           tone="ink"
         />
         <Kpi
           icon={Receipt}
-          label="Operating expenses"
+          label="Expenses"
           value={peso(k.expenses)}
-          sub={k.collection ? `${Math.round((k.expenses / k.collection) * 100)}% of collection` : 'This period'}
+          sub="This period"
           tone="rose"
         />
         <Kpi
@@ -230,24 +295,6 @@ export default function PortfolioLedger() {
           value={peso(k.netIncome)}
           sub="collection − expenses"
           tone="emerald"
-        />
-        <Kpi
-          icon={Home}
-          label="Occupancy"
-          value={`${k.occupied} / ${k.totalUnits}`}
-          sub={`${k.occupancyRate}% occupied`}
-          tone="ink"
-        />
-        <Kpi
-          icon={Clock}
-          label="Late payment rate"
-          value={`${k.lateRate}%`}
-          sub={
-            k.trackableUnits
-              ? `${k.lateUnits} of ${k.trackableUnits} units late`
-              : 'No trackable units'
-          }
-          tone="amber"
         />
       </div>
 

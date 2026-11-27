@@ -8,17 +8,16 @@
 **When:** Start of the day, or whenever you sit down at the desk.
 
 ## Steps
-1. Sidebar **Dashboard** (`/admin`). Read the greeting and the **Quick links** / needs-attention cards (overdue, inquiries, tickets).
+1. Sidebar **Dashboard** (`/admin`). Read the greeting, then **Inquiry status** (total tickets, new inquiry, in progress, lease signed).
 2. Use the right rail (**Dashboard actions**): **Record Payment**, **Add note**, **Add Tenant**, **Add Room**, **Maintenance**.
-3. Open a card or **Recents** item to finish that task. Optional: **Manage widgets** to show/hide **Quick links**, **Portfolio ledger**, **Recents**, **Your stickies**.
+3. Open an inquiry status card or a **Recents** item to finish that task. Optional: **Manage widgets** to show/hide **Inquiry status**, **Portfolio ledger**, **Recents**, **Your stickies**.
 
 ## Also on this page
-- **Add quick link** — presets **Properties**, **Tenants**, **Invoices**, **All tasks**.
-- **Portfolio ledger** — occupancy / collections snapshot; **Needs attention** block.
+- **Portfolio ledger** — property (including **All properties**), **Billing period**, **Export**. Cards: **Rent payment**, **Electricity**, **Water**, **Expenses**, **Net income** (collection − expenses, the last line of the apartment records period summary).
 - **Your stickies** — personal notes on the home screen.
 - **Recents** — last records you opened.
 - Header **Search** (properties, tenants, rooms, assets, invoices, documents, leases, payments, expenses). Notification bell. Gear → Settings. **Sign Out**.
-- No search bar on the home widgets themselves. No export/print of the dashboard.
+- **Export** downloads a CSV of those five amounts for the property and period on screen.
 - This is not **Financial Dashboard** (`/admin/financial/dashboard`) — that is charts under Payments.
 
 ## Done when
