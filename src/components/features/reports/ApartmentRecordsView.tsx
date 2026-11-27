@@ -7,6 +7,7 @@ import Link from 'next/link';
 import {
   ArrowLeft,
   Calendar,
+  Check,
   Mail,
   Pencil,
   Phone,
@@ -37,6 +38,7 @@ import {
 import { formatCurrency } from '@/lib/utils/formatCurrency';
 import { useNotifications } from '@/hooks/useNotifications';
 import { useAppDialog } from '@/hooks/useAppDialog';
+import { clearCachedJson } from '@/lib/client/cached-json';
 import type {
   ApartmentBuildingSheet,
   ApartmentExpenseItem,
@@ -361,6 +363,74 @@ function applyOptimisticUtilitiesToRecords(
   });
 }
 
+type MarkPaidKind = 'rent' | 'electric' | 'water';
+
+/** Patch one unit after the server confirmed Mark paid, so the row and totals move at once. */
+function applyMarkPaidToRecords(
+  prev: ApartmentRecordsData,
+  roomId: string,
+  kind: MarkPaidKind,
+  amount: number,
+  paidDate: string
+): ApartmentRecordsData {
+  if (kind !== 'rent') {
+    return applyOptimisticUtilitiesToRecords(
+      prev,
+      [
+        kind === 'electric'
+          ? { roomId, electric: amount, electricStatus: 'paid' }
+          : { roomId, water: amount, waterStatus: 'paid' },
+      ],
+      'paid'
+    );
+  }
+
+  const paidLabel = formatClientExcelDay(paidDate);
+  const nextSheets = prev.sheets.map((sheet) => {
+    if (!sheet.units.some((unit) => unit.roomId === roomId)) return sheet;
+    const units = sheet.units.map((unit) => {
+      if (unit.roomId !== roomId) return unit;
+      return {
+        ...unit,
+        payStatus: 'paid' as const,
+        lines: unit.lines.map((line) =>
+          line.kind === 'rent'
+            ? {
+                ...line,
+                amountPaid: round2((line.amountPaid ?? 0) + amount),
+                datePaid: paidLabel,
+                unpaid: false,
+              }
+            : line
+        ),
+      };
+    });
+    return {
+      ...sheet,
+      units,
+      collection: round2(sheet.collection + amount),
+      paidUnits: units.filter((u) => u.payStatus === 'paid' || u.payStatus === 'partial').length,
+      unpaidUnits: units.filter((u) => u.payStatus === 'unpaid').length,
+    };
+  });
+
+  const collection = round2(prev.summary.collection + amount);
+  return {
+    ...prev,
+    sheets: nextSheets,
+    summary: {
+      ...prev.summary,
+      collection,
+      paidUnits: nextSheets.reduce((s, sh) => s + sh.paidUnits, 0),
+      unpaidUnits: nextSheets.reduce((s, sh) => s + sh.unpaidUnits, 0),
+      netIncome: round2(collection - prev.summary.expenses),
+      grandTotal: round2(
+        collection - prev.summary.expenses - prev.summary.cashAllowance + prev.summary.cheque
+      ),
+    },
+  };
+}
+
 export default function ApartmentRecordsView({
   data: serverData,
   initialBuildingId = null,
@@ -399,6 +469,7 @@ export default function ApartmentRecordsView({
   );
   const [expenseRoomId, setExpenseRoomId] = useState('');
   const [openRoomId, setOpenRoomId] = useState<string | null>(null);
+  const [markingKey, setMarkingKey] = useState<string | null>(null);
 
   useEffect(() => {
     setRecords(serverData);
@@ -480,6 +551,51 @@ export default function ApartmentRecordsView({
     startRouteTransition(() => {
       router.refresh();
     });
+  };
+
+  // One click settles the open balance (rent) or flips the existing bill (electric, water). The
+  // server response drives the row update, so there is no refetch before the panel changes.
+  const markLinePaid = async (unit: ApartmentUnitBlock, kind: MarkPaidKind) => {
+    if (markingKey) return;
+    const label = kind === 'rent' ? 'Rent' : kind === 'electric' ? 'Electric' : 'Water';
+    setMarkingKey(`${unit.roomId}:${kind}`);
+    try {
+      const response = await fetch('/api/reports/apartment-records/mark-paid', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          roomId: unit.roomId,
+          kind,
+          startDate: data.startDate,
+          endDate: data.endDate,
+        }),
+      });
+      const json = await response.json();
+      if (!response.ok || !json.success) {
+        throw new Error(json.error || 'Failed to mark as paid');
+      }
+      const paid = json.data as { amount: number; paidDate: string; alreadyPaid?: boolean };
+      setRecords((prev) => applyMarkPaidToRecords(prev, unit.roomId, kind, paid.amount, paid.paidDate));
+      clearCachedJson();
+      showNotification({
+        type: 'success',
+        title: `${label} marked paid`,
+        message:
+          kind === 'rent'
+            ? `${formatCurrency(paid.amount)} recorded as cash for Unit ${unit.unit}. Use Void on the receipt to undo.`
+            : `Unit ${unit.unit} ${label.toLowerCase()} bill is paid.`,
+      });
+      if (!paid.alreadyPaid) refreshInBackground();
+    } catch (err) {
+      showNotification({
+        type: 'error',
+        title: `Could not mark ${label.toLowerCase()} paid`,
+        message: err instanceof Error ? err.message : 'Try again or use Payments.',
+      });
+    } finally {
+      setMarkingKey(null);
+    }
   };
 
   const orderedSheets = useMemo(() => {
@@ -1482,6 +1598,8 @@ export default function ApartmentRecordsView({
           unit={openUnitPanel.unit}
           buildingName={openUnitPanel.buildingName}
           periodLabel={data.periodShortLabel}
+          markingKey={markingKey}
+          onMarkPaid={(kind) => void markLinePaid(openUnitPanel.unit, kind)}
           onClose={() => setOpenRoomId(null)}
         />
       ) : null}
@@ -2181,11 +2299,15 @@ function UnitTenantPanel({
   unit,
   buildingName,
   periodLabel,
+  markingKey,
+  onMarkPaid,
   onClose,
 }: {
   unit: ApartmentUnitBlock;
   buildingName: string;
   periodLabel: string;
+  markingKey: string | null;
+  onMarkPaid: (kind: MarkPaidKind) => void;
   onClose: () => void;
 }) {
   const [mounted, setMounted] = useState(false);
@@ -2317,6 +2439,17 @@ function UnitTenantPanel({
                 <ul className="mt-3 divide-y divide-gray-100 border-y border-gray-100">
                   {moneyLines.map((line) => {
                     const amount = panelLineAmount(unit, line);
+                    const markKind: MarkPaidKind | null =
+                      line.kind === 'electric' || line.kind === 'water'
+                        ? line.unpaid
+                          ? line.kind
+                          : null
+                        : line.kind === 'rent' &&
+                            unit.tenantId &&
+                            (unit.payStatus === 'unpaid' || unit.payStatus === 'partial')
+                          ? 'rent'
+                          : null;
+                    const marking = markKind != null && markingKey === `${unit.roomId}:${markKind}`;
                     return (
                       <li key={`${line.kind}-${line.label}`} className="flex items-center justify-between gap-3 py-2.5">
                         <div className="min-w-0">
@@ -2325,13 +2458,27 @@ function UnitTenantPanel({
                             {line.datePaid ? `Paid ${line.datePaid}` : line.unpaid ? 'Unpaid' : '—'}
                           </p>
                         </div>
-                        <span
-                          className={`shrink-0 text-sm tabular-nums ${
-                            line.unpaid ? 'font-medium text-rose-700' : 'text-gray-900'
-                          }`}
-                        >
-                          {amount == null ? '—' : formatCurrency(amount)}
-                        </span>
+                        <div className="flex shrink-0 flex-col items-end gap-1.5">
+                          <span
+                            className={`text-sm tabular-nums ${
+                              line.unpaid ? 'font-medium text-rose-700' : 'text-gray-900'
+                            }`}
+                          >
+                            {amount == null ? '—' : formatCurrency(amount)}
+                          </span>
+                          {markKind ? (
+                            <button
+                              type="button"
+                              onClick={() => onMarkPaid(markKind)}
+                              disabled={markingKey != null}
+                              aria-label={`Mark ${line.label} paid`}
+                              className="inline-flex items-center gap-1 rounded-md border border-gray-300 px-2 py-0.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              {marking ? 'Saving…' : 'Mark paid'}
+                            </button>
+                          ) : null}
+                        </div>
                       </li>
                     );
                   })}

@@ -12,6 +12,13 @@ const DEFAULT_TTL_MS = 45_000;
  * Share one in-flight GET across components and reuse the JSON for a short time
  * when the office moves between pages.
  */
+/** Drop cached responses after a write so the next page does not show stale numbers. */
+export function clearCachedJson(prefix = ''): void {
+  for (const key of [...memory.keys()]) {
+    if (key.startsWith(prefix)) memory.delete(key);
+  }
+}
+
 export async function cachedJson<T>(url: string, ttlMs = DEFAULT_TTL_MS): Promise<T> {
   const hit = memory.get(url);
   if (hit && Date.now() - hit.at < ttlMs) return hit.data as T;
