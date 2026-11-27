@@ -3,6 +3,7 @@ import { ensureTenantForLease } from '@/lib/api/tenant-user-link';
 import { buildMaintenancePipelineTags, formatMaintenanceCategory } from '@/lib/constants/maintenance';
 import { extractInvoiceIdFromNotes } from '@/lib/format-payment-notes';
 import { clampPageLimit } from '@/lib/db/query-limits';
+import { cacheDeletePrefix, cacheGet, cacheSet } from '@/lib/cache/memory-cache';
 import type {
   CreatePipelineCardData,
   PipelineBackgroundCheckStatus,
@@ -296,6 +297,9 @@ export async function getCardsForBoard(
 ): Promise<PipelineCard[]> {
   const includeClosed = options?.includeClosed ?? true;
   const limit = clampPageLimit(options?.limit, 200, 500);
+  const cacheKey = `pipeline:cards:${boardSlug}:${includeClosed ? 1 : 0}:${limit}`;
+  const cached = cacheGet<PipelineCard[]>(cacheKey);
+  if (cached) return cached;
   const result = await pool.query<DbCard>(
     `SELECT
        c.*,
@@ -328,7 +332,73 @@ export async function getCardsForBoard(
     [boardSlug, includeClosed, limit]
   );
 
-  return result.rows.map(mapCard);
+  const cards = result.rows.map(mapCard);
+  cacheSet(cacheKey, cards, 30_000);
+  return cards;
+}
+
+export function clearPipelineCardsCache(): void {
+  cacheDeletePrefix('pipeline:cards:');
+}
+
+export interface InquiryStatusCounts {
+  total: number;
+  fresh: number;
+  inProgress: number;
+  signed: number;
+}
+
+function countsFromCards(cards: PipelineCard[]): InquiryStatusCounts {
+  let fresh = 0;
+  let inProgress = 0;
+  let signed = 0;
+  for (const card of cards) {
+    if (card.stageIsWon || card.stageSlug === 'lease_signed') signed += 1;
+    else if (card.stageSlug === 'new_inquiry') fresh += 1;
+    else if (card.cardStatus === 'open' && card.stageSlug !== 'lost') inProgress += 1;
+  }
+  return { total: cards.length, fresh, inProgress, signed };
+}
+
+/** Reuse a warm onboarding card list; otherwise one grouped count, not the full card query. */
+export async function getInquiryStatusCounts(
+  boardSlug: PipelineBoardSlug = 'onboarding'
+): Promise<InquiryStatusCounts> {
+  const cached =
+    cacheGet<PipelineCard[]>(`pipeline:cards:${boardSlug}:1:200`) ||
+    cacheGet<PipelineCard[]>(`pipeline:cards:${boardSlug}:1:500`);
+  if (cached) return countsFromCards(cached);
+
+  const result = await pool.query<{
+    total: number;
+    fresh: number;
+    in_progress: number;
+    signed: number;
+  }>(
+    `SELECT
+       COUNT(*)::int AS total,
+       COUNT(*) FILTER (WHERE s.slug = 'new_inquiry')::int AS fresh,
+       COUNT(*) FILTER (
+         WHERE c.card_status = 'open'
+           AND COALESCE(s.is_won, false) = false
+           AND s.slug NOT IN ('new_inquiry', 'lost')
+       )::int AS in_progress,
+       COUNT(*) FILTER (
+         WHERE COALESCE(s.is_won, false) = true OR s.slug = 'lease_signed'
+       )::int AS signed
+     FROM pipeline_cards c
+     JOIN pipeline_boards pb ON pb.id = c.board_id
+     JOIN pipeline_stages s ON s.id = c.stage_id
+     WHERE pb.slug = $1`,
+    [boardSlug]
+  );
+  const row = result.rows[0];
+  return {
+    total: Number(row?.total || 0),
+    fresh: Number(row?.fresh || 0),
+    inProgress: Number(row?.in_progress || 0),
+    signed: Number(row?.signed || 0),
+  };
 }
 
 function buildTitle(data: CreatePipelineCardData): string {
@@ -364,6 +434,7 @@ export async function createPipelineCard(
   data: CreatePipelineCardData,
   createdBy?: string | null
 ): Promise<PipelineCard> {
+  clearPipelineCardsCache();
   const board = await getBoardBySlug(data.boardSlug);
   if (!board) {
     throw new Error(`Unknown board: ${data.boardSlug}`);
@@ -482,6 +553,7 @@ export async function createPipelineCard(
     ]
   );
 
+  clearPipelineCardsCache();
   const cards = await getCardsForBoard(data.boardSlug);
   return cards.find((c) => c.id === card.id)!;
 }
@@ -491,6 +563,7 @@ export async function movePipelineCard(
   stageId: string,
   options?: { position?: number; userId?: string | null; note?: string }
 ): Promise<PipelineCard> {
+  clearPipelineCardsCache();
   const existing = await pool.query<DbCard>(
     `SELECT c.*, pb.slug AS board_slug
      FROM pipeline_cards c
@@ -588,6 +661,7 @@ export async function movePipelineCard(
     );
   }
 
+  clearPipelineCardsCache();
   const cards = await getCardsForBoard(card.board_slug as PipelineBoardSlug);
   const updated = cards.find((c) => c.id === cardId);
   if (!updated) throw new Error('Failed to reload card');
@@ -3576,6 +3650,7 @@ export async function updatePipelineCard(
   userId?: string | null,
   options?: { historyMode?: 'all' | 'assignee' | 'none' }
 ): Promise<UpdatePipelineCardResult> {
+  clearPipelineCardsCache();
   const existing = await getPipelineCardById(cardId);
   if (!existing) throw new Error('Card not found');
 
@@ -4673,6 +4748,7 @@ export async function createPipelineStage(data: {
 }
 
 export async function deletePipelineCard(cardId: string): Promise<PipelineCard> {
+  clearPipelineCardsCache();
   const existing = await getPipelineCardById(cardId);
   if (!existing) throw new Error('Card not found');
 

@@ -32,6 +32,8 @@ import type {
   RentRollStatus,
   WaterfallStep,
 } from '@/lib/portfolio-ledger-types';
+import { scopePortfolioLedger } from '@/lib/portfolio-ledger-scope';
+import { cachedJson } from '@/lib/client/cached-json';
 
 const NAVY = '#252A45';
 const TEAL = '#39CCCC';
@@ -99,7 +101,7 @@ export default function PortfolioLedger() {
   const requestIdRef = useRef(0);
   const hasLoadedRef = useRef(false);
 
-  const load = useCallback(async (buildingId: string, monthKey: string, silent = false) => {
+  const load = useCallback(async (monthKey: string, silent = false) => {
     const requestId = ++requestIdRef.current;
     try {
       if (!silent) {
@@ -107,15 +109,11 @@ export default function PortfolioLedger() {
         setError(null);
       }
       const params = new URLSearchParams();
-      if (buildingId !== 'ALL') params.set('buildingId', buildingId);
       if (monthKey) params.set('month', monthKey);
-      const res = await fetch(`/api/admin/dashboard/portfolio-ledger?${params.toString()}`, {
-        credentials: 'include',
-        cache: 'no-store',
-      });
-      const json = await res.json();
+      const json = await cachedJson<{ success: boolean; data: PortfolioLedgerData; error?: string }>(
+        `/api/admin/dashboard/portfolio-ledger?${params.toString()}`
+      );
       if (requestId !== requestIdRef.current) return;
-      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to load ledger');
       setData(json.data);
       if (Array.isArray(json.data?.buildings) && json.data.buildings.length > 0) {
         setBuildings(json.data.buildings);
@@ -135,21 +133,17 @@ export default function PortfolioLedger() {
   }, []);
 
   useEffect(() => {
-    void load(scope, month, hasLoadedRef.current);
-    const interval = setInterval(() => void load(scope, month, true), 60_000);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') void load(scope, month, true);
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('focus', onVisible);
-    return () => {
-      clearInterval(interval);
-      document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('focus', onVisible);
-    };
-  }, [load, scope, month]);
+    void load(month, hasLoadedRef.current);
+    const interval = setInterval(() => void load(month, true), 60_000);
+    return () => clearInterval(interval);
+  }, [load, month]);
 
-  if (isLoading && !data) {
+  const view = useMemo(
+    () => (data ? scopePortfolioLedger(data, scope === 'ALL' ? null : scope) : null),
+    [data, scope]
+  );
+
+  if (isLoading && !view) {
     return (
       <div className="space-y-4">
         <div className="h-16 animate-pulse rounded-xl bg-white ring-1 ring-slate-200" />
@@ -162,23 +156,23 @@ export default function PortfolioLedger() {
     );
   }
 
-  if (error && !data) {
+  if (error && !view) {
     return <p className="text-sm text-rose-600">{error}</p>;
   }
 
-  if (!data) return null;
+  if (!view) return null;
 
-  const k = data.kpis;
-  const expenseTotal = data.expenses.reduce((s, c) => s + c.value, 0) || 1;
-  const electricity = data.rentRoll.reduce((sum, row) => sum + (row.elec || 0), 0);
-  const water = data.rentRoll.reduce((sum, row) => sum + (row.water || 0), 0);
+  const k = view.kpis;
+  const expenseTotal = view.expenses.reduce((s, c) => s + c.value, 0) || 1;
+  const electricity = view.rentRoll.reduce((sum, row) => sum + (row.elec || 0), 0);
+  const water = view.rentRoll.reduce((sum, row) => sum + (row.water || 0), 0);
   const propertyName =
     scope === 'ALL'
       ? 'All properties'
-      : (buildings.length > 0 ? buildings : data.buildings).find((b) => b.id === scope)?.shortName ||
+      : (buildings.length > 0 ? buildings : view.buildings).find((b) => b.id === scope)?.shortName ||
         'Property';
   let running = 0;
-  const runningTotals = data.waterfall.map((step) => {
+  const runningTotals = view.waterfall.map((step) => {
     running += step.value;
     return running;
   });
@@ -199,7 +193,7 @@ export default function PortfolioLedger() {
               className="min-w-[10.5rem] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-800 shadow-sm"
             >
               <option value="ALL">All properties</option>
-              {(buildings.length > 0 ? buildings : data.buildings).map((b) => (
+              {(buildings.length > 0 ? buildings : view.buildings).map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.shortName}
                 </option>
@@ -212,13 +206,13 @@ export default function PortfolioLedger() {
             </label>
             <select
               id="ledger-month"
-              value={month || data.monthKey}
+              value={month || view.monthKey}
               onChange={(e) => setMonth(e.target.value)}
               className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-800 shadow-sm"
             >
-              {(data.availableMonths.length > 0
-                ? data.availableMonths
-                : [{ value: data.monthKey, label: data.periodLabel }]
+              {(view.availableMonths.length > 0
+                ? view.availableMonths
+                : [{ value: view.monthKey, label: view.periodLabel }]
               ).map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}
@@ -231,7 +225,7 @@ export default function PortfolioLedger() {
             onClick={() =>
               exportPeriodCsv({
                 property: propertyName,
-                period: data.periodLabel,
+                period: view.periodLabel,
                 rent: k.collection,
                 electricity,
                 water,
@@ -307,16 +301,16 @@ export default function PortfolioLedger() {
             </div>
           </div>
           <span className="rounded bg-slate-50 px-2 py-1 font-mono text-xs text-slate-500 ring-1 ring-slate-200">
-            {data.periodLabel}
+            {view.periodLabel}
           </span>
         </div>
         <div className="flex flex-col items-stretch gap-0 md:flex-row md:gap-2">
-          {data.waterfall.map((step, i) => (
+          {view.waterfall.map((step, i) => (
             <WaterfallCell
               key={step.label}
               step={step}
               running={runningTotals[i]}
-              showArrow={i < data.waterfall.length - 1}
+              showArrow={i < view.waterfall.length - 1}
             />
           ))}
           <div className="hidden items-center justify-center px-1 md:flex">
@@ -325,7 +319,7 @@ export default function PortfolioLedger() {
           <div className="flex-1 rounded-lg p-3.5 text-white" style={{ background: NAVY }}>
             <div className="mb-1.5 text-xs text-slate-300">Grand total</div>
             <div className="font-mono text-xl" style={{ color: TEAL }}>
-              {peso(data.grandTotal)}
+              {peso(view.grandTotal)}
             </div>
             <div className="mt-1 text-[11px] leading-snug text-slate-300">
               Cash left this period (same as Excel Grand Total)
@@ -334,23 +328,23 @@ export default function PortfolioLedger() {
         </div>
       </div>
 
-      {data.properties.length > 0 && (
-        <PropertyComparison properties={data.properties} selectedId={scope} />
+      {view.properties.length > 0 && (
+        <PropertyComparison properties={view.properties} selectedId={scope} />
       )}
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[1.5fr_1fr]">
-        <RentRollTable rows={data.rentRoll} />
+        <RentRollTable rows={view.rentRoll} />
         <div className="flex h-fit flex-col gap-4">
-          <ExpenseBreakdown rows={data.expenses} total={expenseTotal} />
-          <UtilityRecovery rows={data.utilityRecovery} />
-          {data.alerts.length > 0 && (
+          <ExpenseBreakdown rows={view.expenses} total={expenseTotal} />
+          <UtilityRecovery rows={view.utilityRecovery} />
+          {view.alerts.length > 0 && (
             <div className="rounded-xl p-5 ring-1 ring-rose-100" style={{ background: '#FDF4F3' }}>
               <div className="mb-2 flex items-center gap-2">
                 <AlertTriangle size={15} className="text-rose-500" />
                 <div className="text-base font-semibold text-rose-900">Needs attention</div>
               </div>
               <ul className="space-y-1.5 text-xs text-rose-800">
-                {data.alerts.map((alert) => (
+                {view.alerts.map((alert) => (
                   <li key={alert.id}>
                     {alert.href ? (
                       <Link href={alert.href} className="hover:underline">

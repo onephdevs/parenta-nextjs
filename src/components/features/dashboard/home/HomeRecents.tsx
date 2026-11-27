@@ -17,6 +17,7 @@ import {
   type ActivityCategory,
 } from '@/lib/services/activity-taxonomy';
 import { relativeTime } from './home-utils';
+import { cachedJson } from '@/lib/client/cached-json';
 
 interface ActivityItem {
   id: string;
@@ -87,10 +88,10 @@ export default function HomeRecents({ filter }: { filter: 'all' | ActivityCatego
         setIsLoading(true);
         const params = new URLSearchParams({ limit: '12' });
         if (filter !== 'all') params.set('category', filter);
-        const res = await fetch(`/api/activity?${params.toString()}`, { credentials: 'include' });
-        if (!res.ok) throw new Error('Failed to fetch');
-        const json = await res.json();
-        if (!cancelled) setItems(json.success ? json.data.items || [] : []);
+        const json = await cachedJson<{ success: boolean; data?: { items?: ActivityItem[] } }>(
+          `/api/activity?${params.toString()}`
+        );
+        if (!cancelled) setItems(json.success ? json.data?.items || [] : []);
       } catch {
         if (!cancelled) setItems([]);
       } finally {

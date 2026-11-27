@@ -4,6 +4,7 @@ import {
   createPipelineCard,
   getBoardBySlug,
   getCardsForBoard,
+  getInquiryStatusCounts,
 } from '@/lib/api/pipeline';
 import type { CreatePipelineCardData, PipelineBoardSlug } from '@/types/database';
 import { logActivitySafe } from '@/lib/services/activity-logger';
@@ -26,6 +27,11 @@ export async function GET(request: Request) {
     const board = await getBoardBySlug(boardSlug);
     if (!board) {
       return NextResponse.json({ success: false, error: 'Board not found' }, { status: 404 });
+    }
+
+    if (searchParams.get('summary') === '1') {
+      const counts = await getInquiryStatusCounts(boardSlug);
+      return NextResponse.json({ success: true, data: { counts } });
     }
 
     const cards = await getCardsForBoard(boardSlug);

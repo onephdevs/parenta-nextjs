@@ -2,29 +2,13 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import type { PipelineCard } from '@/types/database';
+import { cachedJson } from '@/lib/client/cached-json';
 
 interface InquiryCounts {
   total: number;
   fresh: number;
   inProgress: number;
   signed: number;
-}
-
-function countCards(cards: PipelineCard[]): InquiryCounts {
-  let fresh = 0;
-  let inProgress = 0;
-  let signed = 0;
-  for (const card of cards) {
-    if (card.stageIsWon || card.stageSlug === 'lease_signed') {
-      signed += 1;
-    } else if (card.stageSlug === 'new_inquiry') {
-      fresh += 1;
-    } else if (card.cardStatus === 'open' && card.stageSlug !== 'lost') {
-      inProgress += 1;
-    }
-  }
-  return { total: cards.length, fresh, inProgress, signed };
 }
 
 const TILES: Array<{ key: keyof InquiryCounts; label: string; hint: string }> = [
@@ -42,10 +26,12 @@ export default function InquiryStatus() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/pipeline/cards?board=onboarding', { credentials: 'include' });
-        const json = await res.json();
-        if (!res.ok || !json.success) throw new Error(json.error || 'Failed to load inquiries');
-        if (!cancelled) setCounts(countCards(json.data?.cards || []));
+        const json = await cachedJson<{
+          success: boolean;
+          data?: { counts?: InquiryCounts };
+          error?: string;
+        }>('/api/pipeline/cards?board=onboarding&summary=1');
+        if (!cancelled) setCounts(json.data?.counts || { total: 0, fresh: 0, inProgress: 0, signed: 0 });
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load inquiries');
       }

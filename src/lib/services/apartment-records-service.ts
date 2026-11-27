@@ -500,6 +500,9 @@ export async function getApartmentRecords(params: {
   const startDate = range.startDate;
   const endDate = range.endDate;
   const buildingId = params.buildingId || null;
+  const recordsCacheKey = `dashboard:apartment-records:${startDate}:${endDate}:${buildingId || 'all'}`;
+  const cachedRecords = cacheGet<ApartmentRecordsData>(recordsCacheKey);
+  if (cachedRecords) return cachedRecords;
   const base = [startDate, endDate, buildingId] as unknown[];
 
   const [meta, roomsRes, paymentsRes, utilitiesRes, expensesRes] = await Promise.all([
@@ -903,7 +906,7 @@ export async function getApartmentRecords(params: {
   const nextPeriod =
     candidateNextKey <= maxOpenKey ? toNextPeriod(candidateNextKey) : null;
 
-  return {
+  const records = {
     startDate,
     endDate,
     monthKey: range.monthKey,
@@ -936,6 +939,8 @@ export async function getApartmentRecords(params: {
     },
     sheets,
   };
+  cacheSet(recordsCacheKey, records, 45_000);
+  return records;
 }
 
 function normalizeUtilityKind(value: string): 'electricity' | 'water' | null {

@@ -39,6 +39,11 @@ export interface PropertyCardData {
   vacant: number;
   totalUnits: number;
   collection: number;
+  /** Operating expenses plus unmetered utility bills for this property. */
+  expenses: number;
+  cashAllowance: number;
+  cheque: number;
+  priorCollection: number;
   lateRate: number;
   avgDaysLate: number;
 }
@@ -63,6 +68,8 @@ export interface ExpenseCategoryRow {
   key: string;
   label: string;
   value: number;
+  /** Set on the raw lines used to scope a property without another query. */
+  buildingId?: string | null;
 }
 
 export interface UtilityRecoveryRow {
@@ -99,6 +106,8 @@ export interface PortfolioLedgerData {
   properties: PropertyCardData[];
   rentRoll: RentRollRow[];
   expenses: ExpenseCategoryRow[];
+  /** Per-building category lines. The merged `expenses` list is what the page shows. */
+  expenseLines: ExpenseCategoryRow[];
   utilityRecovery: UtilityRecoveryRow[];
   alerts: LedgerAlert[];
 }
