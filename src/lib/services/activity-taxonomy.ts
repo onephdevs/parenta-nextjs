@@ -117,6 +117,7 @@ const ACTION_TITLES: Record<string, string> = {
   'payment.updated': 'Payment updated',
   'payment.refunded': 'Payment refunded',
   'payment.deleted': 'Payment deleted',
+  'payment.marked_unpaid': 'Marked unpaid',
   'payment.allocated': 'Payment allocated',
   'payment.claim_submitted': 'Payment claim submitted',
   'payment.reminder_sent': 'Payment reminder',
@@ -317,6 +318,8 @@ export function formatActivityDescription(params: {
         : `${actor} updated maintenance ${quoted || 'request'}`;
     case 'payment.recorded':
       return `${actor} recorded payment${quoted ? `: ${label}` : ''}`;
+    case 'payment.marked_unpaid':
+      return `${actor} marked ${label || 'a ledger line'} unpaid`;
     case 'payment.claim_submitted':
       return `${actor} submitted payment for verification${quoted ? `: ${label}` : ''}`;
     case 'payment.reminder_sent': {

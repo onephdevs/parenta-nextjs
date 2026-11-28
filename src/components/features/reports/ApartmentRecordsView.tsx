@@ -82,10 +82,9 @@ interface ImportPreview {
   unmatched: number;
 }
 
-function statusTone(status: ApartmentPayStatus): WorkItemTone {
+function statusTone(status: ApartmentPayStatus, overdue = false): WorkItemTone {
   if (status === 'paid' || status === 'newTenant') return 'success';
-  if (status === 'partial') return 'warning';
-  if (status === 'unpaid') return 'danger';
+  if (overdue) return 'danger';
   return 'neutral';
 }
 
@@ -95,6 +94,41 @@ function unitRentAmount(unit: ApartmentUnitBlock): number | null {
   if (rentLine?.amountPaid) return rentLine.amountPaid;
   if (unit.monthlyRate > 0) return unit.monthlyRate;
   return null;
+}
+
+/** Rent charged to an occupied unit this cycle. Vacant rates are not a charge. */
+function cycleRentCharge(unit: ApartmentUnitBlock): number {
+  if (!unit.tenantId || unit.payStatus === 'vacant') return 0;
+  if (unit.monthlyRate > 0) return unit.monthlyRate;
+  return unitRentAmount(unit) ?? 0;
+}
+
+/**
+ * Still owed by an occupied unit: unpaid or partial rent, plus unpaid electric and water.
+ * Vacant meter amounts are not tenant collection.
+ */
+function amountPending(unit: ApartmentUnitBlock): number {
+  if (!unit.tenantId || unit.payStatus === 'vacant') return 0;
+  let owed = 0;
+  if (unit.payStatus === 'unpaid' || unit.payStatus === 'partial') {
+    const paid = unit.lines.find((line) => line.kind === 'rent')?.amountPaid ?? 0;
+    owed += Math.max(0, cycleRentCharge(unit) - paid);
+  }
+  if (utilityUnpaid(unit, 'electric')) owed += unitUtilityAmount(unit, 'electric') ?? 0;
+  if (utilityUnpaid(unit, 'water')) owed += unitUtilityAmount(unit, 'water') ?? 0;
+  return owed;
+}
+
+function cycleChargeTotals(sheets: ApartmentBuildingSheet[]): { rent: number; pending: number } {
+  let rent = 0;
+  let pending = 0;
+  for (const sheet of sheets) {
+    for (const unit of sheet.units) {
+      rent += cycleRentCharge(unit);
+      pending += amountPending(unit);
+    }
+  }
+  return { rent: round2(rent), pending: round2(pending) };
 }
 
 function rentStatusWord(unit: ApartmentUnitBlock): string {
@@ -139,6 +173,51 @@ function unitUtilityAmount(unit: ApartmentUnitBlock, kind: 'electric' | 'water')
 
 function utilityUnpaid(unit: ApartmentUnitBlock, kind: 'electric' | 'water'): boolean {
   return Boolean(unit.lines.find((row) => row.kind === kind)?.unpaid);
+}
+
+const EXCEL_MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+function manilaTodayIso(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+/** Ledger dates are `05-Nov-26`. Returns ISO `YYYY-MM-DD` when the label parses. */
+function excelDayToIso(value: string | null): string | null {
+  if (!value) return null;
+  const match = value.trim().match(/^(\d{1,2})-([A-Za-z]{3,4})-(\d{2})$/);
+  if (!match) return null;
+  const token = match[2].toLowerCase();
+  const month = token === 'sept' ? 8 : EXCEL_MONTHS.indexOf(token.slice(0, 3));
+  if (month < 0) return null;
+  const year = 2000 + Number(match[3]);
+  const day = Number(match[1]);
+  return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function isPastDue(dueLabel: string | null): boolean {
+  const iso = excelDayToIso(dueLabel);
+  if (!iso) return false;
+  return iso < manilaTodayIso();
+}
+
+type FeeLook = 'paid' | 'unpaid' | 'overdue' | 'empty';
+
+function feeLook(paid: boolean, hasAmount: boolean, dueLabel: string | null): FeeLook {
+  if (!hasAmount) return 'empty';
+  if (paid) return 'paid';
+  return isPastDue(dueLabel) ? 'overdue' : 'unpaid';
+}
+
+function feeColor(look: FeeLook): string {
+  if (look === 'paid') return 'text-emerald-600';
+  if (look === 'overdue') return 'text-rose-600';
+  if (look === 'empty') return 'text-gray-400';
+  return 'text-gray-900';
 }
 
 function draftFromUnit(unit: ApartmentUnitBlock): UtilityDraft {
@@ -431,6 +510,78 @@ function applyMarkPaidToRecords(
   };
 }
 
+function applyMarkUnpaidToRecords(
+  prev: ApartmentRecordsData,
+  roomId: string,
+  kind: MarkPaidKind,
+  amount: number
+): ApartmentRecordsData {
+  if (kind !== 'rent') {
+    return applyOptimisticUtilitiesToRecords(
+      prev,
+      [
+        kind === 'electric'
+          ? { roomId, electric: amount, electricStatus: 'pending' }
+          : { roomId, water: amount, waterStatus: 'pending' },
+      ],
+      'pending'
+    );
+  }
+
+  const nextSheets = prev.sheets.map((sheet) => {
+    if (!sheet.units.some((unit) => unit.roomId === roomId)) return sheet;
+    const units = sheet.units.map((unit) => {
+      if (unit.roomId !== roomId) return unit;
+      return {
+        ...unit,
+        payStatus: 'unpaid' as const,
+        lines: unit.lines.map((line) =>
+          line.kind === 'rent'
+            ? { ...line, amountPaid: null, datePaid: null, unpaid: true }
+            : line
+        ),
+      };
+    });
+    return {
+      ...sheet,
+      units,
+      collection: round2(Math.max(0, sheet.collection - amount)),
+      paidUnits: units.filter((u) => u.payStatus === 'paid' || u.payStatus === 'partial').length,
+      unpaidUnits: units.filter((u) => u.payStatus === 'unpaid').length,
+    };
+  });
+
+  const collection = round2(Math.max(0, prev.summary.collection - amount));
+  return {
+    ...prev,
+    sheets: nextSheets,
+    summary: {
+      ...prev.summary,
+      collection,
+      paidUnits: nextSheets.reduce((s, sh) => s + sh.paidUnits, 0),
+      unpaidUnits: nextSheets.reduce((s, sh) => s + sh.unpaidUnits, 0),
+      netIncome: round2(collection - prev.summary.expenses),
+      grandTotal: round2(
+        collection - prev.summary.expenses - prev.summary.cashAllowance + prev.summary.cheque
+      ),
+    },
+  };
+}
+
+function applyNoteToRecords(
+  prev: ApartmentRecordsData,
+  roomId: string,
+  note: ApartmentUnitBlock['note']
+): ApartmentRecordsData {
+  return {
+    ...prev,
+    sheets: prev.sheets.map((sheet) => ({
+      ...sheet,
+      units: sheet.units.map((unit) => (unit.roomId === roomId ? { ...unit, note } : unit)),
+    })),
+  };
+}
+
 export default function ApartmentRecordsView({
   data: serverData,
   initialBuildingId = null,
@@ -508,6 +659,8 @@ export default function ApartmentRecordsView({
         grandTotal: round2(collection - expensesTotal - cashAllowance + cheque),
         electricTotal: sheet ? sheet.electricTotal : 0,
         waterTotal: sheet ? sheet.waterTotal : 0,
+        depositCollected: sheet?.depositCollected ?? 0,
+        depositBalance: sheet?.depositBalance ?? 0,
         paidUnits: sheet ? sheet.paidUnits : 0,
         unpaidUnits: sheet ? sheet.unpaidUnits : 0,
         vacantUnits: sheet ? sheet.vacantUnits : 0,
@@ -596,6 +749,53 @@ export default function ApartmentRecordsView({
     } finally {
       setMarkingKey(null);
     }
+  };
+
+  const markLineUnpaid = async (unit: ApartmentUnitBlock, kind: MarkPaidKind) => {
+    if (markingKey) return;
+    const label = kind === 'rent' ? 'Rent' : kind === 'electric' ? 'Electric' : 'Water';
+    setMarkingKey(`${unit.roomId}:${kind}:unpaid`);
+    try {
+      const response = await fetch('/api/reports/apartment-records/mark-unpaid', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          roomId: unit.roomId,
+          kind,
+          startDate: data.startDate,
+          endDate: data.endDate,
+        }),
+      });
+      const json = await response.json();
+      if (!response.ok || !json.success) {
+        throw new Error(json.error || 'Failed to mark as unpaid');
+      }
+      const unpaid = json.data as { amount: number };
+      setRecords((prev) => applyMarkUnpaidToRecords(prev, unit.roomId, kind, unpaid.amount));
+      clearCachedJson();
+      showNotification({
+        type: 'success',
+        title: `${label} marked unpaid`,
+        message:
+          kind === 'rent'
+            ? `Unit ${unit.unit} rent payments for this cycle were voided. The invoice is open again.`
+            : `Unit ${unit.unit} ${label.toLowerCase()} bill is unpaid.`,
+      });
+      refreshInBackground();
+    } catch (err) {
+      showNotification({
+        type: 'error',
+        title: `Could not mark ${label.toLowerCase()} unpaid`,
+        message: err instanceof Error ? err.message : 'Try again.',
+      });
+    } finally {
+      setMarkingKey(null);
+    }
+  };
+
+  const saveUnitNote = (roomId: string, note: ApartmentUnitBlock['note']) => {
+    setRecords((prev) => applyNoteToRecords(prev, roomId, note));
   };
 
   const orderedSheets = useMemo(() => {
@@ -1158,6 +1358,7 @@ export default function ApartmentRecordsView({
 
   // One source of truth for money: the same server totals feed the Expenses card and the summary
   const s = data.summary;
+  const charges = useMemo(() => cycleChargeTotals(data.sheets), [data.sheets]);
   const selectedBuildingName = data.buildingId
     ? data.buildings.find((building) => building.id === data.buildingId)?.shortName ?? 'Apartment'
     : 'All apartments';
@@ -1301,6 +1502,12 @@ export default function ApartmentRecordsView({
                 onToggleSheet={() => toggleSheet(sheet.units)}
                 onDraftChange={setDraftValue}
                 onOpenUnit={setOpenRoomId}
+                markingKey={markingKey}
+                onMarkPaid={(unit, kind) => void markLinePaid(unit, kind)}
+                onMarkUnpaid={(unit, kind) => void markLineUnpaid(unit, kind)}
+                startDate={data.startDate}
+                endDate={data.endDate}
+                onNoteSaved={saveUnitNote}
               />
             ))
           )}
@@ -1317,9 +1524,15 @@ export default function ApartmentRecordsView({
             onDelete={(item) => void deleteExpenseRow(item)}
           />
           <TableCard title="Period summary" description={summaryLabel}>
-            <SummaryRow label="Total collection" value={s.collection} />
-            <SummaryRow label="Electric" value={s.electricTotal} variant="note" />
-            <SummaryRow label="Water" value={s.waterTotal} variant="note" />
+            <SummaryRow label="Rent" value={charges.rent} />
+            <SummaryRow label="Electric" value={s.electricTotal} />
+            <SummaryRow label="Water" value={s.waterTotal} />
+            <SummaryRow label="Total collection" value={s.collection} variant="subtotal" />
+            <SummaryRow
+              label="Pending for collection"
+              value={charges.pending}
+              title="Charged this cycle and not yet collected. Net income uses money already received, so this is not deducted."
+            />
             <SummaryRow label="Less expenses" value={s.expenses} variant="deduct" />
             {showGrandTotalSeparately ? (
               <>
@@ -1333,6 +1546,16 @@ export default function ApartmentRecordsView({
             ) : (
               <SummaryRow label="Net income" value={s.netIncome} variant="total" />
             )}
+            <SummaryRow
+              label="Deposit collected"
+              value={s.depositCollected ?? 0}
+              title="Security deposits received during this cycle. Held for the tenant, so this is not part of net income."
+            />
+            <SummaryRow
+              label="Deposit balance"
+              value={s.depositBalance ?? 0}
+              title="Still held for tenants at the end of this cycle. Not part of net income."
+            />
           </TableCard>
         </aside>
       </div>
@@ -1600,6 +1823,10 @@ export default function ApartmentRecordsView({
           periodLabel={data.periodShortLabel}
           markingKey={markingKey}
           onMarkPaid={(kind) => void markLinePaid(openUnitPanel.unit, kind)}
+          onMarkUnpaid={(kind) => void markLineUnpaid(openUnitPanel.unit, kind)}
+          startDate={data.startDate}
+          endDate={data.endDate}
+          onNoteSaved={(note) => saveUnitNote(openUnitPanel.unit.roomId, note)}
           onClose={() => setOpenRoomId(null)}
         />
       ) : null}
@@ -1648,6 +1875,7 @@ function TenantListToolbar({
         </Button>
         {bulkMode ? (
           <>
+            <span className="text-sm text-gray-600">Save as</span>
             <Select
               size="sm"
               value={billStatus}
@@ -1761,6 +1989,12 @@ function BuildingTenantList({
   onToggleSheet,
   onDraftChange,
   onOpenUnit,
+  markingKey,
+  onMarkPaid,
+  onMarkUnpaid,
+  startDate,
+  endDate,
+  onNoteSaved,
 }: {
   sheet: ApartmentBuildingSheet;
   showTitle: boolean;
@@ -1771,6 +2005,12 @@ function BuildingTenantList({
   onToggleSheet: () => void;
   onDraftChange: (roomId: string, field: keyof UtilityDraft, value: string) => void;
   onOpenUnit: (roomId: string) => void;
+  markingKey: string | null;
+  onMarkPaid: (unit: ApartmentUnitBlock, kind: MarkPaidKind) => void;
+  onMarkUnpaid: (unit: ApartmentUnitBlock, kind: MarkPaidKind) => void;
+  startDate: string;
+  endDate: string;
+  onNoteSaved: (roomId: string, note: ApartmentUnitBlock['note']) => void;
 }) {
   const sheetIds = sheet.units.map((unit) => unit.roomId);
   const selectedInSheet = sheetIds.filter((id) => selectedIds.includes(id)).length;
@@ -1799,7 +2039,8 @@ function BuildingTenantList({
               ) : null
             }
             id="Unit"
-            title="Tenant"
+            showTitle={false}
+            titleSlot="Note"
             showStatus={false}
             showDate={false}
             showMeta={false}
@@ -1823,6 +2064,12 @@ function BuildingTenantList({
               onToggle={() => onToggleUnit(unit.roomId)}
               onDraftChange={onDraftChange}
               onOpen={() => onOpenUnit(unit.roomId)}
+              markingKey={markingKey}
+              onMarkPaid={(kind) => onMarkPaid(unit, kind)}
+              onMarkUnpaid={(kind) => onMarkUnpaid(unit, kind)}
+              startDate={startDate}
+              endDate={endDate}
+              onNoteSaved={onNoteSaved}
             />
           ))}
         </div>
@@ -1845,6 +2092,151 @@ function BuildingTenantList({
   );
 }
 
+function UnitNoteFields({
+  unit,
+  startDate,
+  endDate,
+  layout,
+  onSaved,
+}: {
+  unit: ApartmentUnitBlock;
+  startDate: string;
+  endDate: string;
+  layout: 'row' | 'stack';
+  onSaved: (note: string | null) => void;
+}) {
+  const { showNotification } = useNotifications();
+  const [body, setBody] = useState(unit.note ?? '');
+  const [saving, setSaving] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const focused = useRef(false);
+  const fieldRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (focused.current) return;
+    setBody(unit.note ?? '');
+  }, [unit.roomId, unit.note]);
+
+  useEffect(() => {
+    if (!editing) return;
+    const frame = requestAnimationFrame(() => fieldRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [editing]);
+
+  const persist = async (nextBody: string) => {
+    if (nextBody.trim() === (unit.note ?? '')) return true;
+    setSaving(true);
+    try {
+      const response = await fetch('/api/reports/apartment-records/note', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          roomId: unit.roomId,
+          startDate,
+          endDate,
+          body: nextBody,
+        }),
+      });
+      const json = await response.json();
+      if (!response.ok || !json.success) {
+        throw new Error(json.error || 'Failed to save the note');
+      }
+      const saved = typeof json.data?.note === 'string' ? json.data.note : null;
+      onSaved(saved);
+      return true;
+    } catch (err) {
+      showNotification({
+        type: 'error',
+        title: 'Could not save the note',
+        message: err instanceof Error ? err.message : 'Try again.',
+      });
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
+  const noteLabel = unit.note ? `Edit note for Unit ${unit.unit}` : `Add note for Unit ${unit.unit}`;
+
+  const closeAfterSave = () => {
+    focused.current = false;
+    void persist(body).then((saved) => {
+      if (saved) setEditing(false);
+    });
+  };
+
+  return (
+    <div
+      className={layout === 'row' ? 'flex min-w-0 items-center gap-1' : 'mt-3'}
+      onClick={stop}
+      onPointerDown={stop}
+    >
+      {editing ? (
+        layout === 'stack' ? (
+          <Textarea
+            ref={fieldRef}
+            value={body}
+            disabled={saving}
+            maxLength={280}
+            rows={3}
+            placeholder="Note for this cycle"
+            aria-label={`Note for Unit ${unit.unit}`}
+            onFocus={() => {
+              focused.current = true;
+            }}
+            onBlur={closeAfterSave}
+            onChange={(event) => setBody(event.target.value)}
+          />
+        ) : (
+          <Input
+            ref={fieldRef}
+            size="sm"
+            value={body}
+            disabled={saving}
+            maxLength={280}
+            placeholder="Note"
+            aria-label={`Note for Unit ${unit.unit}`}
+            onFocus={() => {
+              focused.current = true;
+            }}
+            onBlur={closeAfterSave}
+            onChange={(event) => setBody(event.target.value)}
+          />
+        )
+      ) : (
+        <div className={layout === 'row' ? 'flex min-w-0 items-center gap-1' : 'flex items-start gap-2'}>
+          {unit.note ? (
+            <p
+              className={
+                layout === 'row'
+                  ? 'min-w-0 truncate text-sm text-gray-700'
+                  : 'min-w-0 flex-1 whitespace-pre-wrap text-sm text-gray-800'
+              }
+              title={unit.note}
+            >
+              {unit.note}
+            </p>
+          ) : null}
+          <button
+            type="button"
+            aria-label={noteLabel}
+            onPointerDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+            onClick={() => setEditing(true)}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function UnitRecordRow({
   unit,
   bulkMode,
@@ -1853,6 +2245,12 @@ function UnitRecordRow({
   onToggle,
   onDraftChange,
   onOpen,
+  markingKey,
+  onMarkPaid,
+  onMarkUnpaid,
+  startDate,
+  endDate,
+  onNoteSaved,
 }: {
   unit: ApartmentUnitBlock;
   bulkMode: boolean;
@@ -1861,9 +2259,40 @@ function UnitRecordRow({
   onToggle: () => void;
   onDraftChange: (roomId: string, field: keyof UtilityDraft, value: string) => void;
   onOpen: () => void;
+  markingKey: string | null;
+  onMarkPaid: (kind: MarkPaidKind) => void;
+  onMarkUnpaid: (kind: MarkPaidKind) => void;
+  startDate: string;
+  endDate: string;
+  onNoteSaved: (roomId: string, note: ApartmentUnitBlock['note']) => void;
 }) {
   const rent = unitRentAmount(unit);
   const dateInfo = unitDate(unit);
+  const rentPaid = unit.payStatus === 'paid';
+  const rentLook = feeLook(
+    rentPaid,
+    rent != null && unit.payStatus !== 'vacant' && unit.payStatus !== 'newTenant',
+    unit.dueDate
+  );
+  const electricPaid = !utilityUnpaid(unit, 'electric');
+  const waterPaid = !utilityUnpaid(unit, 'water');
+  const electricAmount = unitUtilityAmount(unit, 'electric');
+  const waterAmount = unitUtilityAmount(unit, 'water');
+  const electricLook = feeLook(electricPaid, electricAmount != null, unit.dueDate);
+  const waterLook = feeLook(waterPaid, waterAmount != null, unit.dueDate);
+  const dateOverdue = rentLook === 'overdue' || electricLook === 'overdue' || waterLook === 'overdue';
+  const rentMarkable =
+    Boolean(unit.tenantId) &&
+    rent != null &&
+    (unit.payStatus === 'unpaid' || unit.payStatus === 'partial');
+  const rentUnpayable = Boolean(unit.tenantId) && unit.payStatus === 'paid';
+  const electricMarkable =
+    utilityUnpaid(unit, 'electric') && unitUtilityAmount(unit, 'electric') != null;
+  const waterMarkable = utilityUnpaid(unit, 'water') && unitUtilityAmount(unit, 'water') != null;
+  const electricUnpayable =
+    !utilityUnpaid(unit, 'electric') && unitUtilityAmount(unit, 'electric') != null;
+  const waterUnpayable =
+    !utilityUnpaid(unit, 'water') && unitUtilityAmount(unit, 'water') != null;
 
   return (
     <WorkItemRow
@@ -1880,22 +2309,36 @@ function UnitRecordRow({
       }
       idLabel={unit.unit}
       idLabelClassName="font-sans text-sm font-medium text-gray-900"
-      title={unit.tenantName || (unit.payStatus === 'vacant' ? 'Vacant' : '—')}
+      title=""
+      showTitle={false}
+      titleSlot={
+        <UnitNoteFields
+          unit={unit}
+          startDate={startDate}
+          endDate={endDate}
+          layout="row"
+          onSaved={(note) => onNoteSaved(unit.roomId, note)}
+        />
+      }
       showBadges={false}
       showDate={false}
       showMeta={false}
       showTrailing={false}
       extra={
         <>
-          <div className={`${DATE_COL} flex items-center justify-end gap-1 text-xs text-gray-600`}>
-            {dateInfo ? (
+          <div
+            className={`${DATE_COL} flex items-center justify-end gap-1 text-xs ${
+              dateOverdue ? 'text-rose-600' : 'text-gray-900'
+            }`}
+          >
+            {dateInfo || unit.dueDate ? (
               <>
-                <Calendar className="h-3.5 w-3.5 text-gray-400" />
+                <Calendar className={`h-3.5 w-3.5 ${dateOverdue ? 'text-rose-500' : 'text-gray-400'}`} />
                 <span
                   className="tabular-nums"
-                  title={dateInfo.paid ? 'Date paid' : 'Due date from lease'}
+                  title={dateOverdue ? 'Overdue' : dateInfo?.paid ? 'Date paid' : 'Due date from lease'}
                 >
-                  {dateInfo.text}
+                  {dateOverdue ? unit.dueDate : dateInfo?.text || unit.dueDate}
                 </span>
               </>
             ) : (
@@ -1904,29 +2347,91 @@ function UnitRecordRow({
           </div>
           <UtilityAmountCell
             label={`Electric for ${unit.unit}`}
-            amount={unitUtilityAmount(unit, 'electric')}
-            unpaid={utilityUnpaid(unit, 'electric')}
+            amount={electricAmount}
+            look={electricLook}
             editing={selected}
             value={draft?.electric ?? ''}
             onChange={(value) => onDraftChange(unit.roomId, 'electric', value)}
+            markPaid={
+              electricMarkable && !selected
+                ? {
+                    busy: markingKey === `${unit.roomId}:electric`,
+                    disabled: markingKey != null,
+                    onClick: () => onMarkPaid('electric'),
+                  }
+                : undefined
+            }
+            markUnpaid={
+              electricUnpayable && !selected
+                ? {
+                    busy: markingKey === `${unit.roomId}:electric:unpaid`,
+                    disabled: markingKey != null,
+                    onClick: () => onMarkUnpaid('electric'),
+                  }
+                : undefined
+            }
           />
           <UtilityAmountCell
             label={`Water for ${unit.unit}`}
-            amount={unitUtilityAmount(unit, 'water')}
-            unpaid={utilityUnpaid(unit, 'water')}
+            amount={waterAmount}
+            look={waterLook}
             editing={selected}
             value={draft?.water ?? ''}
             onChange={(value) => onDraftChange(unit.roomId, 'water', value)}
+            markPaid={
+              waterMarkable && !selected
+                ? {
+                    busy: markingKey === `${unit.roomId}:water`,
+                    disabled: markingKey != null,
+                    onClick: () => onMarkPaid('water'),
+                  }
+                : undefined
+            }
+            markUnpaid={
+              waterUnpayable && !selected
+                ? {
+                    busy: markingKey === `${unit.roomId}:water:unpaid`,
+                    disabled: markingKey != null,
+                    onClick: () => onMarkUnpaid('water'),
+                  }
+                : undefined
+            }
           />
           <AmountStatusCell
             className={RENT_COL}
             amount={rent}
-            status={rentStatusWord(unit)}
-            statusTone={rentStatusTone(unit.payStatus)}
+            look={
+              unit.payStatus === 'vacant' || unit.payStatus === 'newTenant' ? 'empty' : rentLook
+            }
+            caption={
+              unit.payStatus === 'vacant'
+                ? 'Vacant'
+                : unit.payStatus === 'newTenant'
+                  ? 'New tenant'
+                  : null
+            }
+            markPaid={
+              rentMarkable
+                ? {
+                    busy: markingKey === `${unit.roomId}:rent`,
+                    disabled: markingKey != null,
+                    onClick: () => onMarkPaid('rent'),
+                  }
+                : undefined
+            }
+            markUnpaid={
+              rentUnpayable
+                ? {
+                    busy: markingKey === `${unit.roomId}:rent:unpaid`,
+                    disabled: markingKey != null,
+                    onClick: () => onMarkUnpaid('rent'),
+                  }
+                : undefined
+            }
           />
         </>
       }
-      dotTone={statusTone(unit.payStatus)}
+      dotTone={statusTone(unit.payStatus, dateOverdue)}
       className={selected ? 'bg-sky-50/70 hover:bg-sky-50/80' : undefined}
     />
   );
@@ -1949,38 +2454,71 @@ function statusPillClass(tone: StatusTone): string {
   }
 }
 
-/** Rent amount with one status pill underneath: the only status shown per row. */
+interface MarkPaidAction {
+  busy: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}
+
+/** Small inline action. Hidden until the pointer is on that fee. */
+function LedgerMarkPaidButton({ text, action }: { text: string; action: MarkPaidAction }) {
+  return (
+    <div
+      className={
+        action.busy
+          ? ''
+          : 'invisible h-0 overflow-hidden group-hover/fee:visible group-hover/fee:h-auto'
+      }
+    >
+      <button
+        type="button"
+        onClick={(event) => {
+          event.stopPropagation();
+          action.onClick();
+        }}
+        disabled={action.disabled}
+        aria-label={text}
+        className="inline-flex items-center gap-1 rounded-md border border-gray-300 bg-white px-1.5 py-0.5 text-[11px] font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {action.busy ? 'Saving…' : text}
+      </button>
+    </div>
+  );
+}
+
+function FeeAmount({ amount, look }: { amount: number | null; look: FeeLook }) {
+  return (
+    <span className={`inline-flex items-center justify-end gap-1 text-sm tabular-nums ${feeColor(look)}`}>
+      <span>{amount == null ? '—' : formatCurrency(amount)}</span>
+      {look === 'paid' ? <Check className="h-3.5 w-3.5 shrink-0" aria-label="Paid" /> : null}
+      {look === 'overdue' ? <span className="sr-only">Overdue</span> : null}
+      {look === 'unpaid' ? <span className="sr-only">Unpaid</span> : null}
+    </span>
+  );
+}
+
+/** Rent amount. Paid is green with a check. Unpaid is black. Overdue is red. */
 function AmountStatusCell({
   className,
   amount,
-  status,
-  statusTone,
+  look,
+  caption,
+  markPaid,
+  markUnpaid,
 }: {
   className: string;
   amount: number | null;
-  status: string | null;
-  statusTone: StatusTone;
+  look: FeeLook;
+  caption?: string | null;
+  markPaid?: MarkPaidAction;
+  markUnpaid?: MarkPaidAction;
 }) {
   return (
-    <div className={`${className} flex flex-col items-end justify-center gap-1 leading-tight`}>
-      <span
-        className={`text-sm tabular-nums ${
-          amount == null
-            ? 'text-gray-400'
-            : statusTone === 'unpaid'
-              ? 'font-medium text-rose-700'
-              : 'text-gray-900'
-        }`}
-      >
-        {amount == null ? '—' : formatCurrency(amount)}
-      </span>
-      {status ? (
-        <span
-          className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${statusPillClass(statusTone)}`}
-        >
-          {status}
-        </span>
-      ) : null}
+    <div className={`${className} group/fee flex flex-col items-end justify-center gap-1 leading-tight`}>
+      <FeeAmount amount={amount} look={look} />
+      {caption ? <span className="text-[11px] text-gray-500">{caption}</span> : null}
+      {markPaid ? <LedgerMarkPaidButton text="Mark paid" action={markPaid} /> : null}
+      {markUnpaid ? <LedgerMarkPaidButton text="Mark unpaid" action={markUnpaid} /> : null}
     </div>
   );
 }
@@ -1988,17 +2526,21 @@ function AmountStatusCell({
 function UtilityAmountCell({
   label,
   amount,
-  unpaid,
+  look,
   editing,
   value,
   onChange,
+  markPaid,
+  markUnpaid,
 }: {
   label: string;
   amount: number | null;
-  unpaid: boolean;
+  look: FeeLook;
   editing: boolean;
   value: string;
   onChange: (value: string) => void;
+  markPaid?: MarkPaidAction;
+  markUnpaid?: MarkPaidAction;
 }) {
   if (editing) {
     return (
@@ -2021,15 +2563,10 @@ function UtilityAmountCell({
   }
 
   return (
-    <div className={`${UTILITY_COL} flex flex-col items-end justify-center leading-tight`}>
-      <span
-        className={`text-sm tabular-nums ${
-          amount == null ? 'text-gray-400' : unpaid ? 'font-medium text-rose-700' : 'text-gray-900'
-        }`}
-      >
-        {amount == null ? '—' : formatCurrency(amount)}
-        {amount != null && unpaid ? <span className="sr-only"> (unpaid)</span> : null}
-      </span>
+    <div className={`${UTILITY_COL} group/fee flex flex-col items-end justify-center leading-tight`}>
+      <FeeAmount amount={amount} look={look} />
+      {markPaid ? <LedgerMarkPaidButton text="Mark paid" action={markPaid} /> : null}
+      {markUnpaid ? <LedgerMarkPaidButton text="Mark unpaid" action={markUnpaid} /> : null}
     </div>
   );
 }
@@ -2226,17 +2763,19 @@ function SummaryRow({
   label,
   value,
   variant = 'line',
+  title,
 }: {
   label: string;
   value: number;
   variant?: 'line' | 'note' | 'deduct' | 'subtotal' | 'total';
+  title?: string;
 }) {
   const display =
     variant === 'deduct' ? `(${formatCurrency(Math.abs(value))})` : formatCurrency(value);
 
   if (variant === 'total') {
     return (
-      <div className="flex items-baseline justify-between gap-4 border-t-2 border-gray-900 bg-gray-50 px-6 py-3.5">
+      <div className="flex items-baseline justify-between gap-4 border-t-2 border-gray-900 bg-gray-50 px-6 py-3.5" title={title}>
         <span className="text-sm font-semibold text-gray-900">{label}</span>
         <span className="text-xl font-semibold tabular-nums text-gray-900">{display}</span>
       </div>
@@ -2267,7 +2806,7 @@ function SummaryRow({
           : 'text-sm tabular-nums text-gray-900';
 
   return (
-    <div className={rowClass}>
+    <div className={rowClass} title={title}>
       <span className={labelClass}>{label}</span>
       <span className={valueClass}>{display}</span>
     </div>
@@ -2301,6 +2840,10 @@ function UnitTenantPanel({
   periodLabel,
   markingKey,
   onMarkPaid,
+  onMarkUnpaid,
+  startDate,
+  endDate,
+  onNoteSaved,
   onClose,
 }: {
   unit: ApartmentUnitBlock;
@@ -2308,6 +2851,10 @@ function UnitTenantPanel({
   periodLabel: string;
   markingKey: string | null;
   onMarkPaid: (kind: MarkPaidKind) => void;
+  onMarkUnpaid: (kind: MarkPaidKind) => void;
+  startDate: string;
+  endDate: string;
+  onNoteSaved: (note: ApartmentUnitBlock['note']) => void;
   onClose: () => void;
 }) {
   const [mounted, setMounted] = useState(false);
@@ -2315,6 +2862,13 @@ function UnitTenantPanel({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const occupied = Boolean(unit.tenantId);
+  const dueOverdue =
+    isPastDue(unit.dueDate) &&
+    (unit.payStatus === 'unpaid' ||
+      unit.payStatus === 'partial' ||
+      unit.lines.some(
+        (line) => (line.kind === 'electric' || line.kind === 'water') && line.unpaid
+      ));
   const name = unit.tenantName || (unit.payStatus === 'vacant' ? 'Vacant' : 'No tenant');
   const moneyLines = unit.lines.filter((line) => line.kind !== 'vacant' && line.kind !== 'newTenant');
 
@@ -2422,13 +2976,27 @@ function UnitTenantPanel({
                   </div>
                   <div>
                     <dt className="text-[11px] font-medium uppercase tracking-wide text-gray-500">Due date</dt>
-                    <dd className="mt-1 text-gray-900">{unit.dueDate || '—'}</dd>
+                    <dd className={`mt-1 ${dueOverdue ? 'text-rose-600' : 'text-gray-900'}`}>
+                      {unit.dueDate || '—'}
+                    </dd>
                   </div>
                 </dl>
               </section>
             ) : (
               <p className="text-sm text-gray-600">No tenant is assigned to this unit.</p>
             )}
+
+            <section>
+              <h3 className="text-sm font-semibold text-gray-900">Note</h3>
+              <p className="mt-0.5 text-xs text-gray-500">For this billing cycle. Click the pen to write it.</p>
+              <UnitNoteFields
+                unit={unit}
+                startDate={startDate}
+                endDate={endDate}
+                layout="stack"
+                onSaved={onNoteSaved}
+              />
+            </section>
 
             <section>
               <h3 className="text-sm font-semibold text-gray-900">This period</h3>
@@ -2440,43 +3008,69 @@ function UnitTenantPanel({
                   {moneyLines.map((line) => {
                     const amount = panelLineAmount(unit, line);
                     const markKind: MarkPaidKind | null =
+                      amount == null
+                        ? null
+                        : line.kind === 'electric' || line.kind === 'water'
+                          ? line.unpaid
+                            ? line.kind
+                            : null
+                          : line.kind === 'rent' &&
+                              unit.tenantId &&
+                              (unit.payStatus === 'unpaid' || unit.payStatus === 'partial')
+                            ? 'rent'
+                            : null;
+                    const unmarkKind: MarkPaidKind | null =
                       line.kind === 'electric' || line.kind === 'water'
-                        ? line.unpaid
+                        ? !line.unpaid && (line.electric != null || line.water != null)
                           ? line.kind
                           : null
-                        : line.kind === 'rent' &&
-                            unit.tenantId &&
-                            (unit.payStatus === 'unpaid' || unit.payStatus === 'partial')
+                        : line.kind === 'rent' && unit.tenantId && unit.payStatus === 'paid'
                           ? 'rent'
                           : null;
-                    const marking = markKind != null && markingKey === `${unit.roomId}:${markKind}`;
+                    const markingPaid = markKind != null && markingKey === `${unit.roomId}:${markKind}`;
+                    const markingUnpaid =
+                      unmarkKind != null && markingKey === `${unit.roomId}:${unmarkKind}:unpaid`;
+                    const paid =
+                      line.kind === 'rent' ? unit.payStatus === 'paid' : !line.unpaid;
+                    const look = feeLook(paid, amount != null, unit.dueDate);
                     return (
-                      <li key={`${line.kind}-${line.label}`} className="flex items-center justify-between gap-3 py-2.5">
+                      <li
+                        key={`${line.kind}-${line.label}`}
+                        className="group/fee flex items-center justify-between gap-3 py-2.5"
+                      >
                         <div className="min-w-0">
                           <p className="text-sm text-gray-900">{line.label}</p>
-                          <p className="text-xs text-gray-500">
-                            {line.datePaid ? `Paid ${line.datePaid}` : line.unpaid ? 'Unpaid' : '—'}
+                          <p className={`text-xs ${look === 'overdue' ? 'text-rose-600' : 'text-gray-500'}`}>
+                            {line.datePaid
+                              ? `Paid ${line.datePaid}`
+                              : look === 'overdue'
+                                ? 'Overdue'
+                                : look === 'unpaid'
+                                  ? 'Unpaid'
+                                  : '—'}
                           </p>
                         </div>
-                        <div className="flex shrink-0 flex-col items-end gap-1.5">
-                          <span
-                            className={`text-sm tabular-nums ${
-                              line.unpaid ? 'font-medium text-rose-700' : 'text-gray-900'
-                            }`}
-                          >
-                            {amount == null ? '—' : formatCurrency(amount)}
-                          </span>
+                        <div className="flex shrink-0 flex-col items-end">
+                          <FeeAmount amount={amount} look={look} />
                           {markKind ? (
-                            <button
-                              type="button"
-                              onClick={() => onMarkPaid(markKind)}
-                              disabled={markingKey != null}
-                              aria-label={`Mark ${line.label} paid`}
-                              className="inline-flex items-center gap-1 rounded-md border border-gray-300 px-2 py-0.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                              <Check className="h-3.5 w-3.5" />
-                              {marking ? 'Saving…' : 'Mark paid'}
-                            </button>
+                            <LedgerMarkPaidButton
+                              text="Mark paid"
+                              action={{
+                                busy: markingPaid,
+                                disabled: markingKey != null,
+                                onClick: () => onMarkPaid(markKind),
+                              }}
+                            />
+                          ) : null}
+                          {unmarkKind ? (
+                            <LedgerMarkPaidButton
+                              text="Mark unpaid"
+                              action={{
+                                busy: markingUnpaid,
+                                disabled: markingKey != null,
+                                onClick: () => onMarkUnpaid(unmarkKind),
+                              }}
+                            />
                           ) : null}
                         </div>
                       </li>

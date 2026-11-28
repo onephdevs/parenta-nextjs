@@ -29,9 +29,11 @@ export interface WorkItemRowProps {
   metaDetail?: string | null;
   metaTone?: 'danger' | 'warning' | 'muted' | 'default';
   extra?: ReactNode;
+  titleSlot?: ReactNode;
   trailingIcon?: ReactNode;
   actions?: ReactNode;
   dotTone?: WorkItemTone;
+  showTitle?: boolean;
   showBadges?: boolean;
   showDate?: boolean;
   showMeta?: boolean;
@@ -80,9 +82,11 @@ function RowBody({
   metaDetail,
   metaTone = 'default',
   extra,
+  titleSlot,
   trailingIcon,
   actions,
   dotTone = 'neutral',
+  showTitle = true,
   showBadges = true,
   showDate = true,
   showMeta = true,
@@ -109,14 +113,16 @@ function RowBody({
         </span>
       ) : null}
 
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-gray-900 group-hover:text-gray-950">
-          {title}
-        </p>
-        {subtitle ? (
-          <p className="truncate text-xs text-gray-500">{subtitle}</p>
-        ) : null}
-      </div>
+      {showTitle ? (
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-gray-900 group-hover:text-gray-950">
+            {title}
+          </p>
+          {subtitle ? <p className="truncate text-xs text-gray-500">{subtitle}</p> : null}
+        </div>
+      ) : titleSlot ? (
+        <div className="min-w-0 flex-1">{titleSlot}</div>
+      ) : null}
 
       {showBadges ? (
         <div className="hidden min-w-0 flex-[1.4] flex-wrap items-center justify-end gap-1.5 md:flex">
@@ -196,7 +202,9 @@ export interface WorkItemHeaderProps {
   date?: ReactNode;
   meta?: ReactNode;
   extra?: ReactNode;
+  titleSlot?: ReactNode;
   leading?: ReactNode;
+  showTitle?: boolean;
   showStatus?: boolean;
   showDate?: boolean;
   showMeta?: boolean;
@@ -213,7 +221,9 @@ export function WorkItemHeader({
   date = 'Date',
   meta = 'Amount',
   extra,
+  titleSlot,
   leading,
+  showTitle = true,
   showStatus = true,
   showDate = true,
   showMeta = true,
@@ -236,9 +246,15 @@ export function WorkItemHeader({
           {id}
         </div>
       ) : null}
-      <div className="min-w-0 flex-1" role="columnheader">
-        {title}
-      </div>
+      {showTitle ? (
+        <div className="min-w-0 flex-1" role="columnheader">
+          {title}
+        </div>
+      ) : titleSlot ? (
+        <div className="min-w-0 flex-1" role="columnheader">
+          {titleSlot}
+        </div>
+      ) : null}
       {showStatus ? (
         <div
           className="hidden min-w-0 flex-[1.4] items-center justify-end md:flex"

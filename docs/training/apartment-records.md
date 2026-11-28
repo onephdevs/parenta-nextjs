@@ -61,9 +61,8 @@ Use this table for the video walkthrough and for day-to-day.
 
 **Tenant list**
 - With **All apartments**, each building has its own table with its name and occupied count at the top. With one building picked, there is one table.
-- Columns: **Unit**, **Tenant**, **Due date**, **Electric**, **Water**, **Rent**.
-- Rent shows the amount with one status pill underneath: **Paid**, **Partial**, **Owes {amount}** (partial, with the balance still due), **Unpaid**, **New tenant**, or **Vacant**.
-- Electric / water: the amount only. Unpaid amounts show in red. Paid amounts are plain.
+- Columns: **Unit**, **Note**, **Due date**, **Electric**, **Water**, **Rent**. The note field opens when you click the pen, then saves when you leave it. The tenant name stays on the unit panel. **Mark paid** and **Mark unpaid** appear when you hover that fee. **Mark unpaid** is only on a fee that is already paid. **Mark paid** is on unpaid and overdue fees.
+- A paid amount is green with a check. An unpaid amount is black. An overdue amount is red, and the due date on that row is red too. **Vacant** and **New tenant** stay as a short label under rent.
 - Due date is the lease due day mapped into this cycle, or the date paid once rent is collected.
 - Footer: **{Building} collection** with Electric, Water, Total.
 - Click a row (not in bulk) → tenant if occupied, room if vacant.
@@ -76,8 +75,11 @@ Use this table for the video walkthrough and for day-to-day.
 - Expense columns: **Expense**, **Category**, **Date**, **Amount**. Empty: **No expenses this period. Use Add expense to record one.** Footer **Total expenses**.
 
 **Period summary**
-- Shows the same expense total as the Expenses card, and the same collection, electric and water totals as the tenant list footers.
-- **Total collection**, **Electric**, **Water**, **Less expenses**, **Net income**. **Grand total** appears as its own line only when a **Cash allowance** or **Cheque** adjustment is not zero. Otherwise **Net income** is the bottom line.
+- **Rent**, **Electric**, and **Water** are the charges on the ledger for this cycle. Vacant units are not included in rent.
+- **Total collection** is cash already received. **Net income** is that amount minus **Less expenses**.
+- **Pending for collection** sits under **Total collection** and above **Less expenses**. It is unpaid or partial rent plus unpaid electric and water for occupied units. It is not taken off **Net income**.
+- **Grand total** appears as its own line only when a **Cash allowance** or **Cheque** adjustment is not zero. Otherwise **Net income** is the bottom line.
+- **Deposit collected** is security deposit received during this cycle. **Deposit balance** is what is still held at the end of the cycle. Both sit under net income and are not taken off it.
 - **Cash allowance** / **Cheque** only if those amounts are not zero.
 - The summary label names the scope: **All apartments · {period}** or **{Building} · {period}**.
 

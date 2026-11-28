@@ -48,6 +48,8 @@ export interface ApartmentUnitBlock {
   roomId: string;
   unit: string;
   tenantName: string | null;
+  /** Free-text note for this unit in the billing cycle on screen. */
+  note: string | null;
   tenantId: string | null;
   /** Kept for the full profile. The unit row opens a panel from this payload instead of navigating. */
   href: string;
@@ -100,6 +102,10 @@ export interface ApartmentBuildingSheet {
   expenseTotal: number;
   cashAllowance?: number;
   cheque?: number;
+  /** Security deposits received during this cycle. */
+  depositCollected?: number;
+  /** Security deposits still held at the end of this cycle. */
+  depositBalance?: number;
 }
 
 export interface ApartmentRecordsSummary {
@@ -111,6 +117,8 @@ export interface ApartmentRecordsSummary {
   grandTotal: number;
   electricTotal: number;
   waterTotal: number;
+  depositCollected: number;
+  depositBalance: number;
   paidUnits: number;
   unpaidUnits: number;
   vacantUnits: number;

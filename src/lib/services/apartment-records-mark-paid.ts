@@ -8,7 +8,7 @@
  */
 
 import pool from '@/lib/db';
-import { createPayment } from '@/lib/api/payments';
+import { createPayment, deletePayment } from '@/lib/api/payments';
 import { invalidateDashboardCache } from '@/lib/cache/memory-cache';
 import { lockTenantMoney } from '@/lib/db/tenant-money-lock';
 import { allocatePaymentToInvoices } from '@/lib/services/payment-allocator';
@@ -25,7 +25,8 @@ export type MarkPaidErrorCode =
   | 'no_invoice'
   | 'no_bill'
   | 'pending_claim'
-  | 'invalid_amount';
+  | 'invalid_amount'
+  | 'already_unpaid';
 
 export class MarkPaidError extends Error {
   constructor(
@@ -297,4 +298,147 @@ export async function markApartmentUtilityPaid(params: {
   });
 
   return { ...base };
+}
+
+async function logMarkedUnpaid(params: {
+  actorUserId?: string | null;
+  roomId: string;
+  kind: MarkPaidKind;
+  amount: number;
+  paymentId?: string;
+}): Promise<void> {
+  const label = params.kind === 'rent' ? 'Rent' : params.kind === 'electric' ? 'Electric' : 'Water';
+  logActivitySafe({
+    actorUserId: params.actorUserId || null,
+    actorRole: 'admin',
+    actionType: 'payment.marked_unpaid',
+    category: 'payments',
+    entityType: params.paymentId ? 'payment' : 'room',
+    entityId: params.paymentId || params.roomId,
+    entityLabel: `${label} marked unpaid`,
+    link: '/admin/reports/apartment-records',
+    metadata: {
+      link: '/admin/reports/apartment-records',
+      source: 'apartment-records-mark-unpaid',
+      roomId: params.roomId,
+      kind: params.kind,
+      amount: params.amount,
+    },
+  });
+}
+
+/** Undo Mark paid for rent: void the completed rent payments in this cycle and restore the invoice. */
+export async function markApartmentRentUnpaid(params: {
+  roomId: string;
+  startDate: string;
+  endDate: string;
+  actorUserId?: string | null;
+}): Promise<MarkPaidResult> {
+  const { roomId, startDate, endDate } = params;
+  const found = await pool.query<{ id: string; amount: unknown }>(
+    `
+    SELECT p.id, p.amount
+    FROM payments p
+    LEFT JOIN LATERAL (
+      SELECT ptra.room_id
+      FROM tenant_room_assignments ptra
+      WHERE ptra.tenant_id = p.tenant_id
+      ORDER BY CASE WHEN ptra.assignment_status = 'active' THEN 0 ELSE 1 END, ptra.start_date DESC
+      LIMIT 1
+    ) tra ON p.room_id IS NULL
+    WHERE COALESCE(p.room_id, tra.room_id) = $1
+      AND LOWER(COALESCE(p.payment_type, '')) = 'rent'
+      AND LOWER(COALESCE(p.payment_status, '')) IN ('paid', 'completed')
+      AND p.payment_date BETWEEN $2::date AND $3::date
+    ORDER BY p.payment_date DESC, p.created_at DESC
+    `,
+    [roomId, startDate, endDate]
+  );
+  if (found.rows.length === 0) {
+    throw new MarkPaidError('Rent is already unpaid for this period.', 'already_unpaid');
+  }
+
+  let amount = 0;
+  let paymentId = '';
+  for (const row of found.rows) {
+    amount = round2(amount + Number(row.amount));
+    paymentId = String(row.id);
+    await deletePayment(String(row.id));
+  }
+
+  invalidateDashboardCache();
+  await logMarkedUnpaid({
+    actorUserId: params.actorUserId,
+    roomId,
+    kind: 'rent',
+    amount,
+    paymentId,
+  });
+
+  return {
+    kind: 'rent',
+    roomId,
+    amount,
+    paidDate: paidDateWithin(startDate, endDate),
+    paymentId,
+  };
+}
+
+/** Flip an electric or water bill back to unpaid. The amount stays on the row. */
+export async function markApartmentUtilityUnpaid(params: {
+  roomId: string;
+  kind: 'electric' | 'water';
+  startDate: string;
+  endDate: string;
+  actorUserId?: string | null;
+}): Promise<MarkPaidResult> {
+  const { roomId, kind, startDate, endDate } = params;
+  const types = kind === 'electric' ? ['electric', 'electricity'] : ['water'];
+  const billRes = await pool.query<{ amount: unknown; bill_status: string | null }>(
+    `
+    SELECT ub.amount, ub.bill_status
+    FROM utility_bills ub
+    WHERE ub.room_id = $1
+      AND ub.parent_bill_id IS NULL
+      AND LOWER(COALESCE(ub.utility_type, '')) = ANY($4::text[])
+      AND ub.billing_period_start <= $3::date
+      AND ub.billing_period_end >= $2::date
+      AND ${UTILITY_BILL_LIVE}
+    ORDER BY ub.due_date DESC NULLS LAST
+    LIMIT 1
+    `,
+    [roomId, startDate, endDate, types]
+  );
+  const bill = billRes.rows[0];
+  if (!bill) {
+    throw new MarkPaidError(
+      `There is no ${kind} bill on this unit for the period.`,
+      'no_bill'
+    );
+  }
+  const amount = round2(Number(bill.amount));
+  if (String(bill.bill_status || '').toLowerCase() !== 'paid') {
+    throw new MarkPaidError(`The ${kind} bill is already unpaid.`, 'already_unpaid');
+  }
+
+  await bulkUpsertApartmentUtilities({
+    startDate,
+    endDate,
+    billStatus: 'pending',
+    updates: [kind === 'electric' ? { roomId, electric: amount } : { roomId, water: amount }],
+  });
+
+  await logMarkedUnpaid({
+    actorUserId: params.actorUserId,
+    roomId,
+    kind,
+    amount,
+  });
+
+  return {
+    kind,
+    roomId,
+    amount,
+    paidDate: paidDateWithin(startDate, endDate),
+  };
 }

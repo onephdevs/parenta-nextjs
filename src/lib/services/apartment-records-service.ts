@@ -25,6 +25,7 @@ import {
   rangeFromMonthKey,
 } from '@/lib/services/portfolio-ledger-service';
 import { initialInvoiceStatusForIssueDate } from '@/lib/services/invoice-issue-timing';
+import { listApartmentPeriodNotes } from '@/lib/services/apartment-period-notes';
 import type {
   ApartmentBuilding,
   ApartmentBuildingSheet,
@@ -308,8 +309,9 @@ function buildUnit(params: {
   water: UtilityRow | null;
   startDate: string;
   endDate: string;
+  note: ApartmentUnitBlock['note'];
 }): ApartmentUnitBlock {
-  const { room, payments, electric, water, startDate, endDate } = params;
+  const { room, payments, electric, water, startDate, endDate, note } = params;
   const assignment = String(room.assignment_status || '').toLowerCase();
   const roomStatus = String(room.room_status || '').toLowerCase();
   const startIso = isoDate(room.start_date);
@@ -474,6 +476,7 @@ function buildUnit(params: {
     roomId: room.room_id,
     unit: unitLabel(room.room_number),
     tenantName,
+    note,
     tenantId: room.tenant_id,
     href: room.tenant_id ? `/admin/tenants/${room.tenant_id}` : `/admin/rooms/${room.room_id}`,
     phone: vacant ? null : room.tenant_phone?.trim() || null,
@@ -506,12 +509,13 @@ export async function getApartmentRecords(params: {
   const startDate = range.startDate;
   const endDate = range.endDate;
   const buildingId = params.buildingId || null;
-  const recordsCacheKey = `dashboard:apartment-records:${startDate}:${endDate}:${buildingId || 'all'}`;
+  const recordsCacheKey = `dashboard:apartment-records:v2:${startDate}:${endDate}:${buildingId || 'all'}`;
   const cachedRecords = cacheGet<ApartmentRecordsData>(recordsCacheKey);
   if (cachedRecords) return cachedRecords;
   const base = [startDate, endDate, buildingId] as unknown[];
 
-  const [meta, roomsRes, paymentsRes, utilitiesRes, expensesRes] = await Promise.all([
+  const [meta, roomsRes, paymentsRes, utilitiesRes, expensesRes, periodNotes, depositsRes] =
+    await Promise.all([
     getApartmentRecordsMeta(),
     pool.query(
       `
@@ -667,12 +671,50 @@ export async function getApartmentRecords(params: {
       `,
       base
     ),
+    listApartmentPeriodNotes(startDate, endDate, buildingId),
+    pool.query(
+      `
+      SELECT
+        room.building_id,
+        COALESCE(SUM(
+          CASE
+            WHEN dl.transaction_type = 'deposit'
+              AND dl.transaction_date BETWEEN $1::date AND $2::date
+            THEN dl.amount
+            ELSE 0
+          END
+        ), 0) AS collected,
+        COALESCE(SUM(
+          CASE
+            WHEN dl.transaction_date <= $2::date AND dl.transaction_type = 'deposit' THEN dl.amount
+            WHEN dl.transaction_date <= $2::date AND dl.transaction_type IN ('refund', 'applied') THEN -dl.amount
+            WHEN dl.transaction_date <= $2::date AND dl.transaction_type = 'adjustment' THEN dl.amount
+            ELSE 0
+          END
+        ), 0) AS balance
+      FROM deposit_ledger dl
+      JOIN LATERAL (
+        SELECT pr.building_id
+        FROM tenant_room_assignments tra
+        JOIN rooms pr ON pr.id = tra.room_id
+        WHERE tra.tenant_id = dl.tenant_id
+          AND tra.start_date <= $2::date
+        ORDER BY CASE WHEN tra.assignment_status = 'active' THEN 0 ELSE 1 END, tra.start_date DESC
+        LIMIT 1
+      ) room ON true
+      WHERE ($3::uuid IS NULL OR room.building_id = $3)
+      GROUP BY room.building_id
+      `,
+      base
+    ),
   ]);
 
   const rooms = roomsRes.rows as RoomRow[];
   const paymentsByRoom = new Map<string, PaymentRow[]>();
   const collectionByBuilding = new Map<string, number>();
   const chequeByBuilding = new Map<string, number>();
+  const depositCollectedByBuilding = new Map<string, number>();
+  const depositBalanceByBuilding = new Map<string, number>();
   let collectionRaw = 0;
   let chequeRaw = 0;
 
@@ -696,6 +738,16 @@ export async function getApartmentRecords(params: {
         if (bId) collectionByBuilding.set(bId, num((collectionByBuilding.get(bId) || 0) + amt));
       }
     }
+  }
+
+  for (const row of depositsRes.rows as Array<{
+    building_id: string;
+    collected: unknown;
+    balance: unknown;
+  }>) {
+    const bId = String(row.building_id);
+    depositCollectedByBuilding.set(bId, num(row.collected));
+    depositBalanceByBuilding.set(bId, num(row.balance));
   }
 
   const electricByRoom = new Map<string, UtilityRow>();
@@ -801,6 +853,7 @@ export async function getApartmentRecords(params: {
       water: waterByRoom.get(roomId) || null,
       startDate,
       endDate,
+      note: periodNotes.get(roomId) ?? null,
     });
     const buildingIdKey = String(room.building_id);
     const list = unitsByBuilding.get(buildingIdKey) || [];
@@ -891,6 +944,8 @@ export async function getApartmentRecords(params: {
         expenseTotal: num(sheetExpenses.reduce((s, e) => s + e.amount, 0)),
         cashAllowance: cashAllowanceByBuilding.get(building.id) || 0,
         cheque: chequeByBuilding.get(building.id) || 0,
+        depositCollected: depositCollectedByBuilding.get(building.id) || 0,
+        depositBalance: depositBalanceByBuilding.get(building.id) || 0,
       };
     });
 
@@ -900,6 +955,8 @@ export async function getApartmentRecords(params: {
   const cheque = num(chequeRaw);
   const electricTotal = num(sheets.reduce((s, sh) => s + sh.electricTotal, 0));
   const waterTotal = num(sheets.reduce((s, sh) => s + sh.waterTotal, 0));
+  const depositCollected = num(sheets.reduce((s, sh) => s + (sh.depositCollected || 0), 0));
+  const depositBalance = num(sheets.reduce((s, sh) => s + (sh.depositBalance || 0), 0));
 
   const paidUnits = sheets.reduce((s, sh) => s + sh.paidUnits, 0);
   const unpaidUnits = sheets.reduce((s, sh) => s + sh.unpaidUnits, 0);
@@ -938,6 +995,8 @@ export async function getApartmentRecords(params: {
       grandTotal: num(collection - expensesTotal - cashAllowance + cheque),
       electricTotal,
       waterTotal,
+      depositCollected,
+      depositBalance,
       paidUnits,
       unpaidUnits,
       vacantUnits,
