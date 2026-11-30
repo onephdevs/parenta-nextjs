@@ -315,29 +315,40 @@ export async function getRentRollReport(buildingId?: number): Promise<{
         COUNT(*) as total_units,
         COUNT(*) FILTER (WHERE r.room_status = 'occupied') as occupied_units,
         COUNT(*) FILTER (WHERE r.room_status = 'vacant') as vacant_units,
-        COALESCE(SUM(r.rent_amount), 0) as total_monthly_rent
+        COALESCE(SUM(r.monthly_rate), 0) as total_monthly_rent
       FROM rooms r
       ${whereClause}
     `;
-    const summaryResult = await pool.query(summaryQuery, values);
 
-    // Detailed unit information
+    // Detailed unit information: the tenant and rent come from the active assignment.
     const detailQuery = `
       SELECT 
-        b.building_name,
+        b.name AS building_name,
         r.room_number,
-        CONCAT(t.first_name, ' ', t.last_name) as tenant_name,
-        r.rent_amount,
-        t.lease_start_date,
-        t.lease_end_date,
+        NULLIF(TRIM(CONCAT_WS(' ', t.first_name, t.last_name)), '') as tenant_name,
+        COALESCE(tra.monthly_rate, r.monthly_rate) AS rent_amount,
+        tra.start_date AS lease_start_date,
+        tra.end_date AS lease_end_date,
         r.room_status
       FROM rooms r
       INNER JOIN buildings b ON r.building_id = b.id
-      LEFT JOIN tenants t ON r.id = t.room_id AND t.tenant_status = 'active' AND t.is_active = true
+      LEFT JOIN LATERAL (
+        SELECT a.tenant_id, a.monthly_rate, a.start_date, a.end_date
+        FROM tenant_room_assignments a
+        WHERE a.room_id = r.id AND a.assignment_status = 'active'
+        ORDER BY a.start_date DESC
+        LIMIT 1
+      ) tra ON true
+      LEFT JOIN tenants t ON t.id = tra.tenant_id
       ${whereClause}
-      ORDER BY b.building_name, r.room_number
+      ORDER BY b.name, NULLIF(regexp_replace(r.room_number, '\\D', '', 'g'), '')::int NULLS LAST, r.room_number
     `;
-    const detailResult = await pool.query(detailQuery, values);
+
+    // Independent reads, so they run together.
+    const [summaryResult, detailResult] = await Promise.all([
+      pool.query(summaryQuery, values),
+      pool.query(detailQuery, values),
+    ]);
 
     const totalUnits = parseInt(summaryResult.rows[0].total_units);
     const occupiedUnits = parseInt(summaryResult.rows[0].occupied_units);
@@ -404,28 +415,29 @@ export async function getProfitLossStatement(filters: {
     // Revenue calculation
     const revenueQuery = `
       SELECT 
-        COALESCE(SUM(CASE WHEN p.payment_type = 'rent' AND p.payment_status = 'paid' THEN p.amount ELSE 0 END), 0) as rent_revenue,
-        COALESCE(SUM(CASE WHEN p.payment_type != 'rent' AND p.payment_status = 'paid' THEN p.amount ELSE 0 END), 0) as other_revenue
+        COALESCE(SUM(CASE WHEN p.payment_type = 'rent' THEN p.amount ELSE 0 END), 0) as rent_revenue,
+        COALESCE(SUM(CASE WHEN p.payment_type != 'rent' THEN p.amount ELSE 0 END), 0) as other_revenue
       FROM payments p
       LEFT JOIN rooms r ON p.room_id = r.id
-      WHERE p.is_active = true 
-        AND p.payment_date BETWEEN $1 AND $2
+      WHERE p.payment_date BETWEEN $1 AND $2
+        AND p.payment_status IN ('paid', 'completed', 'confirmed')
         ${buildingFilter.replace('building_id', 'r.building_id')}
     `;
-    const revenueResult = await pool.query(revenueQuery, values);
-
     // Expense calculation by category
     const expenseQuery = `
       SELECT 
-        expense_category,
+        COALESCE(category, 'other') AS expense_category,
         COALESCE(SUM(amount), 0) as total
       FROM expenses
-      WHERE is_active = true 
+      WHERE COALESCE(expense_status, 'pending') IS DISTINCT FROM 'cancelled'
         AND expense_date BETWEEN $1 AND $2
         ${buildingFilter}
-      GROUP BY expense_category
+      GROUP BY 1
     `;
-    const expenseResult = await pool.query(expenseQuery, values);
+    const [revenueResult, expenseResult] = await Promise.all([
+      pool.query(revenueQuery, values),
+      pool.query(expenseQuery, values),
+    ]);
 
     // Map expenses by category
     const expensesByCategory: Record<string, number> = {

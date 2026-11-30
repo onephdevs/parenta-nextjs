@@ -47,19 +47,16 @@ export async function GET(request: NextRequest) {
       | null;
     const scope = request.nextUrl.searchParams.get('scope'); // 'all' | null
 
-    const defaultTemplate = await ensureDefaultLeaseTemplate(session.user.id);
+    const listOptions =
+      scope === 'all' && !buildingId
+        ? { status: status || undefined }
+        : { buildingId: buildingId || undefined, status: status || undefined };
 
-    let templates;
-    if (scope === 'all' && !buildingId) {
-      templates = await listLeaseTemplates({
-        status: status || undefined,
-      });
-    } else {
-      templates = await listLeaseTemplates({
-        buildingId: buildingId || undefined,
-        status: status || undefined,
-      });
-    }
+    // The default template and the list are independent reads.
+    const [defaultTemplate, templates] = await Promise.all([
+      ensureDefaultLeaseTemplate(session.user.id),
+      listLeaseTemplates(listOptions),
+    ]);
 
     const list = templates.length > 0 ? templates : [defaultTemplate];
 

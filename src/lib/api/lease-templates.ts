@@ -63,13 +63,23 @@ async function loadSections(templateId: string): Promise<LeaseTemplateSection[]>
   return result.rows.map(mapSection);
 }
 
+// Once the table exists it stays, so only a "missing" answer is re-checked (after a migration).
+let leaseTemplatesTableKnown = false;
+
 export async function leaseTemplatesTableExists(): Promise<boolean> {
+  if (leaseTemplatesTableKnown) return true;
   const r = await pool.query(
     `SELECT 1 FROM information_schema.tables
      WHERE table_schema = 'public' AND table_name = 'lease_templates'
      LIMIT 1`
   );
-  return r.rows.length > 0;
+  leaseTemplatesTableKnown = r.rows.length > 0;
+  return leaseTemplatesTableKnown;
+}
+
+/** Test hook: forget that the table was found. */
+export function resetLeaseTemplatesTableCache(): void {
+  leaseTemplatesTableKnown = false;
 }
 
 async function insertDefaultSections(templateId: string): Promise<void> {

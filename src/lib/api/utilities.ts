@@ -564,8 +564,9 @@ export async function getUtilityStats(buildingId?: string) {
  * Get utility trends over time
  */
 export async function getUtilityTrends(buildingId?: string, months = 12) {
+  const windowMonths = clampPageLimit(months, 12, 60);
   const whereClause = buildingId ? 'AND building_id = $2' : '';
-  const values = buildingId ? [months, buildingId] : [months];
+  const values = buildingId ? [windowMonths, buildingId] : [windowMonths];
   
   const query = `
     SELECT
@@ -573,7 +574,7 @@ export async function getUtilityTrends(buildingId?: string, months = 12) {
       utility_type,
       SUM(amount) as amount
     FROM utility_bills
-    WHERE billing_period_start >= NOW() - INTERVAL '${months} months' ${whereClause}
+    WHERE billing_period_start >= NOW() - ($1::int * INTERVAL '1 month') ${whereClause}
     GROUP BY month, utility_type
     ORDER BY month DESC, utility_type
   `;

@@ -215,8 +215,6 @@ export async function getAllTenants(options?: {
       LEFT JOIN buildings b ON r.building_id = b.id`
       : ' FROM tenants t';
     const countQuery = `SELECT COUNT(DISTINCT t.id)${countFrom}${whereClause}`;
-    const countResult = await pool.query(countQuery, values);
-    const total = parseInt(countResult.rows[0].count);
 
     // Get paginated tenants with current monthly rent from active assignment
     const query = `
@@ -244,8 +242,12 @@ export async function getAllTenants(options?: {
       LIMIT $${paramCount + 1} OFFSET $${paramCount + 2}
     `;
     
-    values.push(limit, offset);
-    const result = await pool.query(query, values);
+    // The count and the page do not depend on each other, so they run together.
+    const [countResult, result] = await Promise.all([
+      pool.query(countQuery, values),
+      pool.query(query, [...values, limit, offset]),
+    ]);
+    const total = parseInt(countResult.rows[0].count);
     const tenants = await applyPortalAvatarFallback(result.rows.map(mapRowToTenant));
 
     const totalPages = Math.ceil(total / limit);

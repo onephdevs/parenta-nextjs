@@ -1267,191 +1267,183 @@ export async function generateCollectedAmountReport(
   endDate: string,
   periodType: 'monthly' | 'quarterly' | 'semi-annual' | 'annual' = 'monthly'
 ): Promise<CollectedAmountReportData> {
-  const client = await pool.connect();
+  // Determine date truncation based on period type
+  let dateTrunc: string;
+  switch (periodType) {
+    case 'quarterly':
+      dateTrunc = 'quarter';
+      break;
+    case 'semi-annual':
+      dateTrunc = 'month'; // Group 6 months together
+      break;
+    case 'annual':
+      dateTrunc = 'year';
+      break;
+    default:
+      dateTrunc = 'month';
+  }
   
-  try {
-    // Determine date truncation based on period type
-    let dateTrunc: string;
+  // Get payments in date range
+  const paymentsQuery = `
+    SELECT 
+      p.id,
+      p.amount,
+      p.payment_method,
+      p.payment_type,
+      p.payment_date::text AS payment_date,
+      p.payment_status
+    FROM payments p
+    WHERE p.payment_date BETWEEN $1 AND $2
+      AND p.payment_status = 'paid'
+      AND ${PAYMENT_IS_REVENUE_UNIT}
+    ORDER BY p.payment_date ASC
+  `;
+  
+  // Get previous period for comparison
+  const periodDays = Math.ceil((new Date(endDate).getTime() - new Date(startDate).getTime()) / (1000 * 60 * 60 * 24));
+  const prevStartDate = new Date(new Date(startDate).getTime() - periodDays * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+  const prevEndDate = startDate;
+  
+  const prevPaymentsQuery = `
+    SELECT COALESCE(SUM(p.amount), 0) as total
+    FROM payments p
+    WHERE p.payment_date BETWEEN $1 AND $2
+      AND p.payment_status = 'paid'
+      AND ${PAYMENT_IS_REVENUE_UNIT}
+  `;
+  
+  // The period payments, the previous period and the lifetime totals are independent reads.
+  const [paymentsResult, prevResult, lifetime] = await Promise.all([
+    pool.query(paymentsQuery, [startDate, endDate]),
+    pool.query(prevPaymentsQuery, [prevStartDate, prevEndDate]),
+    previewLifetimeCollection({ startDate, endDate }),
+  ]);
+  const payments = paymentsResult.rows;
+
+  // Calculate summary
+  const totalCollected = payments.reduce((sum, p) => sum + parseFloat(p.amount || 0), 0);
+  const totalPayments = payments.length;
+  const averagePayment = totalPayments > 0 ? totalCollected / totalPayments : 0;
+  const previousPeriodCollected = parseFloat(prevResult.rows[0].total || 0);
+  const growth = previousPeriodCollected > 0 
+    ? ((totalCollected - previousPeriodCollected) / previousPeriodCollected) * 100 
+    : 0;
+  
+  // Group by period
+  const periodMap = new Map<string, { amount: number; count: number }>();
+  
+  payments.forEach((payment: any) => {
+    const date = new Date(payment.payment_date);
+    let periodKey: string;
+    
     switch (periodType) {
       case 'quarterly':
-        dateTrunc = 'quarter';
+        const quarter = Math.floor(date.getMonth() / 3) + 1;
+        periodKey = `Q${quarter} ${date.getFullYear()}`;
         break;
       case 'semi-annual':
-        dateTrunc = 'month'; // Group 6 months together
+        const half = date.getMonth() < 6 ? 'H1' : 'H2';
+        periodKey = `${half} ${date.getFullYear()}`;
         break;
       case 'annual':
-        dateTrunc = 'year';
+        periodKey = date.getFullYear().toString();
         break;
       default:
-        dateTrunc = 'month';
+        periodKey = date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
     }
     
-    // Get payments in date range
-    const paymentsQuery = `
-      SELECT 
-        p.id,
-        p.amount,
-        p.payment_method,
-        p.payment_type,
-        p.payment_date,
-        p.payment_status
-      FROM payments p
-      WHERE p.payment_date BETWEEN $1 AND $2
-        AND p.payment_status = 'paid'
-        AND ${PAYMENT_IS_REVENUE_UNIT}
-      ORDER BY p.payment_date ASC
-    `;
+    if (!periodMap.has(periodKey)) {
+      periodMap.set(periodKey, { amount: 0, count: 0 });
+    }
     
-    const paymentsResult = await client.query(paymentsQuery, [startDate, endDate]);
-    const payments = paymentsResult.rows;
-    
-    // Calculate summary
-    const totalCollected = payments.reduce((sum, p) => sum + parseFloat(p.amount || 0), 0);
-    const totalPayments = payments.length;
-    const averagePayment = totalPayments > 0 ? totalCollected / totalPayments : 0;
-    
-    // Get previous period for comparison
-    const periodDays = Math.ceil((new Date(endDate).getTime() - new Date(startDate).getTime()) / (1000 * 60 * 60 * 24));
-    const prevStartDate = new Date(new Date(startDate).getTime() - periodDays * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-    const prevEndDate = startDate;
-    
-    const prevPaymentsQuery = `
-      SELECT COALESCE(SUM(p.amount), 0) as total
-      FROM payments p
-      WHERE p.payment_date BETWEEN $1 AND $2
-        AND p.payment_status = 'paid'
-        AND ${PAYMENT_IS_REVENUE_UNIT}
-    `;
-    
-    const prevResult = await client.query(prevPaymentsQuery, [prevStartDate, prevEndDate]);
-    const previousPeriodCollected = parseFloat(prevResult.rows[0].total || 0);
-    const growth = previousPeriodCollected > 0 
-      ? ((totalCollected - previousPeriodCollected) / previousPeriodCollected) * 100 
-      : 0;
-    
-    // Group by period
-    const periodMap = new Map<string, { amount: number; count: number }>();
-    
-    payments.forEach((payment: any) => {
-      const date = new Date(payment.payment_date);
-      let periodKey: string;
-      
-      switch (periodType) {
-        case 'quarterly':
-          const quarter = Math.floor(date.getMonth() / 3) + 1;
-          periodKey = `Q${quarter} ${date.getFullYear()}`;
-          break;
-        case 'semi-annual':
-          const half = date.getMonth() < 6 ? 'H1' : 'H2';
-          periodKey = `${half} ${date.getFullYear()}`;
-          break;
-        case 'annual':
-          periodKey = date.getFullYear().toString();
-          break;
-        default:
-          periodKey = date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
-      }
-      
-      if (!periodMap.has(periodKey)) {
-        periodMap.set(periodKey, { amount: 0, count: 0 });
-      }
-      
-      const period = periodMap.get(periodKey)!;
-      period.amount += parseFloat(payment.amount || 0);
-      period.count += 1;
-    });
-    
-    const byPeriod = Array.from(periodMap.entries())
-      .map(([period, data]) => ({ period, amount: data.amount, count: data.count }))
-      .sort((a, b) => a.period.localeCompare(b.period));
-    
-    // Group by payment method
-    const methodMap = new Map<string, { amount: number; count: number }>();
-    payments.forEach((payment: any) => {
-      const method = payment.payment_method || 'unknown';
-      if (!methodMap.has(method)) {
-        methodMap.set(method, { amount: 0, count: 0 });
-      }
-      const methodData = methodMap.get(method)!;
-      methodData.amount += parseFloat(payment.amount || 0);
-      methodData.count += 1;
-    });
-    
-    const byPaymentMethod = Array.from(methodMap.entries())
-      .map(([method, data]) => ({
-        method,
-        amount: data.amount,
-        count: data.count,
-        percentage: totalCollected > 0 ? (data.amount / totalCollected) * 100 : 0,
-      }))
-      .sort((a, b) => b.amount - a.amount);
-    
-    // Group by payment type
-    const typeMap = new Map<string, { amount: number; count: number }>();
-    payments.forEach((payment: any) => {
-      const type = payment.payment_type || 'unknown';
-      if (!typeMap.has(type)) {
-        typeMap.set(type, { amount: 0, count: 0 });
-      }
-      const typeData = typeMap.get(type)!;
-      typeData.amount += parseFloat(payment.amount || 0);
-      typeData.count += 1;
-    });
-    
-    const byPaymentType = Array.from(typeMap.entries())
-      .map(([type, data]) => ({
-        type,
-        amount: data.amount,
-        count: data.count,
-        percentage: totalCollected > 0 ? (data.amount / totalCollected) * 100 : 0,
-      }))
-      .sort((a, b) => b.amount - a.amount);
-    
-    // Daily timeline
-    const timelineMap = new Map<string, { amount: number; count: number }>();
-    payments.forEach((payment: any) => {
-      const dateKey = payment.payment_date.split('T')[0];
-      if (!timelineMap.has(dateKey)) {
-        timelineMap.set(dateKey, { amount: 0, count: 0 });
-      }
-      const dayData = timelineMap.get(dateKey)!;
-      dayData.amount += parseFloat(payment.amount || 0);
-      dayData.count += 1;
-    });
-    
-    const timeline = Array.from(timelineMap.entries())
-      .map(([date, data]) => ({ date, amount: data.amount, count: data.count }))
-      .sort((a, b) => a.date.localeCompare(b.date));
+    const period = periodMap.get(periodKey)!;
+    period.amount += parseFloat(payment.amount || 0);
+    period.count += 1;
+  });
+  
+  const byPeriod = Array.from(periodMap.entries())
+    .map(([period, data]) => ({ period, amount: data.amount, count: data.count }))
+    .sort((a, b) => a.period.localeCompare(b.period));
+  
+  // Group by payment method
+  const methodMap = new Map<string, { amount: number; count: number }>();
+  payments.forEach((payment: any) => {
+    const method = payment.payment_method || 'unknown';
+    if (!methodMap.has(method)) {
+      methodMap.set(method, { amount: 0, count: 0 });
+    }
+    const methodData = methodMap.get(method)!;
+    methodData.amount += parseFloat(payment.amount || 0);
+    methodData.count += 1;
+  });
+  
+  const byPaymentMethod = Array.from(methodMap.entries())
+    .map(([method, data]) => ({
+      method,
+      amount: data.amount,
+      count: data.count,
+      percentage: totalCollected > 0 ? (data.amount / totalCollected) * 100 : 0,
+    }))
+    .sort((a, b) => b.amount - a.amount);
+  
+  // Group by payment type
+  const typeMap = new Map<string, { amount: number; count: number }>();
+  payments.forEach((payment: any) => {
+    const type = payment.payment_type || 'unknown';
+    if (!typeMap.has(type)) {
+      typeMap.set(type, { amount: 0, count: 0 });
+    }
+    const typeData = typeMap.get(type)!;
+    typeData.amount += parseFloat(payment.amount || 0);
+    typeData.count += 1;
+  });
+  
+  const byPaymentType = Array.from(typeMap.entries())
+    .map(([type, data]) => ({
+      type,
+      amount: data.amount,
+      count: data.count,
+      percentage: totalCollected > 0 ? (data.amount / totalCollected) * 100 : 0,
+    }))
+    .sort((a, b) => b.amount - a.amount);
+  
+  // Daily timeline
+  const timelineMap = new Map<string, { amount: number; count: number }>();
+  payments.forEach((payment: any) => {
+    const dateKey = payment.payment_date.split('T')[0];
+    if (!timelineMap.has(dateKey)) {
+      timelineMap.set(dateKey, { amount: 0, count: 0 });
+    }
+    const dayData = timelineMap.get(dateKey)!;
+    dayData.amount += parseFloat(payment.amount || 0);
+    dayData.count += 1;
+  });
+  
+  const timeline = Array.from(timelineMap.entries())
+    .map(([date, data]) => ({ date, amount: data.amount, count: data.count }))
+    .sort((a, b) => a.date.localeCompare(b.date));
 
-    const lifetime = await previewLifetimeCollection({
-      startDate,
-      endDate,
-    });
-    
-    return {
-      summary: {
-        totalCollected,
-        totalPayments,
-        averagePayment,
-        period: `${startDate} to ${endDate}`,
-        previousPeriodCollected,
-        growth,
-      },
-      lifetime: {
-        previousTotal: lifetime.previousTotal,
-        currentPeriodCollection: lifetime.currentPeriodCollection,
-        overallCollection: lifetime.overallCollection,
-        alreadyCommitted: lifetime.alreadyCommitted,
-        asOfDate: lifetime.asOfDate,
-      },
-      byPeriod,
-      byPaymentMethod,
-      byPaymentType,
-      timeline,
-    };
-  } finally {
-    client.release();
-  }
+  return {
+    summary: {
+      totalCollected,
+      totalPayments,
+      averagePayment,
+      period: `${startDate} to ${endDate}`,
+      previousPeriodCollected,
+      growth,
+    },
+    lifetime: {
+      previousTotal: lifetime.previousTotal,
+      currentPeriodCollection: lifetime.currentPeriodCollection,
+      overallCollection: lifetime.overallCollection,
+      alreadyCommitted: lifetime.alreadyCommitted,
+      asOfDate: lifetime.asOfDate,
+    },
+    byPeriod,
+    byPaymentMethod,
+    byPaymentType,
+    timeline,
+  };
 }
 
 /**

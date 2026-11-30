@@ -105,7 +105,7 @@ export async function listMaintenanceRequests(
     paramIndex++;
   }
 
-  const statsResult = await pool.query(
+  const statsPromise = pool.query(
     `SELECT
        COUNT(*)::int AS total,
        COUNT(*) FILTER (WHERE mr.status = 'open')::int AS open,
@@ -118,16 +118,6 @@ export async function listMaintenanceRequests(
      ${whereSql}`,
     params
   );
-  const statsRow = statsResult.rows[0] || {};
-  const stats: MaintenanceStats = {
-    total: Number(statsRow.total) || 0,
-    open: Number(statsRow.open) || 0,
-    inProgress: Number(statsRow.in_progress) || 0,
-    completed: Number(statsRow.completed) || 0,
-    cancelled: Number(statsRow.cancelled) || 0,
-    urgent: Number(statsRow.urgent) || 0,
-    high: Number(statsRow.high) || 0,
-  };
 
   const query = `
     SELECT 
@@ -166,27 +156,37 @@ export async function listMaintenanceRequests(
     LIMIT $${paramIndex}
   `;
 
-  const result = await pool.query(query, [...params, limit]);
+  // Totals and the list read the same filters but not each other, so they run together; attachments
+  // and avatars both only need the list rows.
+  const [statsResult, result] = await Promise.all([statsPromise, pool.query(query, [...params, limit])]);
+  const statsRow = statsResult.rows[0] || {};
+  const stats: MaintenanceStats = {
+    total: Number(statsRow.total) || 0,
+    open: Number(statsRow.open) || 0,
+    inProgress: Number(statsRow.in_progress) || 0,
+    completed: Number(statsRow.completed) || 0,
+    cancelled: Number(statsRow.cancelled) || 0,
+    urgent: Number(statsRow.urgent) || 0,
+    high: Number(statsRow.high) || 0,
+  };
+
   const requests = result.rows;
 
   const { listAttachmentsForRequests } = await import(
     '@/lib/api/maintenance-attachments'
   );
-  const attachmentMap = await listAttachmentsForRequests(
-    requests.map((r) => String(r.id))
-  );
+  const [attachmentMap, withAvatars] = await Promise.all([
+    listAttachmentsForRequests(requests.map((r) => String(r.id))),
+    fillTenantAvatarUrls(requests),
+  ]);
 
-  const withAttachments = requests.map((r) => ({
-    ...r,
-    attachments: attachmentMap.get(String(r.id)) || [],
-    attachmentCount: (attachmentMap.get(String(r.id)) || []).length,
-  }));
-
-  const withAvatars = await fillTenantAvatarUrls(withAttachments);
   const requestsOut = withAvatars.map((row) => {
+    const attachments = attachmentMap.get(String(row.id)) || [];
     const url = String(row.tenant_avatar_url || '').trim();
     return {
       ...row,
+      attachments,
+      attachmentCount: attachments.length,
       tenant_avatar_url: url ? getImageUrl(url) : null,
     };
   });

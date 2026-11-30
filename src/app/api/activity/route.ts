@@ -105,15 +105,12 @@ export async function GET(request: NextRequest) {
 
     const whereSql = where.join(' AND ');
 
-    const countResult = await pool.query(
-      `SELECT COUNT(*)::int AS total FROM activity_log al WHERE ${whereSql}`,
-      params
-    );
-    const total = countResult.rows[0]?.total || 0;
-
     const listParams = [...params, limit, offset];
-    const listResult = await pool.query(
-      `SELECT
+    // The total and the page read the same filter independently, so they run together.
+    const [countResult, listResult] = await Promise.all([
+      pool.query(`SELECT COUNT(*)::int AS total FROM activity_log al WHERE ${whereSql}`, params),
+      pool.query(
+        `SELECT
          al.id,
          al.actor_user_id,
          al.actor_role,
@@ -132,8 +129,10 @@ export async function GET(request: NextRequest) {
        WHERE ${whereSql}
        ORDER BY al.created_at DESC
        LIMIT $${i++} OFFSET $${i++}`,
-      listParams
-    );
+        listParams
+      ),
+    ]);
+    const total = countResult.rows[0]?.total || 0;
 
     const roomIds = [
       ...new Set(

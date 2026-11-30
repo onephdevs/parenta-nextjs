@@ -84,76 +84,54 @@ export interface InvoiceStatusBreakdown {
 /**
  * Get total revenue for specified period
  */
-export async function getTotalRevenue(period: 'month' | 'year' = 'month'): Promise<RevenueMetrics> {
-  const client = await pool.connect();
-  
-  try {
-    // Current month and year
-    const now = new Date();
-    const currentMonth = now.toLocaleString('default', { month: 'long', year: 'numeric' });
-    const currentYear = now.getFullYear();
-    
-    // Current month revenue
-    const currentMonthResult = await client.query(`
-      SELECT COALESCE(SUM(amount), 0) as revenue
-      FROM payments
-      WHERE payment_date >= DATE_TRUNC('month', CURRENT_DATE)
-        AND payment_date < DATE_TRUNC('month', CURRENT_DATE) + INTERVAL '1 month'
-        AND payment_status IN ('paid', 'partial', 'completed')
-    `);
-    
-    // Previous month revenue
-    const previousMonthResult = await client.query(`
-      SELECT COALESCE(SUM(amount), 0) as revenue
-      FROM payments
-      WHERE payment_date >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '1 month'
-        AND payment_date < DATE_TRUNC('month', CURRENT_DATE)
-        AND payment_status IN ('paid', 'partial', 'completed')
-    `);
-    
-    // Current year revenue
-    const currentYearResult = await client.query(`
-      SELECT COALESCE(SUM(amount), 0) as revenue
-      FROM payments
-      WHERE payment_date >= DATE_TRUNC('year', CURRENT_DATE)
-        AND payment_date < DATE_TRUNC('year', CURRENT_DATE) + INTERVAL '1 year'
-        AND payment_status IN ('paid', 'partial', 'completed')
-    `);
-    
-    // Previous year revenue
-    const previousYearResult = await client.query(`
-      SELECT COALESCE(SUM(amount), 0) as revenue
-      FROM payments
-      WHERE payment_date >= DATE_TRUNC('year', CURRENT_DATE) - INTERVAL '1 year'
-        AND payment_date < DATE_TRUNC('year', CURRENT_DATE)
-        AND payment_status IN ('paid', 'partial', 'completed')
-    `);
-    
-    const monthly = parseFloat(currentMonthResult.rows[0].revenue);
-    const previousMonthly = parseFloat(previousMonthResult.rows[0].revenue);
-    const yearly = parseFloat(currentYearResult.rows[0].revenue);
-    const previousYearly = parseFloat(previousYearResult.rows[0].revenue);
-    
-    // Calculate growth percentages
-    const monthlyGrowth = previousMonthly > 0 
-      ? ((monthly - previousMonthly) / previousMonthly) * 100 
-      : 0;
-    
-    const yearlyGrowth = previousYearly > 0
-      ? ((yearly - previousYearly) / previousYearly) * 100
-      : 0;
-    
-    return {
-      monthly,
-      yearly,
-      monthlyGrowth,
-      yearlyGrowth,
-      currentMonth,
-      currentYear,
-    };
-  } finally {
-    client.release();
-  }
+export async function getTotalRevenue(): Promise<RevenueMetrics> {
+  const now = new Date();
+  const currentMonth = now.toLocaleString('default', { month: 'long', year: 'numeric' });
+  const currentYear = now.getFullYear();
+
+  // One scan with four filtered sums instead of four round trips. The lower bound is the start of
+  // last year, which also covers "last month" when this month is January.
+  const result = await pool.query(`
+    SELECT
+      COALESCE(SUM(amount) FILTER (
+        WHERE payment_date >= DATE_TRUNC('month', CURRENT_DATE)
+          AND payment_date < DATE_TRUNC('month', CURRENT_DATE) + INTERVAL '1 month'
+      ), 0) AS monthly,
+      COALESCE(SUM(amount) FILTER (
+        WHERE payment_date >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '1 month'
+          AND payment_date < DATE_TRUNC('month', CURRENT_DATE)
+      ), 0) AS previous_monthly,
+      COALESCE(SUM(amount) FILTER (
+        WHERE payment_date >= DATE_TRUNC('year', CURRENT_DATE)
+          AND payment_date < DATE_TRUNC('year', CURRENT_DATE) + INTERVAL '1 year'
+      ), 0) AS yearly,
+      COALESCE(SUM(amount) FILTER (
+        WHERE payment_date >= DATE_TRUNC('year', CURRENT_DATE) - INTERVAL '1 year'
+          AND payment_date < DATE_TRUNC('year', CURRENT_DATE)
+      ), 0) AS previous_yearly
+    FROM payments
+    WHERE payment_status IN ('paid', 'partial', 'completed')
+      AND payment_date >= DATE_TRUNC('year', CURRENT_DATE) - INTERVAL '1 year'
+      AND payment_date < DATE_TRUNC('year', CURRENT_DATE) + INTERVAL '1 year'
+  `);
+
+  const row = result.rows[0];
+  const monthly = parseFloat(row.monthly);
+  const previousMonthly = parseFloat(row.previous_monthly);
+  const yearly = parseFloat(row.yearly);
+  const previousYearly = parseFloat(row.previous_yearly);
+
+  const monthlyGrowth = previousMonthly > 0 ? ((monthly - previousMonthly) / previousMonthly) * 100 : 0;
+  const yearlyGrowth = previousYearly > 0 ? ((yearly - previousYearly) / previousYearly) * 100 : 0;
+
+  return {
+    monthly,
+    yearly,
+    monthlyGrowth,
+    yearlyGrowth,
+    currentMonth,
+    currentYear,
+  };
 }
 
 /**
@@ -208,60 +186,54 @@ export async function getOutstandingInvoices(): Promise<OutstandingInvoicesMetri
  * Get occupancy rate and statistics
  */
 export async function getOccupancyRate(): Promise<OccupancyMetrics> {
-  const client = await pool.connect();
-  
-  try {
-    // Overall occupancy
-    const overallResult = await client.query(`
-      SELECT 
+  // The two counts do not depend on each other, so they run together.
+  const [overallResult, byBuildingResult] = await Promise.all([
+    pool.query(`
+      SELECT
         COUNT(CASE WHEN room_status = 'occupied' THEN 1 END) as occupied,
         COUNT(CASE WHEN room_status = 'vacant' THEN 1 END) as vacant,
         COUNT(CASE WHEN room_status = 'maintenance' THEN 1 END) as maintenance,
         COUNT(*) as total
       FROM rooms
       WHERE is_active = true
-    `);
-    
-    const overall = overallResult.rows[0];
-    const occupiedRooms = parseInt(overall.occupied);
-    const totalRooms = parseInt(overall.total);
-    const vacantRooms = parseInt(overall.vacant);
-    const maintenanceRooms = parseInt(overall.maintenance);
-    const occupancyRate = totalRooms > 0 ? (occupiedRooms / totalRooms) * 100 : 0;
-    
-    // Occupancy by building
-    const byBuildingResult = await client.query(`
-      SELECT 
+    `),
+    pool.query(`
+      SELECT
         b.id as building_id,
         b.name as building_name,
         COUNT(CASE WHEN r.room_status = 'occupied' THEN 1 END) as occupied,
-        COUNT(*) as total
+        COUNT(r.id) as total
       FROM buildings b
       LEFT JOIN rooms r ON r.building_id = b.id AND r.is_active = true
       WHERE b.is_active = true
       GROUP BY b.id, b.name
       ORDER BY b.name
-    `);
-    
-    const byBuilding = byBuildingResult.rows.map(row => ({
-      buildingId: row.building_id,
-      buildingName: row.building_name,
-      occupied: parseInt(row.occupied),
-      total: parseInt(row.total),
-      rate: row.total > 0 ? (parseInt(row.occupied) / parseInt(row.total)) * 100 : 0,
-    }));
-    
-    return {
-      occupiedRooms,
-      totalRooms,
-      vacantRooms,
-      occupancyRate,
-      maintenanceRooms,
-      byBuilding,
-    };
-  } finally {
-    client.release();
-  }
+    `),
+  ]);
+
+  const overall = overallResult.rows[0];
+  const occupiedRooms = parseInt(overall.occupied);
+  const totalRooms = parseInt(overall.total);
+  const vacantRooms = parseInt(overall.vacant);
+  const maintenanceRooms = parseInt(overall.maintenance);
+  const occupancyRate = totalRooms > 0 ? (occupiedRooms / totalRooms) * 100 : 0;
+
+  const byBuilding = byBuildingResult.rows.map((row) => ({
+    buildingId: row.building_id,
+    buildingName: row.building_name,
+    occupied: parseInt(row.occupied),
+    total: parseInt(row.total),
+    rate: row.total > 0 ? (parseInt(row.occupied) / parseInt(row.total)) * 100 : 0,
+  }));
+
+  return {
+    occupiedRooms,
+    totalRooms,
+    vacantRooms,
+    occupancyRate,
+    maintenanceRooms,
+    byBuilding,
+  };
 }
 
 /**

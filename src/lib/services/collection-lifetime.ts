@@ -126,15 +126,17 @@ export async function previewLifetimeCollection(params: {
   buildingId?: string | null;
 }): Promise<LifetimePreview> {
   const scopeKey = scopeKeyFor(params.buildingId);
-  const totals = await getLifetimeTotals(params.buildingId);
-  const currentPeriodCollection = await sumPeriodCollection(params);
-
-  const commitCheck = await pool.query(
-    `SELECT 1 FROM collection_lifetime_period_commits
-     WHERE scope_key = $1 AND period_start = $2::date AND period_end = $3::date
-     LIMIT 1`,
-    [scopeKey, params.startDate, params.endDate]
-  );
+  // Independent reads run together; only the "before this period" fallback depends on the totals.
+  const [totals, currentPeriodCollection, commitCheck] = await Promise.all([
+    getLifetimeTotals(params.buildingId),
+    sumPeriodCollection(params),
+    pool.query(
+      `SELECT 1 FROM collection_lifetime_period_commits
+       WHERE scope_key = $1 AND period_start = $2::date AND period_end = $3::date
+       LIMIT 1`,
+      [scopeKey, params.startDate, params.endDate]
+    ),
+  ]);
 
   // Nothing committed yet: count what the system holds from before this period (cash and cheques,
   // the same basis as the period figure) instead of showing zero.

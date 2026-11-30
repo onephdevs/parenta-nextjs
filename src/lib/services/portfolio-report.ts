@@ -79,7 +79,8 @@ export async function generatePortfolioReport(params: {
     ? [startDate, endDate, buildingId]
     : [startDate, endDate];
 
-  const unitsResult = await pool.query(
+  // The three reads are independent, so they run together instead of one round trip after another.
+  const unitsPromise = pool.query(
     `
     SELECT
       r.id AS room_id,
@@ -140,7 +141,7 @@ export async function generatePortfolioReport(params: {
     baseParams
   );
 
-  const collectionByBuilding = await pool.query(
+  const collectionPromise = pool.query(
     `
     SELECT
       b.id AS building_id,
@@ -158,6 +159,12 @@ export async function generatePortfolioReport(params: {
     `,
     baseParams
   );
+  const lifetimePromise = previewLifetimeCollection({ startDate, endDate, buildingId });
+  const [unitsResult, collectionByBuilding, lifetime] = await Promise.all([
+    unitsPromise,
+    collectionPromise,
+    lifetimePromise,
+  ]);
   const collectionMap = new Map<string, number>();
   for (const row of collectionByBuilding.rows) {
     collectionMap.set(String(row.building_id), num(row.period_collection));
@@ -245,11 +252,6 @@ export async function generatePortfolioReport(params: {
   const periodCollection = num(
     properties.reduce((s, p) => s + p.periodCollection, 0)
   );
-  const lifetime = await previewLifetimeCollection({
-    startDate,
-    endDate,
-    buildingId,
-  });
 
   return {
     level: 'portfolio',

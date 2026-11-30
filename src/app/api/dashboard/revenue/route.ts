@@ -15,11 +15,12 @@ export async function GET(request: NextRequest) {
     }
 
     const { searchParams } = new URL(request.url);
-    const period = searchParams.get('period') as 'month' | 'year' || 'month';
     const includeTrend = searchParams.get('trend') === 'true';
 
-    const revenue = await getTotalRevenue(period);
-    const trend = includeTrend ? await getMonthlyRevenueTrend() : null;
+    const [revenue, trend] = await Promise.all([
+      getTotalRevenue(),
+      includeTrend ? getMonthlyRevenueTrend() : Promise.resolve(null),
+    ]);
 
     return NextResponse.json({
       success: true,
