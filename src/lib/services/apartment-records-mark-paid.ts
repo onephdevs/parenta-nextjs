@@ -668,7 +668,8 @@ export async function markApartmentUtilityUnpaid(params: {
     amount,
     paidDate: paidDateWithin(startDate, endDate),
     billAmount: amount,
-    balance: amount,
+    // Receipts recorded elsewhere stay counted, so only the rest is owed.
+    balance: round2(Math.max(0, amount - elsewhere)),
     ...(voided > 0 ? { paymentId: lastPaymentId, voided } : {}),
   };
 }

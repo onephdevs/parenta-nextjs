@@ -41,6 +41,11 @@ const NOTE_TAG = 'ledger:2026-06-16:2026-07-15';
  *   deposit?: number|null,
  *   utilityDeposit?: number|null,
  *   depositPaidOn?: string|null,
+ *   electricPaidAmount?: number,
+ *   waterPaidAmount?: number,
+ *   paidOn?: string,
+ *   depositApplied?: Array<{ on: string, amount: number, description: string }>,
+ *   depositCollected?: { on: string, amount: number },
  *   notes?: string,
  *   vacant?: boolean,
  * }} LedgerRow
@@ -58,6 +63,9 @@ const APT1 = [
     depositPaidOn: '2026-07-13',
     electric: 195,
     water: 194,
+    // Billed to the new tenant, but the sheet records nothing under Amount Paid for them.
+    electricPaid: false,
+    waterPaid: false,
     notes: 'New tenant — 1mo advance + 2mo deposit + utility deposit',
   },
   { room: 'Unit 4', rentDue: '2026-06-28', rentPaid: 4800, rentPaidOn: '2026-07-01', electric: 1534, water: 284 },
@@ -69,7 +77,7 @@ const APT1 = [
   { room: 'Unit 10', rentDue: '2026-07-01', rentPaid: 4800, rentPaidOn: '2026-07-05', electric: 599, water: 194 },
   { room: 'Unit 11', rentDue: '2026-07-08', rentPaid: 4800, rentPaidOn: '2026-07-11', electric: 2350, water: 224 },
   { room: 'Unit 12', rentDue: '2026-07-08', rentPaid: 4800, rentPaidOn: '2026-07-10', electric: 647, water: 284 },
-  { room: 'Unit 13', rentDue: '2026-06-23', rentPaid: 4800, rentPaidOn: '2026-06-23', electric: 323, water: 194 },
+  { room: 'Unit 13', rentDue: '2026-06-23', rentPaid: 4800, rentPaidOn: '2026-06-28', electric: 323, water: 194 },
   { room: 'Unit 14', rentDue: '2026-06-23', rentPaid: 4800, rentPaidOn: '2026-06-24', electric: 1030, water: 194 },
   { room: 'Unit 15', rentDue: '2026-06-17', rentPaid: 4800, rentPaidOn: '2026-06-16', electric: 1570, water: 194 },
   { room: 'Unit 16', rentDue: '2026-07-04', rentPaid: 4800, rentPaidOn: '2026-07-05', electric: 215, water: 284 },
@@ -83,6 +91,8 @@ const APT1 = [
     depositPaidOn: '2026-06-29',
     electric: 175,
     water: 194,
+    electricPaid: false,
+    waterPaid: false,
     notes: 'New tenant — 1mo advance + 2mo deposit + utility deposit',
   },
   { room: 'Unit 20', rentDue: '2026-07-05', rentPaid: 4800, rentPaidOn: '2026-07-05', electric: 491, water: 314 },
@@ -99,14 +109,24 @@ const APT1 = [
     electric: 2590,
     water: 354,
     electricPaid: false,
-    notes: 'Electric unpaid 2590',
+    waterPaid: false, // sheet lists 354 under billed with nothing under Amount Paid
+    notes: 'Electric unpaid 2590 and water unpaid 354',
   },
   {
     room: 'Unit 27',
     rentDue: '2026-07-04',
-    electric: 275,
-    water: 194,
-    waterPaid: false,
+    // Billed 287 / 224, paid 275 / 194: the bills stay open for the shortfall.
+    electric: 287,
+    electricPaidAmount: 275,
+    water: 224,
+    waterPaidAmount: 194,
+    paidOn: '2026-07-15',
+    // Rent for the cycle was covered by the deposit (no cash), the other month before it.
+    depositApplied: [
+      { on: '2026-06-04', amount: 4800, description: 'Deposit applied to June rent (sheet: used all deposit till Aug 4)' },
+      { on: '2026-07-04', amount: 4800, description: 'Deposit applied to July rent (sheet: used all deposit till Aug 4)' },
+    ],
+    depositCollected: { on: '2026-06-04', amount: 9600 },
     notes: 'Used all deposit till Aug 4 — no rent cash payment this period',
   },
   { room: 'Unit 28', vacant: true, electric: 43 },
@@ -316,7 +336,8 @@ async function importBuilding(label, buildingPattern, rows) {
       ['water', row.water, row.waterPaid],
     ]) {
       if (amount == null || amount <= 0) continue;
-      const paid = paidFlag !== false; // default paid unless explicitly false
+      const partAmount = type === 'electricity' ? row.electricPaidAmount : row.waterPaidAmount;
+      const paid = paidFlag !== false && partAmount == null; // default paid unless explicitly false
       const util = await insertUtilityBill({
         buildingId: building.id,
         roomId: room.id,
@@ -330,14 +351,14 @@ async function importBuilding(label, buildingPattern, rows) {
       else skipped += 1;
 
       // Mirror as tenant utility payment when there is an active tenant
-      if (assignment && paid) {
+      if (assignment && (paid || partAmount != null)) {
         const pay = await insertPayment({
           tenantId: assignment.tenant_id,
           assignmentId: assignment.assignment_id,
           roomId: room.id,
-          amount,
+          amount: partAmount ?? amount,
           paymentType: 'utility',
-          paymentDate: row.rentPaidOn || row.depositPaidOn || PERIOD_END,
+          paymentDate: row.paidOn || row.rentPaidOn || row.depositPaidOn || PERIOD_END,
           dueDate: row.rentDue || PERIOD_END,
           status: 'paid',
           notes: `${type} bill — ${row.room}`,
@@ -366,6 +387,32 @@ async function importBuilding(label, buildingPattern, rows) {
       });
       if (pay.created) payments += 1;
       else skipped += 1;
+    }
+
+    // Rent covered from the deposit: ledger rows, no cash payment.
+    if (row.depositCollected || row.depositApplied) {
+      const rows = [
+        ...(row.depositCollected
+          ? [{ type: 'deposit', on: row.depositCollected.on, amount: row.depositCollected.amount, description: `Security deposit — ${row.room} [${NOTE_TAG}]` }]
+          : []),
+        ...(row.depositApplied || []).map((a) => ({ type: 'applied', on: a.on, amount: a.amount, description: `${a.description} [${NOTE_TAG}]` })),
+      ];
+      for (const r of rows) {
+        const exists = await client.query(
+          `SELECT 1 FROM deposit_ledger
+           WHERE tenant_id = $1 AND transaction_type = $2 AND transaction_date = $3::date AND amount = $4`,
+          [assignment.tenant_id, r.type, r.on, r.amount]
+        );
+        if (exists.rows.length) {
+          skipped += 1;
+          continue;
+        }
+        await client.query(
+          `INSERT INTO deposit_ledger (tenant_id, amount, transaction_type, description, transaction_date)
+           VALUES ($1,$2,$3,$4,$5::date)`,
+          [assignment.tenant_id, r.amount, r.type, r.description, r.on]
+        );
+      }
     }
 
     // New-tenant advance / deposit / utility deposit

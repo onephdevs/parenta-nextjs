@@ -419,6 +419,9 @@ function buildUnit(params: {
   else if (depositRentAmount > 0) {
     payStatus =
       monthlyRate > 0 && depositRentAmount + 0.01 < monthlyRate ? 'partial' : 'paid';
+  } else if (monthlyRate <= 0 && rentPaid <= 0 && advancePaid <= 0) {
+    // A unit with no rent (the office/admin space) owes nothing, so it is never "unpaid".
+    payStatus = 'paid';
   } else if (rentPaid <= 0 && advancePaid <= 0) payStatus = 'unpaid';
   else if (monthlyRate > 0 && rentPaid > 0 && rentPaid + 0.01 < monthlyRate) payStatus = 'partial';
   else payStatus = 'paid';
@@ -491,7 +494,7 @@ function buildUnit(params: {
           : excelDay(rentRow?.payment_date),
       electric: null,
       water: null,
-      unpaid: rentPaid <= 0 && depositRentAmount <= 0,
+      unpaid: rentPaid <= 0 && depositRentAmount <= 0 && monthlyRate > 0,
       ...(depositRentAmount > 0 && rentPaid <= 0 ? { fromDeposit: true } : {}),
     });
   }
@@ -562,7 +565,7 @@ export async function getApartmentRecords(params: {
   const startDate = range.startDate;
   const endDate = range.endDate;
   const buildingId = params.buildingId || null;
-  const recordsCacheKey = `dashboard:apartment-records:v5:${startDate}:${endDate}:${buildingId || 'all'}`;
+  const recordsCacheKey = `dashboard:apartment-records:v6:${startDate}:${endDate}:${buildingId || 'all'}`;
   const cachedRecords = cacheGet<ApartmentRecordsData>(recordsCacheKey);
   if (cachedRecords) return cachedRecords;
   const base = [startDate, endDate, buildingId] as unknown[];
@@ -1060,6 +1063,7 @@ export async function getApartmentRecords(params: {
     .filter((building) => unitsByBuilding.has(building.id))
     .map((building) => {
       const units = unitsByBuilding.get(building.id) || [];
+      const countable = units.filter((u) => u.unit.trim().toLowerCase() !== 'admin');
       const electricTotal = units.reduce((s, u) => {
         return s + u.lines.reduce((ls, line) => ls + (line.electric || 0), 0);
       }, 0);
@@ -1078,12 +1082,14 @@ export async function getApartmentRecords(params: {
         collection: collectionByBuilding.get(building.id) || 0,
         electricTotal: num(electricTotal),
         waterTotal: num(waterTotal),
-        paidUnits: units.filter((u) => u.payStatus === 'paid' || u.payStatus === 'partial').length,
-        unpaidUnits: units.filter((u) => u.payStatus === 'unpaid').length,
-        vacantUnits: units.filter((u) => u.payStatus === 'vacant').length,
-        newTenantUnits: units.filter((u) => u.payStatus === 'newTenant').length,
-        occupiedUnits: units.filter((u) => u.payStatus !== 'vacant').length,
-        totalUnits: units.length,
+        // The admin/office space is listed for its bills but is not a rentable unit, so it stays
+        // out of the paid/unpaid/occupied counts (the sheet counts only the rented units and store).
+        paidUnits: countable.filter((u) => u.payStatus === 'paid' || u.payStatus === 'partial').length,
+        unpaidUnits: countable.filter((u) => u.payStatus === 'unpaid').length,
+        vacantUnits: countable.filter((u) => u.payStatus === 'vacant').length,
+        newTenantUnits: countable.filter((u) => u.payStatus === 'newTenant').length,
+        occupiedUnits: countable.filter((u) => u.payStatus !== 'vacant').length,
+        totalUnits: countable.length,
         units,
         expenses: sheetExpenses,
         expenseTotal: num(sheetExpenses.reduce((s, e) => s + e.amount, 0)),

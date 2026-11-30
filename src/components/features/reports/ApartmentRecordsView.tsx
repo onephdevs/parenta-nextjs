@@ -128,8 +128,12 @@ function amountPending(unit: ApartmentUnitBlock): number {
     const paid = unit.lines.find((line) => line.kind === 'rent')?.amountPaid ?? 0;
     owed += Math.max(0, cycleRentCharge(unit) - paid);
   }
-  if (utilityUnpaid(unit, 'electric')) owed += unitUtilityAmount(unit, 'electric') ?? 0;
-  if (utilityUnpaid(unit, 'water')) owed += unitUtilityAmount(unit, 'water') ?? 0;
+  // A part-paid bill owes only its balance, not the whole bill.
+  for (const kind of ['electric', 'water'] as const) {
+    if (!utilityUnpaid(unit, kind)) continue;
+    const line = unit.lines.find((row) => row.kind === kind);
+    owed += line?.balance ?? unitUtilityAmount(unit, kind) ?? 0;
+  }
   return owed;
 }
 
@@ -2288,7 +2292,7 @@ function ApartmentJumpBar({
           >
             <span className="font-medium">{sheet.shortName}</span>
             <span className={`text-xs ${active ? 'text-gray-300' : 'text-gray-500'}`}>
-              {sheet.units.length} {sheet.units.length === 1 ? 'unit' : 'units'}
+              {sheet.totalUnits} {sheet.totalUnits === 1 ? 'unit' : 'units'}
             </span>
             {owing > 0 ? (
               <span

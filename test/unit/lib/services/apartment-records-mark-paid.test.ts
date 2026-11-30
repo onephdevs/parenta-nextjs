@@ -254,6 +254,21 @@ describe('markApartmentUtilityUnpaid', () => {
     expect(deletePayment).toHaveBeenCalledTimes(1);
     expect(deletePayment).toHaveBeenCalledWith('mine');
     expect(result.voided).toBe(1755);
+    // The 835 recorded elsewhere stays counted, so only the rest is owed again.
+    expect(result.balance).toBe(1755);
+  });
+
+  it('keeps the part already received on a bill billed above what was paid', async () => {
+    utilityPool({
+      bill: { amount: '287', bill_status: 'pending' },
+      payments: [
+        { id: 'old', amount: '275', notes: 'electricity bill [ledger:x]' },
+        { id: 'mine', amount: '12', notes: 'Electric bill — Unit 27 (part payment) [apartment-records]' },
+      ],
+    });
+    const result = await markApartmentUtilityUnpaid({ roomId: ROOM, kind: 'electric', startDate: START, endDate: END });
+    expect(deletePayment).toHaveBeenCalledWith('mine');
+    expect(result.balance).toBe(12);
   });
 
   it('will not void a receipt recorded elsewhere', async () => {

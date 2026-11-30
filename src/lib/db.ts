@@ -15,6 +15,17 @@ types.setTypeParser(types.builtins.TIMESTAMP, (value: string) => {
 });
 
 /**
+ * DATE columns (payment_date, due_date, …) carry no time. node-pg builds them as local midnight,
+ * and every caller reads them back with toISOString(), so on a server in UTC+8 each date shifted
+ * one day earlier. Parse them as UTC midnight so toISOString() returns the stored day anywhere.
+ * (On UTC hosts such as Vercel this is identical to the default.)
+ */
+types.setTypeParser(types.builtins.DATE, (value: string) => {
+  if (!value) return value;
+  return new Date(`${value}T00:00:00.000Z`);
+});
+
+/**
  * Shared PostgreSQL pool (singleton).
  * All runtime modules must import this — never create a second Pool.
  * globalThis guard prevents duplicate pools under Next.js HMR.

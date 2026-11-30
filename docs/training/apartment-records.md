@@ -105,6 +105,9 @@ Use this table for the video walkthrough and for day-to-day.
 
 **Paid from deposit, moved out**
 - Rent covered by the tenant's deposit shows as paid with **From deposit** and is not part of **Total collection**, because no cash came in.
+- The Admin (office) space is listed for its electric and water bills only. It has no rent, so it is never counted as unpaid, occupied or in the unit totals.
+- **Pending for collection** counts the unpaid rent plus what is still owed on each bill. A bill that was part paid counts only its balance.
+- A new tenant's first electric and water bills stay unpaid until you mark them paid. The advance and deposits do not pay them.
 - A unit whose tenant left in the cycle shows **Moved out {date}** and, when a refund expense is recorded for that unit, **refund ₱X**. The unit panel shows the same line.
 
 **History**

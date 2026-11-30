@@ -29,12 +29,12 @@ const JULY_WATERFALL = {
   rent: 149300,
   advance: 17600,
   deposit: 32200,
-  utility: 50823,
-  collection: 249923,
+  utility: 49692,
+  collection: 248792,
   expenses: 110353,
   ima: 20000,
   cheque: 25000,
-  grandTotal: 144570,
+  grandTotal: 143439,
 };
 
 const APT1_EXCEL = {
@@ -79,9 +79,17 @@ const APT2_EXCEL = {
 
 const APT1_VACANT = ['Unit 5', 'Unit 8', 'Unit 9', 'Unit 28', 'Unit 30', 'Admin'];
 const APT2_VACANT = ['Unit 3', 'Unit 8'];
+// Bills that are billed but not (fully) paid in the sheet. Unit 27 is billed 287 / 224 and has
+// part payments of 275 / 194, so the bill stays open for the shortfall.
 const UNPAID_UTILS = [
+  { room: 'Unit 3', type: 'electricity', amount: 195 },
+  { room: 'Unit 3', type: 'water', amount: 194 },
+  { room: 'Unit 19', type: 'electricity', amount: 175 },
+  { room: 'Unit 19', type: 'water', amount: 194 },
   { room: 'Unit 26', type: 'electricity', amount: 2590 },
-  { room: 'Unit 27', type: 'water', amount: 194 },
+  { room: 'Unit 26', type: 'water', amount: 354 },
+  { room: 'Unit 27', type: 'electricity', amount: 287 },
+  { room: 'Unit 27', type: 'water', amount: 224 },
   { room: 'Unit 10', type: 'electricity', amount: 144 },
   { room: 'Unit 10', type: 'water', amount: 152 },
 ];
@@ -485,7 +493,7 @@ try {
      ORDER BY r.room_number, ub.utility_type`,
     [PERIOD_START, PERIOD_END]
   );
-  check(utils.rows.length === 4, `Unpaid utilities ${utils.rows.length} vs 4`);
+  check(utils.rows.length === UNPAID_UTILS.length, `Unpaid utilities ${utils.rows.length} vs ${UNPAID_UTILS.length}`);
   for (const expected of UNPAID_UTILS) {
     const found = utils.rows.find(
       (r) => r.room_number === expected.room && r.utility_type === expected.type
