@@ -15,6 +15,7 @@ import { allocatePaymentToInvoices } from '@/lib/services/payment-allocator';
 import { describeRoom, logApartmentActivity } from '@/lib/services/apartment-records-history';
 import { utilityBillLiveSql } from '@/lib/services/period-money-rules';
 import { bulkUpsertApartmentUtilities } from '@/lib/services/apartment-records-service';
+import { ensureLeaseForOccupiedUnit } from '@/lib/services/unit-lease-service';
 
 const UTILITY_BILL_LIVE = utilityBillLiveSql('ub');
 
@@ -88,6 +89,8 @@ export async function markApartmentRentPaid(params: {
   actorUserId?: string | null;
 }): Promise<MarkPaidResult> {
   const { roomId, startDate, endDate } = params;
+  // An occupied unit with no lease gets one here, so Mark paid works without a trip to Leasing.
+  await ensureLeaseForOccupiedUnit({ roomId, startDate, endDate });
   const client = await pool.connect();
   let created: MarkPaidResult | null = null;
   let tenantId = '';
@@ -109,7 +112,10 @@ export async function markApartmentRentPaid(params: {
     );
     const assignment = assignmentRes.rows[0];
     if (!assignment?.tenant_id) {
-      throw new MarkPaidError('This unit has no active tenant to take rent from.', 'no_tenant');
+      throw new MarkPaidError(
+        'This unit has no tenant yet. Use Set occupant on the unit first.',
+        'no_tenant'
+      );
     }
     tenantId = String(assignment.tenant_id);
 

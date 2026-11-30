@@ -23,6 +23,8 @@ export interface Building {
   vacantUnits?: number;
   amenities: string[];
   isActive: boolean;
+  /** Default monthly rent for new units in this property. Units inherit it; leases inherit the unit. */
+  defaultMonthlyRate?: number | null;
   /** When false, skip automatic late fees; use negotiated due-date workflow. */
   autoLateFee: boolean;
   /** When true, show on landing Featured properties and What’s nearby. New buildings default off. */
@@ -54,6 +56,7 @@ export interface DatabaseBuilding {
   amenities: string[];
   is_active: boolean;
   auto_late_fee?: boolean;
+  default_monthly_rate?: number | string | null;
   show_on_landing_nearby?: boolean;
   latitude?: number | string | null;
   longitude?: number | string | null;
@@ -722,6 +725,8 @@ export interface CreateBuildingData {
   yearBuilt?: number;
   totalFloors?: number;
   amenities?: string;
+  /** Default monthly rent for new units (₱). */
+  defaultMonthlyRate?: number | null;
   autoLateFee?: boolean;
   showOnLandingNearby?: boolean;
   latitude?: number | null;

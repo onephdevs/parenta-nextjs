@@ -25,6 +25,7 @@ import { FormErrorBanner } from '@/components/forms/FormErrorBanner';
 import ImageUpload from '@/components/features/ImageUpload';
 import ImageGallery from '@/components/features/ImageGallery';
 import BuildingLocationFields from '@/components/features/BuildingLocationFields';
+import BuildingDefaultRentField from '@/components/features/BuildingDefaultRentField';
 import BuildingDepositFields, {
   DEFAULT_BUILDING_DEPOSIT_FORM,
 } from '@/components/features/BuildingDepositFields';
@@ -72,9 +73,9 @@ const SECTIONS: SectionedFormSection<EditSection>[] = [
   },
   { 
     id: 'deposits', 
-    label: 'Deposits & advance', 
+    label: 'Rent & deposits', 
     icon: <Wallet className="h-4 w-4" />, 
-    title: 'Deposits & advance', 
+    title: 'Rent, deposits & advance', 
     subtitle: 'Rooms inherit these unless overridden individually.' 
   },
   { 
@@ -120,6 +121,7 @@ export default function EditBuildingModal({
     yearBuilt: building.yearBuilt,
     totalFloors: building.totalFloors,
     amenities: amenitiesString,
+    defaultMonthlyRate: building.defaultMonthlyRate ?? (undefined as number | undefined),
   });
 
   const [depositFormData, setDepositFormData] = useState(DEFAULT_BUILDING_DEPOSIT_FORM);
@@ -191,6 +193,7 @@ export default function EditBuildingModal({
       amenities: Array.isArray(building.amenities)
         ? building.amenities.join(', ')
         : building.amenities || '',
+      defaultMonthlyRate: building.defaultMonthlyRate ?? undefined,
     });
     void fetchDepositConfig();
     void fetchImages();
@@ -249,6 +252,7 @@ export default function EditBuildingModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...formData,
+          defaultMonthlyRate: formData.defaultMonthlyRate ?? null,
           amenities: amenitiesArray,
         }),
       });
@@ -455,10 +459,19 @@ export default function EditBuildingModal({
           )}
 
           {section === 'deposits' && (
-            <BuildingDepositFields
-              value={depositFormData}
-              onChange={setDepositFormData}
-            />
+            <div className="space-y-5">
+              <BuildingDefaultRentField
+                value={formData.defaultMonthlyRate}
+                onChange={(defaultMonthlyRate) =>
+                  setFormData((prev) => ({ ...prev, defaultMonthlyRate }))
+                }
+                disabled={isSubmitting}
+              />
+              <BuildingDepositFields
+                value={depositFormData}
+                onChange={setDepositFormData}
+              />
+            </div>
           )}
         </form>
 

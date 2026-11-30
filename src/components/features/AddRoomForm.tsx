@@ -86,7 +86,7 @@ export default function AddRoomForm({ buildingId, building }: AddRoomFormProps) 
     roomType: 'studio',
     floorNumber: undefined,
     squareFootage: undefined,
-    monthlyRate: 0,
+    monthlyRate: building?.defaultMonthlyRate ?? 0,
     depositRequired: false,
     depositType: 'one_month',
     depositFixedAmount: undefined,

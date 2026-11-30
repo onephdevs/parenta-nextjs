@@ -110,6 +110,19 @@ Use this table for the video walkthrough and for day-to-day.
 - A new tenant's first electric and water bills stay unpaid until you mark them paid. The advance and deposits do not pay them.
 - A unit whose tenant left in the cycle shows **Moved out {date}** and, when a refund expense is recorded for that unit, **refund ₱X**. The unit panel shows the same line.
 
+**Who is in a unit (you never create a lease by hand)**
+- Open a **vacant** unit and click **Set occupant**. Type the name (phone, email and move-in date are optional) and click **Move in**. The system creates the tenant and the lease at the **unit's rent**, marks the unit occupied, and creates the rent invoice for the cycle on screen, so **Mark paid** works straight away.
+- Open an occupied unit and click **Edit occupant** to correct the name, phone, email or move-in date. This is how the stand-in names ("Tenant Unit 5") become real names. The lease and rent stay as they are.
+- **Agreed rent** is only for an exception. Leave it empty and the lease follows the unit's rent. If you type a different amount, the dialog tells you the lease will charge that instead.
+- **Move out** (bottom of the unit panel) asks for the last day in the unit, ends the tenancy, keeps the lease as history and marks the unit vacant.
+- A unit marked occupied that has no lease gets one the first time you click **Mark paid**.
+- Every night the system also fixes drift for you: units still at ₱0 take the property's default rent, and the current cycle's rent invoices are created. To run it now, an admin can open `/api/cron/apartment-leases`.
+
+**Rent is set in one place**
+- Set the **default monthly rent** when you add a property (**Rent & deposits**). New units start with it, and units still at ₱0 take it when you save it.
+- The **unit's rent** is the price list. Change it on the unit and every lease that follows it moves to the new rent from the next invoice. Invoices already issued do not change.
+- A lease only keeps a different rent when you typed an **Agreed rent** for it.
+
 **History**
 - The **History** card (under Period summary) lists who changed what in the cycle on screen, newest first: rent or utilities marked paid or unpaid, utilities saved or imported, notes saved or cleared, expenses added or removed, and the period being opened. Opening a unit shows the same list for that unit only.
 - **All history** opens **Activity** (`/admin/activity?source=apartment-records`) with every change made from this page, across cycles. Each entry shows the person who made it and the time.
@@ -124,7 +137,7 @@ Use this table for the video walkthrough and for day-to-day.
 Each unit shows rent, due date (from the lease, or date paid once collected), electric, water, and paid/unpaid status. A mistaken expense can be deleted from this page. Electric or water typed as **0** is gone after refresh. Collection, electric, water, and expenses match the period you selected, and the Expenses card total matches **Less expenses** in the summary.
 
 ## Watch out for
-Use **Mark paid** on the unit panel to settle an unpaid line, or **Payment** / **Payments** for a partial or non-cash amount — there is no rent amount field on the ledger. **Mark paid** needs an open rent invoice for the cycle and is blocked while a tenant receipt is waiting for confirmation. Clicking a unit stays on this page. Vacant meter amounts are not tenant collection. Import, bulk electric/water, and **Add expense** update the billing period on screen. You can only open one period ahead of the current cycle. **Save utilities** before **Done**. If you click **Done** with amounts still unsaved, the page asks before discarding them. Type **0** in Electric or Water to remove that bill; leave the field blank to leave it unchanged. Expense **Date** outside the cycle on screen will not save. **Delete expense** cannot be undone from this screen.
+Use **Mark paid** on the unit panel to settle an unpaid line, or **Payment** / **Payments** for a partial or non-cash amount — there is no rent amount field on the ledger. **Mark paid** needs an open rent invoice for the cycle (a unit with a tenant but no invoice is opened for you) and is blocked while a tenant receipt is waiting for confirmation. Clicking a unit stays on this page. Vacant meter amounts are not tenant collection. Import, bulk electric/water, and **Add expense** update the billing period on screen. You can only open one period ahead of the current cycle. **Save utilities** before **Done**. If you click **Done** with amounts still unsaved, the page asks before discarding them. Type **0** in Electric or Water to remove that bill; leave the field blank to leave it unchanged. Expense **Date** outside the cycle on screen will not save. **Delete expense** cannot be undone from this screen.
 
 ## Video
 https://youtu.be/UnoXLo2l17U

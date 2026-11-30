@@ -30,6 +30,9 @@ vi.mock('@/lib/services/payment-allocator', () => ({ allocatePaymentToInvoices }
 vi.mock('@/lib/services/activity-logger', () => ({ logActivitySafe: vi.fn() }));
 vi.mock('@/lib/db/tenant-money-lock', () => ({ lockTenantMoney: vi.fn() }));
 
+const ensureLeaseForOccupiedUnit = vi.fn(async () => null);
+vi.mock('@/lib/services/unit-lease-service', () => ({ ensureLeaseForOccupiedUnit }));
+
 const bulkUpsertApartmentUtilities = vi.fn();
 vi.mock('@/lib/services/apartment-records-service', () => ({ bulkUpsertApartmentUtilities }));
 

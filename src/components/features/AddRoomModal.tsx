@@ -113,6 +113,19 @@ export default function AddRoomModal({
     }));
   }, [isOpen, lockedBuildingId]);
 
+  // New units start with the property's default rent (still editable).
+  const propertyDefaultRate = useMemo(() => {
+    const pool = [...(buildings || []), ...(building ? [building] : [])];
+    return pool.find((b) => b.id === formData.buildingId)?.defaultMonthlyRate ?? null;
+  }, [buildings, building, formData.buildingId]);
+
+  useEffect(() => {
+    if (!isOpen || !propertyDefaultRate) return;
+    setFormData((prev) =>
+      prev.monthlyRate ? prev : { ...prev, monthlyRate: propertyDefaultRate }
+    );
+  }, [isOpen, propertyDefaultRate]);
+
   const [amenitiesInput, setAmenitiesInput] = useState('');
 
   const derivedRoomNumbers = useMemo(() => {
@@ -526,7 +539,11 @@ export default function AddRoomModal({
               label="Monthly rate (₱)"
               htmlFor="monthlyRate"
               required
-              hint="Enter amount in Philippine Pesos"
+              hint={
+                propertyDefaultRate
+                  ? `Property default is ₱${propertyDefaultRate.toLocaleString()}. Change it only if this unit is priced differently.`
+                  : 'Enter amount in Philippine Pesos'
+              }
             >
               <Input
                 type="number"

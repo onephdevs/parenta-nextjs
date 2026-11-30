@@ -13,6 +13,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { FormField } from '@/components/forms/FormField';
 import { FormErrorBanner } from '@/components/forms/FormErrorBanner';
 import BuildingLocationFields from '@/components/features/BuildingLocationFields';
+import BuildingDefaultRentField from '@/components/features/BuildingDefaultRentField';
 import BuildingDepositFields, {
   DEFAULT_BUILDING_DEPOSIT_FORM,
   type BuildingDepositFormData,
@@ -62,10 +63,10 @@ const SECTIONS: SectionedFormSection<AddBuildingSection>[] = [
   },
   {
     id: 'deposits',
-    label: 'Deposits & advance',
+    label: 'Rent & deposits',
     icon: <Wallet className="h-4 w-4" />,
-    title: 'Deposits & advance',
-    subtitle: 'Rooms inherit these unless overridden individually.',
+    title: 'Rent, deposits & advance',
+    subtitle: 'Units inherit these unless overridden individually.',
   },
   {
     id: 'photos',
@@ -90,6 +91,7 @@ const EMPTY_FORM: CreateBuildingData = {
   yearBuilt: undefined,
   totalFloors: undefined,
   amenities: '',
+  defaultMonthlyRate: undefined,
 };
 
 export default function AddBuildingModal({
@@ -418,10 +420,19 @@ export default function AddBuildingModal({
         )}
 
         {section === 'deposits' && (
-          <BuildingDepositFields
-            value={depositFormData}
-            onChange={setDepositFormData}
-          />
+          <div className="space-y-5">
+            <BuildingDefaultRentField
+              value={formData.defaultMonthlyRate}
+              onChange={(defaultMonthlyRate) =>
+                setFormData((prev) => ({ ...prev, defaultMonthlyRate }))
+              }
+              disabled={isSubmitting}
+            />
+            <BuildingDepositFields
+              value={depositFormData}
+              onChange={setDepositFormData}
+            />
+          </div>
         )}
       </form>
 

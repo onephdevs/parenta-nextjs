@@ -1736,6 +1736,24 @@ export async function openApartmentBillingPeriod(params: {
       );
       const existingTenantSet = new Set(existingRes.rows.map((r) => String(r.tenant_id)));
 
+      // Rent already received for this cycle (recorded without an invoice, e.g. imported ledger)
+      // must not come back as a second, unpaid invoice.
+      const receivedRes = await client.query<{ tenant_id: string; paid: unknown }>(
+        `
+        SELECT p.tenant_id, SUM(p.amount) AS paid
+        FROM payments p
+        WHERE p.tenant_id = ANY($1::uuid[])
+          AND LOWER(COALESCE(p.payment_type, '')) = 'rent'
+          AND LOWER(COALESCE(p.payment_status, '')) IN ('completed', 'paid', 'confirmed')
+          AND p.payment_date BETWEEN $2::date AND $3::date
+        GROUP BY p.tenant_id
+        `,
+        [tenantIds, range.startDate, range.endDate]
+      );
+      const rentReceived = new Map(
+        receivedRes.rows.map((r) => [String(r.tenant_id), num(r.paid)])
+      );
+
       const invTenantIds: string[] = [];
       const invNumbers: string[] = [];
       const invDueDates: string[] = [];
@@ -1749,6 +1767,10 @@ export async function openApartmentBillingPeriod(params: {
         }
         const rent = num(tenant.monthly_rate);
         if (rent <= 0) {
+          invoicesSkipped += 1;
+          continue;
+        }
+        if ((rentReceived.get(String(tenant.tenant_id)) ?? 0) >= rent - 0.01) {
           invoicesSkipped += 1;
           continue;
         }

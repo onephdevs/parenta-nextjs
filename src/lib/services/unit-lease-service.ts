@@ -1,0 +1,701 @@
+/**
+ * One place that decides who lives in a unit and on what rent.
+ *
+ * Apartment records is the working view, so the lease behind a unit is created and kept here, at
+ * the backend, instead of by hand in Leasing:
+ *   - `ensureLeaseForUnit`  gives an occupied unit its lease (tenant, rent, billing day, status).
+ *   - `setUnitOccupant`     names the person in a unit (new move-in or correcting the record).
+ *   - `moveOutUnit`         ends the tenancy and vacates the unit.
+ *   - `healApartmentLeases` repairs the gaps the page used to work around, and opens the current
+ *                           billing period so rent invoices exist without anyone clicking.
+ *
+ * Rent has one source: the unit's `monthly_rate` (which starts from the property's default).
+ * A lease inherits it. A different rent on a lease is an explicit exception.
+ */
+
+import type { PoolClient } from 'pg';
+import pool from '@/lib/db';
+import { invalidateDashboardCache } from '@/lib/cache/memory-cache';
+import { endTenancyAndVacate } from '@/lib/services/tenant-lifecycle';
+import {
+  describeRoom,
+  logApartmentActivity,
+  periodForDate,
+} from '@/lib/services/apartment-records-history';
+import {
+  maxOpenApartmentMonthKey,
+  openApartmentBillingPeriod,
+} from '@/lib/services/apartment-records-service';
+
+export type UnitLeaseErrorCode =
+  | 'unit_not_found'
+  | 'no_rent'
+  | 'name_required'
+  | 'no_active_lease'
+  | 'invalid_date';
+
+export class UnitLeaseError extends Error {
+  constructor(
+    message: string,
+    public readonly code: UnitLeaseErrorCode
+  ) {
+    super(message);
+    this.name = 'UnitLeaseError';
+  }
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const PAID_STATUSES = `('completed', 'paid', 'confirmed')`;
+
+// ---------------------------------------------------------------------------
+// Pure helpers
+// ---------------------------------------------------------------------------
+
+/** The 16th–15th cycle that today (Manila) falls in. */
+export function currentCycle(now = new Date()): { monthKey: string; startDate: string; endDate: string } {
+  const cycle = periodForDate(manilaToday(now));
+  if (!cycle) throw new Error('Could not work out the current billing cycle');
+  return cycle;
+}
+
+export function manilaToday(now = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value;
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
+/** "Maria Dela Cruz" -> { first: "Maria Dela", last: "Cruz" }. One word keeps the last name empty. */
+export function splitPersonName(name: string): { firstName: string; lastName: string } {
+  const parts = String(name || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .split(' ')
+    .filter(Boolean);
+  if (parts.length === 0) return { firstName: '', lastName: '' };
+  if (parts.length === 1) return { firstName: parts[0], lastName: '' };
+  return { firstName: parts.slice(0, -1).join(' '), lastName: parts[parts.length - 1] };
+}
+
+/** The stand-in name used until the office enters the real occupant, e.g. "Tenant Unit 5". */
+export function placeholderTenantName(roomNumber: string): { firstName: string; lastName: string } {
+  return { firstName: 'Tenant', lastName: String(roomNumber || '').trim() };
+}
+
+export function isPlaceholderTenantName(firstName: string | null | undefined): boolean {
+  return String(firstName || '').trim().toLowerCase() === 'tenant';
+}
+
+export interface ResolvedRent {
+  rate: number;
+  source: 'requested' | 'unit' | 'property_default' | 'none';
+}
+
+/** Lease rent: an agreed amount wins, then the unit's rent, then the property's default. */
+export function resolveLeaseRent(input: {
+  requested?: number | null;
+  unitRate?: number | string | null;
+  propertyDefault?: number | string | null;
+}): ResolvedRent {
+  const positive = (value: unknown) => {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+  };
+  const requested = positive(input.requested);
+  if (requested) return { rate: requested, source: 'requested' };
+  const unit = positive(input.unitRate);
+  if (unit) return { rate: unit, source: 'unit' };
+  const fallback = positive(input.propertyDefault);
+  if (fallback) return { rate: fallback, source: 'property_default' };
+  return { rate: 0, source: 'none' };
+}
+
+function assertIsoDate(value: string, label: string): string {
+  const day = String(value || '').slice(0, 10);
+  if (!ISO_DATE.test(day)) throw new UnitLeaseError(`${label} must be a valid date`, 'invalid_date');
+  return day;
+}
+
+// ---------------------------------------------------------------------------
+// ensureLeaseForUnit
+// ---------------------------------------------------------------------------
+
+export interface EnsureLeaseParams {
+  roomId: string;
+  /** Move-in date. Defaults to today (Manila). */
+  startDate?: string | null;
+  /** An agreed rent. Leave empty to follow the unit's rent. */
+  monthlyRate?: number | null;
+  person?: { name?: string | null; phone?: string | null; email?: string | null } | null;
+  note?: string | null;
+}
+
+export interface UnitLeaseResult {
+  created: boolean;
+  assignmentId: string;
+  tenantId: string;
+  roomId: string;
+  startDate: string;
+  monthlyRate: number;
+  placeholder: boolean;
+}
+
+interface RoomRow {
+  id: string;
+  room_number: string;
+  monthly_rate: string | null;
+  room_status: string | null;
+  is_revenue_unit: boolean | null;
+  building_id: string;
+  default_monthly_rate: string | null;
+}
+
+async function lockRoom(client: PoolClient, roomId: string): Promise<RoomRow> {
+  const res = await client.query<RoomRow>(
+    `SELECT r.id, r.room_number, r.monthly_rate, r.room_status, r.is_revenue_unit,
+            r.building_id, b.default_monthly_rate
+     FROM rooms r
+     JOIN buildings b ON b.id = r.building_id
+     WHERE r.id = $1::uuid AND COALESCE(r.is_active, true)
+     FOR UPDATE OF r`,
+    [roomId]
+  );
+  if (!res.rows[0]) throw new UnitLeaseError('Unit not found', 'unit_not_found');
+  return res.rows[0];
+}
+
+function isOwnerUnit(room: RoomRow): boolean {
+  return room.room_number.trim().toLowerCase() === 'admin';
+}
+
+async function findActiveLease(
+  client: PoolClient,
+  roomId: string
+): Promise<{ assignment_id: string; tenant_id: string; start_date: string; monthly_rate: string | null } | null> {
+  const res = await client.query(
+    `SELECT tra.id AS assignment_id, tra.tenant_id, tra.start_date::text AS start_date,
+            tra.monthly_rate
+     FROM tenant_room_assignments tra
+     WHERE tra.room_id = $1::uuid AND tra.assignment_status = 'active'
+     ORDER BY tra.start_date DESC
+     LIMIT 1`,
+    [roomId]
+  );
+  return res.rows[0] ?? null;
+}
+
+/** Runs inside the caller's transaction. */
+async function ensureLeaseInTx(
+  client: PoolClient,
+  room: RoomRow,
+  params: EnsureLeaseParams
+): Promise<UnitLeaseResult> {
+  const existing = await findActiveLease(client, room.id);
+  if (existing) {
+    return {
+      created: false,
+      assignmentId: String(existing.assignment_id),
+      tenantId: String(existing.tenant_id),
+      roomId: room.id,
+      startDate: existing.start_date,
+      monthlyRate: Number(existing.monthly_rate) || 0,
+      placeholder: false,
+    };
+  }
+
+  const rent = resolveLeaseRent({
+    requested: params.monthlyRate,
+    unitRate: room.monthly_rate,
+    propertyDefault: room.default_monthly_rate,
+  });
+  if (rent.rate <= 0 && !isOwnerUnit(room)) {
+    throw new UnitLeaseError(
+      `Set a rent for ${room.room_number} first (on the unit, or as the property default).`,
+      'no_rent'
+    );
+  }
+
+  const startDate = params.startDate
+    ? assertIsoDate(params.startDate, 'Move-in date')
+    : manilaToday();
+
+  const named = splitPersonName(params.person?.name || '');
+  const hasName = Boolean(named.firstName);
+  const person = hasName ? named : placeholderTenantName(room.room_number);
+
+  const tenantRes = await client.query(
+    `INSERT INTO tenants (
+       first_name, last_name, email, phone, tenant_status, is_active, is_tenant,
+       move_in_date, lease_start_date
+     )
+     VALUES ($1, $2, $3, $4, 'active', true, true, $5::date, $5::date)
+     RETURNING id`,
+    [
+      person.firstName,
+      person.lastName,
+      params.person?.email?.trim() || null,
+      params.person?.phone?.trim() || null,
+      startDate,
+    ]
+  );
+  const tenantId = String(tenantRes.rows[0].id);
+  const snapshotName = `${person.firstName} ${person.lastName}`.trim();
+
+  const leaseRes = await client.query(
+    `INSERT INTO tenant_room_assignments (
+       tenant_id, room_id, start_date, monthly_rate, deposit_paid,
+       assignment_status, billing_cycle_start_day, notes,
+       tenant_name_snapshot, tenant_email_snapshot, tenant_phone_snapshot
+     )
+     VALUES (
+       $1, $2, $3::date, $4, 0, 'active',
+       LEAST(GREATEST(EXTRACT(DAY FROM $3::date)::int, 1), 31),
+       $5, $6, $7, $8
+     )
+     RETURNING id`,
+    [
+      tenantId,
+      room.id,
+      startDate,
+      rent.rate > 0 ? rent.rate : null,
+      params.note ?? 'Created from Apartment records',
+      snapshotName || null,
+      params.person?.email?.trim() || null,
+      params.person?.phone?.trim() || null,
+    ]
+  );
+
+  // The unit follows the property default when it had no rent of its own.
+  const unitRate = Number(room.monthly_rate) || 0;
+  await client.query(
+    `UPDATE rooms
+     SET room_status = 'occupied',
+         monthly_rate = CASE WHEN COALESCE(monthly_rate, 0) = 0 AND $2::numeric > 0 THEN $2::numeric ELSE monthly_rate END,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE id = $1`,
+    [room.id, unitRate > 0 ? unitRate : rent.source === 'property_default' ? rent.rate : 0]
+  );
+
+  return {
+    created: true,
+    assignmentId: String(leaseRes.rows[0].id),
+    tenantId,
+    roomId: room.id,
+    startDate,
+    monthlyRate: rent.rate,
+    placeholder: !hasName,
+  };
+}
+
+/** Make sure an occupied unit has an active lease. Creates one (a stand-in tenant if unnamed). */
+export async function ensureLeaseForUnit(params: EnsureLeaseParams): Promise<UnitLeaseResult> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const room = await lockRoom(client, params.roomId);
+    const result = await ensureLeaseInTx(client, room, params);
+    await client.query('COMMIT');
+    if (result.created) invalidateDashboardCache();
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Used by Mark paid: a unit marked occupied that has no lease gets one (and its rent invoice for
+ * the cycle) so the click works. A vacant unit is left alone; Set occupant is how it gets a tenant.
+ */
+export async function ensureLeaseForOccupiedUnit(params: {
+  roomId: string;
+  startDate: string;
+  endDate: string;
+}): Promise<UnitLeaseResult | null> {
+  const res = await pool.query<{ room_status: string | null; has_lease: boolean }>(
+    `SELECT r.room_status,
+            EXISTS (
+              SELECT 1 FROM tenant_room_assignments a
+              WHERE a.room_id = r.id AND a.assignment_status = 'active'
+            ) AS has_lease
+     FROM rooms r
+     WHERE r.id = $1::uuid`,
+    [params.roomId]
+  );
+  const row = res.rows[0];
+  if (!row || row.has_lease) return null;
+  if (!['occupied', 'reserved'].includes(String(row.room_status || '').toLowerCase())) return null;
+
+  const lease = await ensureLeaseForUnit({
+    roomId: params.roomId,
+    startDate: params.startDate,
+    note: 'Created automatically: unit was occupied without a lease',
+  });
+  const room = await pool.query<{ building_id: string }>(
+    'SELECT building_id FROM rooms WHERE id = $1::uuid',
+    [params.roomId]
+  );
+  await openPeriodsForLease({
+    buildingId: String(room.rows[0]?.building_id || ''),
+    startDate: params.startDate,
+    monthKey: periodForDate(params.endDate)?.monthKey,
+  });
+  return lease;
+}
+
+// ---------------------------------------------------------------------------
+// setUnitOccupant
+// ---------------------------------------------------------------------------
+
+export interface SetOccupantParams {
+  roomId: string;
+  name: string;
+  phone?: string | null;
+  email?: string | null;
+  moveInDate?: string | null;
+  /** An agreed rent that differs from the unit's rent. Leave empty to follow the unit. */
+  monthlyRate?: number | null;
+  /** The billing period on screen, so its rent invoice exists right after saving. */
+  monthKey?: string | null;
+  actorUserId?: string | null;
+}
+
+export interface SetOccupantResult extends UnitLeaseResult {
+  invoicesCreated: number;
+  updated: boolean;
+}
+
+export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOccupantResult> {
+  const named = splitPersonName(params.name);
+  if (!named.firstName) {
+    throw new UnitLeaseError('Enter the tenant’s name', 'name_required');
+  }
+  const moveIn = params.moveInDate ? assertIsoDate(params.moveInDate, 'Move-in date') : null;
+
+  const client = await pool.connect();
+  let result: UnitLeaseResult;
+  let updated = false;
+  let buildingId = '';
+  try {
+    await client.query('BEGIN');
+    const room = await lockRoom(client, params.roomId);
+    buildingId = room.building_id;
+    const existing = await findActiveLease(client, room.id);
+
+    if (existing) {
+      updated = true;
+      const tenantId = String(existing.tenant_id);
+      await client.query(
+        `UPDATE tenants
+         SET first_name = $2, last_name = $3,
+             phone = COALESCE($4, phone), email = COALESCE($5, email),
+             move_in_date = COALESCE($6::date, move_in_date),
+             lease_start_date = COALESCE($6::date, lease_start_date),
+             is_tenant = true, tenant_status = 'active', is_active = true,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1`,
+        [
+          tenantId,
+          named.firstName,
+          named.lastName,
+          params.phone?.trim() || null,
+          params.email?.trim() || null,
+          moveIn,
+        ]
+      );
+      const rent = resolveLeaseRent({
+        requested: params.monthlyRate,
+        unitRate: existing.monthly_rate ?? room.monthly_rate,
+        propertyDefault: room.default_monthly_rate,
+      });
+      await client.query(
+        `UPDATE tenant_room_assignments
+         SET tenant_name_snapshot = $2,
+             tenant_phone_snapshot = COALESCE($3, tenant_phone_snapshot),
+             tenant_email_snapshot = COALESCE($4, tenant_email_snapshot),
+             start_date = COALESCE($5::date, start_date),
+             billing_cycle_start_day = CASE
+               WHEN $5::date IS NULL THEN billing_cycle_start_day
+               ELSE LEAST(GREATEST(EXTRACT(DAY FROM $5::date)::int, 1), 31)
+             END,
+             monthly_rate = CASE WHEN $6::numeric > 0 THEN $6::numeric ELSE monthly_rate END,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1`,
+        [
+          existing.assignment_id,
+          `${named.firstName} ${named.lastName}`.trim(),
+          params.phone?.trim() || null,
+          params.email?.trim() || null,
+          moveIn,
+          rent.source === 'requested' ? rent.rate : 0,
+        ]
+      );
+      result = {
+        created: false,
+        assignmentId: String(existing.assignment_id),
+        tenantId,
+        roomId: room.id,
+        startDate: moveIn || existing.start_date,
+        monthlyRate: rent.source === 'requested' ? rent.rate : Number(existing.monthly_rate) || rent.rate,
+        placeholder: false,
+      };
+    } else {
+      result = await ensureLeaseInTx(client, room, {
+        roomId: room.id,
+        startDate: moveIn,
+        monthlyRate: params.monthlyRate,
+        person: { name: params.name, phone: params.phone, email: params.email },
+      });
+    }
+
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  invalidateDashboardCache();
+  const invoicesCreated = await openPeriodsForLease({
+    buildingId,
+    startDate: result.startDate,
+    monthKey: params.monthKey,
+  });
+
+  const describe = await describeRoom(params.roomId);
+  const period = periodForDate(result.startDate) || periodForDate(manilaToday());
+  if (period) {
+    logApartmentActivity({
+      actorUserId: params.actorUserId || null,
+      actionType: updated ? 'tenant.updated' : 'tenant.assigned',
+      category: 'leases',
+      entityType: 'lease',
+      entityId: result.assignmentId,
+      label: `${describe ? `${describe.label} · ` : ''}${params.name.trim()}`,
+      startDate: period.startDate,
+      endDate: period.endDate,
+      roomId: params.roomId,
+      buildingId: describe?.buildingId,
+      summary: updated
+        ? `Occupant updated to ${params.name.trim()}`
+        : `${params.name.trim()} moved in${result.startDate ? ` on ${result.startDate}` : ''}`,
+      extra: { tenantId: result.tenantId, via: 'set-occupant' },
+    });
+  }
+
+  return { ...result, invoicesCreated, updated };
+}
+
+/** Opens the rent invoice for the period on screen and the one the move-in date falls in. */
+async function openPeriodsForLease(params: {
+  buildingId: string;
+  startDate: string;
+  monthKey?: string | null;
+}): Promise<number> {
+  const maxKey = maxOpenApartmentMonthKey();
+  const keys = new Set<string>();
+  const moveInKey = periodForDate(params.startDate)?.monthKey;
+  if (moveInKey) keys.add(moveInKey);
+  if (params.monthKey && /^\d{4}-\d{2}$/.test(params.monthKey)) keys.add(params.monthKey);
+  keys.add(currentCycle().monthKey);
+
+  let created = 0;
+  for (const key of keys) {
+    if (key > maxKey) continue;
+    try {
+      const res = await openApartmentBillingPeriod({ monthKey: key, buildingId: params.buildingId });
+      created += res.invoicesCreated;
+    } catch (error) {
+      console.error('[unit-lease] could not open period', key, error);
+    }
+  }
+  return created;
+}
+
+// ---------------------------------------------------------------------------
+// moveOutUnit
+// ---------------------------------------------------------------------------
+
+export interface MoveOutParams {
+  roomId: string;
+  /** Last day in the unit. Defaults to today (Manila). */
+  endDate?: string | null;
+  actorUserId?: string | null;
+}
+
+export async function moveOutUnit(
+  params: MoveOutParams
+): Promise<{ assignmentId: string; tenantId: string; endDate: string }> {
+  const endDate = params.endDate ? assertIsoDate(params.endDate, 'Move-out date') : manilaToday();
+  const client = await pool.connect();
+  let assignmentId = '';
+  let tenantId = '';
+  try {
+    await client.query('BEGIN');
+    const room = await lockRoom(client, params.roomId);
+    const lease = await findActiveLease(client, room.id);
+    if (!lease) {
+      throw new UnitLeaseError('This unit has no active tenant to move out.', 'no_active_lease');
+    }
+    tenantId = String(lease.tenant_id);
+    const ended = await endTenancyAndVacate(client, {
+      roomId: room.id,
+      tenantId,
+      endDate,
+      assignmentId: String(lease.assignment_id),
+      notes: 'Moved out from Apartment records',
+    });
+    if (!ended) throw new UnitLeaseError('This unit has no active tenant to move out.', 'no_active_lease');
+    assignmentId = ended.assignmentId;
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  invalidateDashboardCache();
+  const describe = await describeRoom(params.roomId);
+  const period = periodForDate(endDate);
+  if (period) {
+    logApartmentActivity({
+      actorUserId: params.actorUserId || null,
+      actionType: 'tenant.unassigned',
+      category: 'leases',
+      entityType: 'lease',
+      entityId: assignmentId,
+      label: describe?.label || 'Unit',
+      startDate: period.startDate,
+      endDate: period.endDate,
+      roomId: params.roomId,
+      buildingId: describe?.buildingId,
+      summary: `Moved out on ${endDate}`,
+      extra: { tenantId, via: 'move-out' },
+    });
+  }
+  return { assignmentId, tenantId, endDate };
+}
+
+// ---------------------------------------------------------------------------
+// healApartmentLeases
+// ---------------------------------------------------------------------------
+
+export interface HealLeasesResult {
+  unitRatesFromPropertyDefault: number;
+  unitRatesFromLease: number;
+  leaseRatesFromUnit: number;
+  leasesCreated: number;
+  periodKey: string;
+  invoicesCreated: number;
+  ranAt: string;
+}
+
+/**
+ * Repairs what drifts between leases and Apartment records, then opens the current billing
+ * period. Safe to run any number of times.
+ */
+export async function healApartmentLeases(): Promise<HealLeasesResult> {
+  const current = currentCycle();
+
+  // 1. Units still at ₱0 take the property's default rent (owner and non-revenue units stay at 0).
+  const fromDefault = await pool.query(
+    `UPDATE rooms r
+     SET monthly_rate = b.default_monthly_rate, updated_at = CURRENT_TIMESTAMP
+     FROM buildings b
+     WHERE b.id = r.building_id
+       AND COALESCE(b.default_monthly_rate, 0) > 0
+       AND COALESCE(r.is_active, true) AND COALESCE(b.is_active, true)
+       AND COALESCE(r.is_revenue_unit, true)
+       AND COALESCE(r.monthly_rate, 0) = 0
+       AND LOWER(TRIM(r.room_number)) <> 'admin'
+       AND r.room_number !~* '^MO-'`
+  );
+
+  // 2. A unit with no rent and no default still learns it from its running lease.
+  const fromLease = await pool.query(
+    `UPDATE rooms r
+     SET monthly_rate = tra.monthly_rate, updated_at = CURRENT_TIMESTAMP
+     FROM tenant_room_assignments tra
+     WHERE tra.room_id = r.id
+       AND tra.assignment_status = 'active'
+       AND COALESCE(tra.monthly_rate, 0) > 0
+       AND COALESCE(r.monthly_rate, 0) = 0
+       AND COALESCE(r.is_revenue_unit, true)
+       AND LOWER(TRIM(r.room_number)) <> 'admin'`
+  );
+
+  // 3. A lease with no rent follows the unit.
+  const leaseRates = await pool.query(
+    `UPDATE tenant_room_assignments tra
+     SET monthly_rate = r.monthly_rate, updated_at = CURRENT_TIMESTAMP
+     FROM rooms r
+     WHERE r.id = tra.room_id
+       AND tra.assignment_status = 'active'
+       AND COALESCE(tra.monthly_rate, 0) = 0
+       AND COALESCE(r.monthly_rate, 0) > 0`
+  );
+
+  // 4. Units marked occupied (or paid this cycle) with no lease get one.
+  let leasesCreated = 0;
+  const orphans = await pool.query<{ id: string; first_pay: string | null }>(
+    `SELECT r.id, MIN(p.payment_date)::date::text AS first_pay
+     FROM rooms r
+     JOIN buildings b ON b.id = r.building_id
+     LEFT JOIN payments p
+       ON p.room_id = r.id
+      AND LOWER(COALESCE(p.payment_status, '')) IN ${PAID_STATUSES}
+      AND p.payment_date >= $1::date
+     WHERE COALESCE(r.is_active, true) AND COALESCE(b.is_active, true)
+       AND COALESCE(r.is_revenue_unit, true)
+       AND LOWER(TRIM(r.room_number)) <> 'admin'
+       AND r.room_number !~* '^MO-'
+       AND NOT EXISTS (
+         SELECT 1 FROM tenant_room_assignments a
+         WHERE a.room_id = r.id AND a.assignment_status = 'active'
+       )
+     GROUP BY r.id, r.room_status
+     HAVING r.room_status = 'occupied' OR COUNT(p.id) > 0`,
+    [current.startDate]
+  );
+  for (const row of orphans.rows) {
+    try {
+      await ensureLeaseForUnit({
+        roomId: row.id,
+        startDate: row.first_pay && row.first_pay > current.startDate ? row.first_pay : current.startDate,
+        note: 'Created automatically: unit was occupied without a lease',
+      });
+      leasesCreated += 1;
+    } catch (error) {
+      if (!(error instanceof UnitLeaseError)) throw error;
+      console.warn('[unit-lease] skipped', row.id, error.message);
+    }
+  }
+
+  // 5. The current billing period always has its rent invoices.
+  let invoicesCreated = 0;
+  try {
+    const opened = await openApartmentBillingPeriod({ monthKey: current.monthKey, buildingId: null });
+    invoicesCreated = opened.invoicesCreated;
+  } catch (error) {
+    console.error('[unit-lease] could not open current period', error);
+  }
+
+  invalidateDashboardCache();
+  return {
+    unitRatesFromPropertyDefault: fromDefault.rowCount ?? 0,
+    unitRatesFromLease: fromLease.rowCount ?? 0,
+    leaseRatesFromUnit: leaseRates.rowCount ?? 0,
+    leasesCreated,
+    periodKey: current.monthKey,
+    invoicesCreated,
+    ranAt: new Date().toISOString(),
+  };
+}

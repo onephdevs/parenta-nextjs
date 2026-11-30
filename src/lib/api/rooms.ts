@@ -207,9 +207,27 @@ function normalizeAmenities(amenities: string | string[] | undefined): string[] 
     .filter((a) => a.length > 0);
 }
 
+/** A unit without its own rent starts with the property's default rent. */
+async function resolveInitialRate(
+  buildingId: string,
+  requested: number | null | undefined
+): Promise<number | null | undefined> {
+  if (requested != null && Number(requested) > 0) return requested;
+  const res = await pool.query<{ default_monthly_rate: string | null }>(
+    'SELECT default_monthly_rate FROM buildings WHERE id = $1',
+    [buildingId]
+  );
+  const fallback = Number(res.rows[0]?.default_monthly_rate);
+  return Number.isFinite(fallback) && fallback > 0 ? fallback : requested;
+}
+
 // Create room
 export async function createRoom(roomData: CreateRoomData): Promise<Room> {
   try {
+    const initialRate =
+      roomData.isRevenueUnit === false
+        ? roomData.monthlyRate
+        : await resolveInitialRate(roomData.buildingId, roomData.monthlyRate);
     const query = `
       INSERT INTO rooms (
         building_id, room_number, floor_number, room_type, square_footage,
@@ -228,7 +246,7 @@ export async function createRoom(roomData: CreateRoomData): Promise<Room> {
       roomData.floorNumber,
       roomData.roomType || 'bedroom',
       roomData.squareFootage,
-      roomData.monthlyRate,
+      initialRate,
       roomData.depositAmount,
       roomData.depositRequired || false,
       roomData.depositType || 'one_month',
@@ -300,6 +318,7 @@ export async function createRoomsBulk(roomData: CreateRoomsBulkData): Promise<Ro
 
     const amenitiesArray = normalizeAmenities(roomData.amenities);
     const roomType = roomData.roomType || 'bedroom';
+    const initialRate = await resolveInitialRate(roomData.buildingId, roomData.monthlyRate);
 
     // Build multi-row insert: shared columns repeated per room number
     const valueRows: string[] = [];
@@ -316,7 +335,7 @@ export async function createRoomsBulk(roomData: CreateRoomsBulkData): Promise<Ro
         roomData.floorNumber ?? null,
         roomType,
         roomData.squareFootage ?? null,
-        roomData.monthlyRate ?? 0,
+        initialRate ?? 0,
         roomData.depositFixedAmount ?? null,
         roomData.depositRequired || false,
         roomData.depositType || 'one_month',
@@ -422,17 +441,57 @@ export async function updateRoom(id: string, roomData: Partial<CreateRoomData>):
       RETURNING *
     `;
     
+    let previousRate: number | null = null;
+    if (roomData.monthlyRate !== undefined) {
+      const prev = await pool.query<{ monthly_rate: string | null }>(
+        'SELECT monthly_rate FROM rooms WHERE id = $1',
+        [id]
+      );
+      previousRate = prev.rows[0]?.monthly_rate != null ? Number(prev.rows[0].monthly_rate) : null;
+    }
+
     const result = await pool.query(query, values);
     
     if (result.rows.length === 0) {
       throw new Error('Room not found');
     }
-    
-    return mapDatabaseRoomToRoom(result.rows[0]);
+
+    const updated = mapDatabaseRoomToRoom(result.rows[0]);
+    if (roomData.monthlyRate !== undefined) {
+      await propagateUnitRateToLeases(id, previousRate, Number(roomData.monthlyRate));
+    }
+    return updated;
   } catch (error) {
     console.error('Error updating room:', error);
     throw error;
   }
+}
+
+/**
+ * The unit's rent is the price list. Active leases that follow it (same rate as before, or no
+ * rate yet) move to the new rent from now on; a lease with an agreed exception keeps its own rent.
+ * Invoices already issued are not changed.
+ */
+export async function propagateUnitRateToLeases(
+  roomId: string,
+  previousRate: number | null,
+  newRate: number
+): Promise<number> {
+  if (!Number.isFinite(newRate) || newRate <= 0) return 0;
+  const res = await pool.query(
+    `UPDATE tenant_room_assignments
+     SET monthly_rate = $2, updated_at = CURRENT_TIMESTAMP
+     WHERE room_id = $1
+       AND assignment_status = 'active'
+       AND (
+         monthly_rate IS NULL
+         OR monthly_rate = 0
+         OR ($3::numeric IS NOT NULL AND monthly_rate = $3::numeric)
+       )
+       AND monthly_rate IS DISTINCT FROM $2::numeric`,
+    [roomId, newRate, previousRate]
+  );
+  return res.rowCount ?? 0;
 }
 
 // Delete/deactivate room

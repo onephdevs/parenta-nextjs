@@ -26,6 +26,7 @@ import { ApartmentHistoryAllLink, ApartmentHistoryList } from './ApartmentHistor
 import { UtilityReconciliationCard } from './UtilityReconciliationCard';
 import { RunningCollectionCard } from './RunningCollectionCard';
 import { OpeningBalanceDialog } from './OpeningBalanceDialog';
+import { MoveOutDialog, SetOccupantDialog } from './UnitOccupantDialogs';
 import {
   Checkbox,
   Dialog,
@@ -722,6 +723,7 @@ export default function ApartmentRecordsView({
   const [openRoomId, setOpenRoomId] = useState<string | null>(null);
   const [markingKey, setMarkingKey] = useState<string | null>(null);
   const [openingOpen, setOpeningOpen] = useState(false);
+  const [occupantDialog, setOccupantDialog] = useState<'set' | 'moveout' | null>(null);
 
   useEffect(() => {
     setRecords(serverData);
@@ -839,7 +841,7 @@ export default function ApartmentRecordsView({
       };
       const stillOwed = kind !== 'rent' && (paid.balance ?? 0) > 0.009;
       setRecords((prev) => {
-        if (stillOwed && kind !== 'rent') {
+        if (stillOwed) {
           return applyUtilityPartToRecords(prev, unit.roomId, kind, paid.amount, paid.balance ?? 0, paid.paidDate);
         }
         const settled = applyMarkPaidToRecords(prev, unit.roomId, kind, paid.amount, paid.paidDate);
@@ -2091,8 +2093,33 @@ export default function ApartmentRecordsView({
           startDate={data.startDate}
           endDate={data.endDate}
           onNoteSaved={(note) => saveUnitNote(openUnitPanel.unit.roomId, note)}
+          onSetOccupant={() => setOccupantDialog('set')}
+          onMoveOut={() => setOccupantDialog('moveout')}
           onClose={() => setOpenRoomId(null)}
         />
+      ) : null}
+      {openUnitPanel ? (
+        <>
+          <SetOccupantDialog
+            isOpen={occupantDialog === 'set'}
+            onClose={() => setOccupantDialog(null)}
+            unit={openUnitPanel.unit}
+            monthKey={data.monthKey}
+            onSaved={() => {
+              clearCachedJson();
+              refreshInBackground();
+            }}
+          />
+          <MoveOutDialog
+            isOpen={occupantDialog === 'moveout'}
+            onClose={() => setOccupantDialog(null)}
+            unit={openUnitPanel.unit}
+            onSaved={() => {
+              clearCachedJson();
+              refreshInBackground();
+            }}
+          />
+        </>
       ) : null}
       <OpeningBalanceDialog
         isOpen={openingOpen}
@@ -3373,6 +3400,8 @@ function UnitTenantPanel({
   startDate,
   endDate,
   onNoteSaved,
+  onSetOccupant,
+  onMoveOut,
   onClose,
 }: {
   unit: ApartmentUnitBlock;
@@ -3384,6 +3413,8 @@ function UnitTenantPanel({
   startDate: string;
   endDate: string;
   onNoteSaved: (note: ApartmentUnitBlock['note']) => void;
+  onSetOccupant: () => void;
+  onMoveOut: () => void;
   onClose: () => void;
 }) {
   const [mounted, setMounted] = useState(false);
@@ -3443,7 +3474,8 @@ function UnitTenantPanel({
           <div className="flex items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
             <div className="min-w-0">
               <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
-                Unit {unit.unit} · {buildingName}
+                {/^(unit\b|store$|admin$)/i.test(unit.unit.trim()) ? unit.unit : `Unit ${unit.unit}`} ·{' '}
+                {buildingName}
               </p>
               <h2 className="mt-1 truncate text-lg font-semibold text-gray-900">{name}</h2>
               <span
@@ -3465,7 +3497,16 @@ function UnitTenantPanel({
           <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-5">
             {occupied ? (
               <section className="space-y-3">
-                <h3 className="text-sm font-semibold text-gray-900">Tenant</h3>
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-sm font-semibold text-gray-900">Tenant</h3>
+                  <button
+                    type="button"
+                    onClick={onSetOccupant}
+                    className="text-xs font-medium text-gray-600 hover:text-gray-900"
+                  >
+                    Edit occupant
+                  </button>
+                </div>
                 <div className="space-y-2 text-sm text-gray-700">
                   <p className="flex items-center gap-2">
                     <Phone className="h-4 w-4 text-gray-400" />
@@ -3512,11 +3553,16 @@ function UnitTenantPanel({
                 </dl>
               </section>
             ) : (
-              <p className="text-sm text-gray-600">
-                {movedOutText(unit)
-                  ? `${movedOutText(unit)}. No tenant is assigned now.`
-                  : 'No tenant is assigned to this unit.'}
-              </p>
+              <section className="space-y-3">
+                <p className="text-sm text-gray-600">
+                  {movedOutText(unit)
+                    ? `${movedOutText(unit)}. No tenant is assigned now.`
+                    : 'No tenant is assigned to this unit.'}
+                </p>
+                <Button size="sm" onClick={onSetOccupant}>
+                  Set occupant
+                </Button>
+              </section>
             )}
 
             <section>
@@ -3647,12 +3693,21 @@ function UnitTenantPanel({
 
           {occupied && unit.tenantId ? (
             <div className="flex items-center justify-between gap-3 border-t border-gray-200 px-5 py-4">
-              <Link
-                href={unit.href}
-                className="text-sm font-medium text-gray-600 hover:text-gray-900"
-              >
-                Full profile
-              </Link>
+              <div className="flex items-center gap-4">
+                <Link
+                  href={unit.href}
+                  className="text-sm font-medium text-gray-600 hover:text-gray-900"
+                >
+                  Full profile
+                </Link>
+                <button
+                  type="button"
+                  onClick={onMoveOut}
+                  className="text-sm font-medium text-rose-600 hover:text-rose-700"
+                >
+                  Move out
+                </button>
+              </div>
               <Link href={`/admin/financial/payments/new?tenantId=${unit.tenantId}`}>
                 <Button size="sm" leftIcon={<Wallet className="h-4 w-4" />}>
                   Payment

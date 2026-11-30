@@ -30,6 +30,10 @@ function mapDatabaseBuildingToBuilding(dbBuilding: DatabaseBuilding): Building {
     activeUnits: dbBuilding.active_units || 0,
     amenities: dbBuilding.amenities,
     isActive: dbBuilding.is_active,
+    defaultMonthlyRate:
+      dbBuilding.default_monthly_rate != null && Number(dbBuilding.default_monthly_rate) > 0
+        ? Number(dbBuilding.default_monthly_rate)
+        : null,
     autoLateFee: dbBuilding.auto_late_fee !== false,
     showOnLandingNearby: dbBuilding.show_on_landing_nearby === true,
     latitude: parseStoredCoordinate(dbBuilding.latitude),
@@ -158,6 +162,13 @@ export async function getBuildingById(id: string): Promise<Building | null> {
   }
 }
 
+/** Blank / zero / invalid becomes null (no default). */
+export function normalizeDefaultRate(value: unknown): number | null {
+  if (value == null || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
+}
+
 // Create building
 export async function createBuilding(buildingData: CreateBuildingData): Promise<Building> {
   try {
@@ -167,9 +178,10 @@ export async function createBuilding(buildingData: CreateBuildingData): Promise<
       INSERT INTO buildings (
         name, address_line1, address_line2, city, state, postal_code, 
         country, description, building_type, year_built, total_floors, amenities,
-        latitude, longitude, google_maps_url, geocoded_at, show_on_landing_nearby
+        latitude, longitude, google_maps_url, geocoded_at, show_on_landing_nearby,
+        default_monthly_rate
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
       RETURNING *
     `;
     
@@ -191,6 +203,7 @@ export async function createBuilding(buildingData: CreateBuildingData): Promise<
       buildingData.googleMapsUrl?.trim() || null,
       hasCoords ? new Date() : null,
       buildingData.showOnLandingNearby === true,
+      normalizeDefaultRate(buildingData.defaultMonthlyRate),
     ];
     
     const result = await pool.query(query, values);
@@ -292,6 +305,7 @@ export async function updateBuilding(id: string, buildingData: Partial<CreateBui
                      key === 'yearBuilt' ? 'year_built' :
                      key === 'totalFloors' ? 'total_floors' :
                      key === 'autoLateFee' ? 'auto_late_fee' :
+                     key === 'defaultMonthlyRate' ? 'default_monthly_rate' :
                      key === 'showOnLandingNearby' ? 'show_on_landing_nearby' :
                      key === 'googleMapsUrl' ? 'google_maps_url' :
                      key === 'geocodedAt' ? 'geocoded_at' :
@@ -300,7 +314,9 @@ export async function updateBuilding(id: string, buildingData: Partial<CreateBui
         values.push(
           key === 'addressLine1' || key === 'addressLine2' || key === 'googleMapsUrl'
             ? (typeof value === 'string' ? value.trim() || null : value)
-            : value
+            : key === 'defaultMonthlyRate'
+              ? normalizeDefaultRate(value)
+              : value
         );
       }
     });
@@ -325,7 +341,21 @@ export async function updateBuilding(id: string, buildingData: Partial<CreateBui
       throw new Error('Building not found');
     }
     
-    return mapDatabaseBuildingToBuilding(result.rows[0]);
+    const updated = mapDatabaseBuildingToBuilding(result.rows[0]);
+    if (buildingData.defaultMonthlyRate !== undefined && updated.defaultMonthlyRate) {
+      // Units still at ₱0 take the new default (owner/admin and non-revenue units stay at 0).
+      await pool.query(
+        `UPDATE rooms
+         SET monthly_rate = $2, updated_at = CURRENT_TIMESTAMP
+         WHERE building_id = $1
+           AND COALESCE(is_active, true)
+           AND COALESCE(is_revenue_unit, true)
+           AND COALESCE(monthly_rate, 0) = 0
+           AND LOWER(TRIM(room_number)) <> 'admin'`,
+        [id, updated.defaultMonthlyRate]
+      );
+    }
+    return updated;
   } catch (error) {
     console.error('Error updating building:', error);
     throw error;

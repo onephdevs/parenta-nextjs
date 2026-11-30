@@ -1,5 +1,7 @@
 {
-  "regions": ["icn1"],
+  "regions": [
+    "icn1"
+  ],
   "functions": {
     "src/app/api/**/*.ts": {
       "maxDuration": 30,
@@ -9,5 +11,11 @@
       "maxDuration": 30,
       "memory": 1024
     }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/cron/apartment-leases",
+      "schedule": "0 20 * * *"
+    }
+  ]
 }

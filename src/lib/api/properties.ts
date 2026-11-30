@@ -36,6 +36,10 @@ function mapDatabaseBuildingToBuilding(dbBuilding: DatabaseBuilding): Building {
     activeUnits: dbBuilding.active_units || 0,
     amenities: dbBuilding.amenities,
     isActive: dbBuilding.is_active,
+    defaultMonthlyRate:
+      dbBuilding.default_monthly_rate != null && Number(dbBuilding.default_monthly_rate) > 0
+        ? Number(dbBuilding.default_monthly_rate)
+        : null,
     autoLateFee: dbBuilding.auto_late_fee !== false,
     showOnLandingNearby: dbBuilding.show_on_landing_nearby === true,
     latitude: parseStoredCoordinate(dbBuilding.latitude),
@@ -772,6 +776,7 @@ export async function getRoomPageDetail(roomId: string): Promise<RoomPageDetail 
       b.longitude,
       b.google_maps_url,
       b.auto_late_fee,
+      b.default_monthly_rate,
       b.show_on_landing_nearby,
       b.description AS building_description,
       b.building_type,
@@ -1032,6 +1037,10 @@ export async function getRoomPageDetail(roomId: string): Promise<RoomPageDetail 
     vacantUnits: row.vacant_units_count || 0,
     amenities: Array.isArray(row.building_amenities) ? row.building_amenities : [],
     isActive: row.building_is_active,
+    defaultMonthlyRate:
+      row.default_monthly_rate != null && Number(row.default_monthly_rate) > 0
+        ? Number(row.default_monthly_rate)
+        : null,
     autoLateFee: row.auto_late_fee !== false,
     showOnLandingNearby: row.show_on_landing_nearby === true,
     latitude: parseStoredCoordinate(row.latitude),

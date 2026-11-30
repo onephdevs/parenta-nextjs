@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS buildings (
   building_type VARCHAR(50) DEFAULT 'residential',
   year_built INTEGER,
   total_floors INTEGER,
+  default_monthly_rate DECIMAL(10,2),
   total_units INTEGER DEFAULT 0,
   amenities TEXT[], -- Array of amenities
   is_active BOOLEAN DEFAULT true,
