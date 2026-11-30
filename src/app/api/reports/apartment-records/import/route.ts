@@ -5,6 +5,7 @@ import {
   commitApartmentRecordsImport,
   previewApartmentRecordsImport,
 } from '@/lib/services/apartment-records-import';
+import { logUtilitiesChange } from '@/lib/services/apartment-records-history';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,9 +26,22 @@ export async function GET() {
   });
 }
 
+async function logImport(
+  actorUserId: string | null,
+  startDate: string,
+  endDate: string,
+  preview: { rows?: Array<{ matched?: boolean; roomId?: string | null; electric?: number | null; water?: number | null }> }
+) {
+  const updates = (preview.rows || [])
+    .filter((row) => row.matched && row.roomId)
+    .map((row) => ({ roomId: row.roomId as string, electric: row.electric, water: row.water }));
+  if (updates.length === 0) return;
+  await logUtilitiesChange({ actorUserId, startDate, endDate, updates, imported: true });
+}
+
 export async function POST(request: NextRequest) {
   try {
-    const { error } = await requireAdmin();
+    const { session, error } = await requireAdmin();
     if (error) return error;
 
     const contentType = request.headers.get('content-type') || '';
@@ -55,6 +69,7 @@ export async function POST(request: NextRequest) {
         startDate,
         endDate,
       });
+      await logImport(session?.user?.id || null, startDate, endDate, preview);
       return NextResponse.json({
         success: true,
         dryRun: false,
@@ -122,6 +137,7 @@ export async function POST(request: NextRequest) {
       startDate,
       endDate,
     });
+    await logImport(session?.user?.id || null, startDate, endDate, preview);
 
     return NextResponse.json({
       success: true,

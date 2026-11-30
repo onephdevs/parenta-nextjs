@@ -12,7 +12,7 @@ import { createPayment, deletePayment } from '@/lib/api/payments';
 import { invalidateDashboardCache } from '@/lib/cache/memory-cache';
 import { lockTenantMoney } from '@/lib/db/tenant-money-lock';
 import { allocatePaymentToInvoices } from '@/lib/services/payment-allocator';
-import { logActivitySafe } from '@/lib/services/activity-logger';
+import { describeRoom, logApartmentActivity } from '@/lib/services/apartment-records-history';
 import { utilityBillLiveSql } from '@/lib/services/period-money-rules';
 import { bulkUpsertApartmentUtilities } from '@/lib/services/apartment-records-service';
 
@@ -26,7 +26,8 @@ export type MarkPaidErrorCode =
   | 'no_bill'
   | 'pending_claim'
   | 'invalid_amount'
-  | 'already_unpaid';
+  | 'already_unpaid'
+  | 'recorded_payment';
 
 export class MarkPaidError extends Error {
   constructor(
@@ -49,6 +50,12 @@ export interface MarkPaidResult {
   orNumber?: string;
   invoiceId?: string;
   alreadyPaid?: boolean;
+  /** Utility only: what is still owed after this payment. 0 when the bill is settled. */
+  balance?: number;
+  /** Utility only: the full bill, since `amount` is just what this payment covered. */
+  billAmount?: number;
+  /** Utility only, on mark unpaid: payments voided, so the page can take them off Total collection. */
+  voided?: number;
 }
 
 function round2(value: number): number {
@@ -227,31 +234,85 @@ export async function markApartmentRentPaid(params: {
   const result: MarkPaidResult = created;
 
   invalidateDashboardCache();
-  logActivitySafe({
+  const room = await describeRoom(roomId);
+  logApartmentActivity({
     actorUserId: params.actorUserId || null,
-    actorRole: 'admin',
     actionType: 'payment.recorded',
     category: 'payments',
     entityType: 'payment',
     entityId: result.paymentId || '',
-    entityLabel: `₱${result.amount.toLocaleString()} (rent)`,
+    label: `${room ? `${room.label} · ` : ''}₱${result.amount.toLocaleString()} (rent)`,
+    startDate,
+    endDate,
+    roomId,
+    buildingId: room?.buildingId,
+    summary: `Rent ₱${result.amount.toLocaleString()} marked paid${result.orNumber ? `, OR ${result.orNumber}` : ''}`,
     afterData: paymentRow as unknown as Record<string, unknown>,
-    link: '/admin/reports/apartment-records',
-    metadata: {
-      link: '/admin/reports/apartment-records',
-      tenantId,
-      source: 'apartment-records-mark-paid',
-    },
+    notify: true,
+    extra: { tenantId, kind: 'rent', unitLabel: room?.label, via: 'mark-paid' },
   });
 
   return result;
 }
 
+/** Marks payments made from this page, so Mark unpaid never voids a receipt entered elsewhere. */
+const PAGE_PAYMENT_TAG = '[apartment-records]';
+
+/** Notes on a utility payment say which bill it settles ("electric bill — Unit 4 [ledger:…]"). */
+function utilityNotesFilter(kind: 'electric' | 'water'): string {
+  return kind === 'electric'
+    ? `p.notes ILIKE '%electric%'`
+    : `p.notes ILIKE '%water%' AND p.notes NOT ILIKE '%electric%'`;
+}
+
+/** Completed utility payments for one unit's electric or water bill in the cycle. */
+async function utilityPaymentsFor(params: {
+  roomId: string;
+  kind: 'electric' | 'water';
+  startDate: string;
+  endDate: string;
+}): Promise<Array<{ id: string; amount: number; fromPage: boolean }>> {
+  const result = await pool.query<{ id: string; amount: unknown; notes: string | null }>(
+    `
+    SELECT p.id, p.amount, p.notes
+    FROM payments p
+    LEFT JOIN LATERAL (
+      SELECT ptra.room_id
+      FROM tenant_room_assignments ptra
+      WHERE ptra.tenant_id = p.tenant_id
+      ORDER BY CASE WHEN ptra.assignment_status = 'active' THEN 0 ELSE 1 END, ptra.start_date DESC
+      LIMIT 1
+    ) tra ON p.room_id IS NULL
+    WHERE COALESCE(p.room_id, tra.room_id) = $1
+      AND LOWER(COALESCE(p.payment_type, '')) = 'utility'
+      AND LOWER(COALESCE(p.payment_status, '')) IN ('paid', 'completed')
+      AND p.payment_date BETWEEN $2::date AND $3::date
+      AND (${utilityNotesFilter(params.kind)})
+    ORDER BY p.payment_date DESC, p.created_at DESC
+    `,
+    [params.roomId, params.startDate, params.endDate]
+  );
+  return result.rows.map((row) => ({
+    id: String(row.id),
+    amount: round2(Number(row.amount)),
+    fromPage: String(row.notes || '').includes(PAGE_PAYMENT_TAG),
+  }));
+}
+
+/**
+ * Settle an electric or water bill with a real payment, the same as rent: a cash payment with an OR
+ * number, so Total collection and the Payments page agree with the ✓ on the row. `amount` records a
+ * part payment; the bill turns paid only once payments cover it. A unit with no tenant (the owner
+ * pays) has nobody to take cash from, so its bill is just flipped, as before.
+ */
 export async function markApartmentUtilityPaid(params: {
   roomId: string;
   kind: 'electric' | 'water';
   startDate: string;
   endDate: string;
+  /** Part payment. Defaults to the whole balance. */
+  amount?: number | null;
+  actorUserId?: string | null;
 }): Promise<MarkPaidResult> {
   const { roomId, kind, startDate, endDate } = params;
   const types = kind === 'electric' ? ['electric', 'electricity'] : ['water'];
@@ -278,26 +339,158 @@ export async function markApartmentUtilityPaid(params: {
       'no_bill'
     );
   }
-  const amount = round2(Number(bill.amount));
-  if (!Number.isFinite(amount) || amount <= 0) {
+  const billAmount = round2(Number(bill.amount));
+  if (!Number.isFinite(billAmount) || billAmount <= 0) {
     throw new MarkPaidError(`The ${kind} bill has no amount to pay.`, 'invalid_amount');
   }
 
-  const paidDate = paidDateWithin(startDate, endDate);
-  const base = { kind, roomId, amount, paidDate } as const;
-  if (String(bill.bill_status || '').toLowerCase() === 'paid') {
-    return { ...base, alreadyPaid: true };
+  const requested =
+    params.amount == null || params.amount === 0 ? null : round2(Number(params.amount));
+  if (requested != null && (!Number.isFinite(requested) || requested <= 0)) {
+    throw new MarkPaidError('Enter an amount greater than zero.', 'invalid_amount');
   }
 
-  // Same writer as Edit bulk, so the hidden Expenses card and cache stay in step.
-  await bulkUpsertApartmentUtilities({
+  const paidDate = paidDateWithin(startDate, endDate);
+  const billPaid = String(bill.bill_status || '').toLowerCase() === 'paid';
+  if (billPaid && requested == null) {
+    return { kind, roomId, amount: billAmount, paidDate, billAmount, balance: 0, alreadyPaid: true };
+  }
+
+  const tenantRes = await pool.query<{ assignment_id: string; tenant_id: string }>(
+    `
+    SELECT tra.id AS assignment_id, tra.tenant_id
+    FROM tenant_room_assignments tra
+    WHERE tra.room_id = $1 AND tra.assignment_status = 'active'
+    ORDER BY tra.start_date DESC
+    LIMIT 1
+    `,
+    [roomId]
+  );
+  const tenant = tenantRes.rows[0];
+
+  const room = await describeRoom(roomId);
+  const kindLabel = kind === 'electric' ? 'Electric' : 'Water';
+  const unitPrefix = room ? `${room.label} · ` : '';
+
+  // Nobody to take cash from: keep the old behaviour and flip the bill.
+  if (!tenant?.tenant_id) {
+    await bulkUpsertApartmentUtilities({
+      startDate,
+      endDate,
+      billStatus: 'paid',
+      updates: [kind === 'electric' ? { roomId, electric: billAmount } : { roomId, water: billAmount }],
+    });
+    logApartmentActivity({
+      actorUserId: params.actorUserId || null,
+      actionType: 'apartment.utility_marked_paid',
+      category: 'utilities',
+      entityType: 'room',
+      entityId: roomId,
+      label: `${unitPrefix}${kindLabel} ₱${billAmount.toLocaleString()}`,
+      startDate,
+      endDate,
+      roomId,
+      buildingId: room?.buildingId,
+      summary: `${kindLabel} bill ₱${billAmount.toLocaleString()} marked paid (no tenant, no payment recorded)`,
+      extra: { kind, amount: billAmount, unitLabel: room?.label, via: 'mark-paid' },
+    });
+    return { kind, roomId, amount: billAmount, paidDate, billAmount, balance: 0 };
+  }
+
+  const tenantId = String(tenant.tenant_id);
+  const flipToPaid = () =>
+    bulkUpsertApartmentUtilities({
+      startDate,
+      endDate,
+      billStatus: 'paid',
+      updates: [kind === 'electric' ? { roomId, electric: billAmount } : { roomId, water: billAmount }],
+    });
+
+  const client = await pool.connect();
+  let payment: Awaited<ReturnType<typeof createPayment>> | null = null;
+  let payNow = 0;
+  let balanceAfter = 0;
+  try {
+    await client.query('BEGIN');
+    await lockTenantMoney(client, tenantId);
+
+    const earlier = await utilityPaymentsFor({ roomId, kind, startDate, endDate });
+    const paidSoFar = round2(earlier.reduce((sum, row) => sum + row.amount, 0));
+    const balance = round2(billAmount - paidSoFar);
+
+    if (balance > 0.009) {
+      if (requested != null && requested > balance + 0.009) {
+        throw new MarkPaidError(
+          `Only ${balance.toLocaleString()} is still owed on this ${kind} bill.`,
+          'invalid_amount'
+        );
+      }
+      payNow = round2(Math.min(requested ?? balance, balance));
+      balanceAfter = round2(balance - payNow);
+
+      const paidAt = new Date(`${paidDate}T00:00:00Z`);
+      payment = await createPayment(
+        {
+          tenantId,
+          roomAssignmentId: String(tenant.assignment_id),
+          amount: payNow,
+          paymentType: 'utility',
+          paymentMethod: 'cash',
+          paymentStatus: 'completed',
+          paymentDate: paidAt,
+          dueDate: paidAt,
+          notes: `${kindLabel} bill — ${room?.label || 'Unit'}${balanceAfter > 0.009 ? ' (part payment)' : ''} ${PAGE_PAYMENT_TAG}`,
+        },
+        client
+      );
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  // Payments already cover the bill: only the status was behind.
+  if (!payment) {
+    await flipToPaid();
+    return { kind, roomId, amount: billAmount, paidDate, billAmount, balance: 0, alreadyPaid: true };
+  }
+
+  if (balanceAfter <= 0.009) await flipToPaid();
+  else invalidateDashboardCache();
+
+  logApartmentActivity({
+    actorUserId: params.actorUserId || null,
+    actionType: 'apartment.utility_marked_paid',
+    category: 'utilities',
+    entityType: 'payment',
+    entityId: String(payment.id),
+    label: `${unitPrefix}${kindLabel} ₱${payNow.toLocaleString()}`,
     startDate,
     endDate,
-    billStatus: 'paid',
-    updates: [kind === 'electric' ? { roomId, electric: amount } : { roomId, water: amount }],
+    roomId,
+    buildingId: room?.buildingId,
+    summary:
+      balanceAfter > 0.009
+        ? `${kindLabel} part payment ₱${payNow.toLocaleString()} of ₱${billAmount.toLocaleString()}, ₱${balanceAfter.toLocaleString()} still owed${payment.orNumber ? `, OR ${payment.orNumber}` : ''}`
+        : `${kindLabel} bill ₱${billAmount.toLocaleString()} paid${payment.orNumber ? `, OR ${payment.orNumber}` : ''}`,
+    afterData: payment as unknown as Record<string, unknown>,
+    notify: true,
+    extra: { kind, amount: payNow, billAmount, balance: balanceAfter, unitLabel: room?.label, via: 'mark-paid' },
   });
 
-  return { ...base };
+  return {
+    kind,
+    roomId,
+    amount: payNow,
+    paidDate,
+    paymentId: String(payment.id),
+    orNumber: payment.orNumber,
+    billAmount,
+    balance: balanceAfter,
+  };
 }
 
 async function logMarkedUnpaid(params: {
@@ -306,24 +499,26 @@ async function logMarkedUnpaid(params: {
   kind: MarkPaidKind;
   amount: number;
   paymentId?: string;
+  startDate: string;
+  endDate: string;
 }): Promise<void> {
   const label = params.kind === 'rent' ? 'Rent' : params.kind === 'electric' ? 'Electric' : 'Water';
-  logActivitySafe({
+  const room = await describeRoom(params.roomId);
+  logApartmentActivity({
     actorUserId: params.actorUserId || null,
-    actorRole: 'admin',
     actionType: 'payment.marked_unpaid',
     category: 'payments',
     entityType: params.paymentId ? 'payment' : 'room',
     entityId: params.paymentId || params.roomId,
-    entityLabel: `${label} marked unpaid`,
-    link: '/admin/reports/apartment-records',
-    metadata: {
-      link: '/admin/reports/apartment-records',
-      source: 'apartment-records-mark-unpaid',
-      roomId: params.roomId,
-      kind: params.kind,
-      amount: params.amount,
-    },
+    label: `${room ? `${room.label} · ` : ''}${label}`,
+    startDate: params.startDate,
+    endDate: params.endDate,
+    roomId: params.roomId,
+    buildingId: room?.buildingId,
+    summary: `${label} ₱${params.amount.toLocaleString()} marked unpaid${
+      params.kind === 'rent' ? ' and the payment voided' : ''
+    }`,
+    extra: { kind: params.kind, amount: params.amount, unitLabel: room?.label, via: 'mark-unpaid' },
   });
 }
 
@@ -373,6 +568,8 @@ export async function markApartmentRentUnpaid(params: {
     kind: 'rent',
     amount,
     paymentId,
+    startDate,
+    endDate,
   });
 
   return {
@@ -384,7 +581,10 @@ export async function markApartmentRentUnpaid(params: {
   };
 }
 
-/** Flip an electric or water bill back to unpaid. The amount stays on the row. */
+/**
+ * Undo Mark paid for electric or water: void the utility payments for that bill in the cycle, as
+ * rent does, then put the bill back to pending. The amount stays on the row.
+ */
 export async function markApartmentUtilityUnpaid(params: {
   roomId: string;
   kind: 'electric' | 'water';
@@ -417,22 +617,49 @@ export async function markApartmentUtilityUnpaid(params: {
     );
   }
   const amount = round2(Number(bill.amount));
-  if (String(bill.bill_status || '').toLowerCase() !== 'paid') {
+  const allPayments = await utilityPaymentsFor({ roomId, kind, startDate, endDate });
+  const payments = allPayments.filter((row) => row.fromPage);
+  const elsewhere = round2(allPayments.filter((row) => !row.fromPage).reduce((sum, row) => sum + row.amount, 0));
+  const billPaid = String(bill.bill_status || '').toLowerCase() === 'paid';
+  if (!billPaid && allPayments.length === 0) {
     throw new MarkPaidError(`The ${kind} bill is already unpaid.`, 'already_unpaid');
   }
+  // A receipt entered on Payments or imported from the ledger is a record of its own. Flipping the
+  // bill back would leave that money counted, so it has to be voided where it was recorded.
+  if (elsewhere + 0.01 >= amount && payments.length === 0) {
+    throw new MarkPaidError(
+      `This ${kind} bill was paid by a receipt recorded under Payments. Void that receipt there to mark it unpaid.`,
+      'recorded_payment'
+    );
+  }
 
-  await bulkUpsertApartmentUtilities({
-    startDate,
-    endDate,
-    billStatus: 'pending',
-    updates: [kind === 'electric' ? { roomId, electric: amount } : { roomId, water: amount }],
-  });
+  let voided = 0;
+  let lastPaymentId: string | undefined;
+  for (const payment of payments) {
+    await deletePayment(payment.id);
+    voided = round2(voided + payment.amount);
+    lastPaymentId = payment.id;
+  }
+
+  if (billPaid) {
+    await bulkUpsertApartmentUtilities({
+      startDate,
+      endDate,
+      billStatus: 'pending',
+      updates: [kind === 'electric' ? { roomId, electric: amount } : { roomId, water: amount }],
+    });
+  } else {
+    invalidateDashboardCache();
+  }
 
   await logMarkedUnpaid({
     actorUserId: params.actorUserId,
     roomId,
     kind,
     amount,
+    paymentId: lastPaymentId,
+    startDate,
+    endDate,
   });
 
   return {
@@ -440,5 +667,8 @@ export async function markApartmentUtilityUnpaid(params: {
     roomId,
     amount,
     paidDate: paidDateWithin(startDate, endDate),
+    billAmount: amount,
+    balance: amount,
+    ...(voided > 0 ? { paymentId: lastPaymentId, voided } : {}),
   };
 }

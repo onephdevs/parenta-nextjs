@@ -16,7 +16,13 @@ vi.mock('@/lib/db', () => ({
 }));
 
 const createPayment = vi.fn();
-vi.mock('@/lib/api/payments', () => ({ createPayment }));
+const deletePayment = vi.fn();
+vi.mock('@/lib/api/payments', () => ({ createPayment, deletePayment }));
+
+vi.mock('@/lib/services/apartment-records-history', () => ({
+  describeRoom: vi.fn(async () => ({ label: 'Unit 1', buildingId: 'b1', unit: '1' })),
+  logApartmentActivity: vi.fn(),
+}));
 
 const allocatePaymentToInvoices = vi.fn();
 vi.mock('@/lib/services/payment-allocator', () => ({ allocatePaymentToInvoices }));
@@ -27,7 +33,7 @@ vi.mock('@/lib/db/tenant-money-lock', () => ({ lockTenantMoney: vi.fn() }));
 const bulkUpsertApartmentUtilities = vi.fn();
 vi.mock('@/lib/services/apartment-records-service', () => ({ bulkUpsertApartmentUtilities }));
 
-const { markApartmentRentPaid, markApartmentUtilityPaid, MarkPaidError } = await import(
+const { markApartmentRentPaid, markApartmentUtilityPaid, markApartmentUtilityUnpaid, MarkPaidError } = await import(
   '@/lib/services/apartment-records-mark-paid'
 );
 
@@ -124,44 +130,140 @@ describe('markApartmentRentPaid', () => {
   });
 });
 
+/** Route pool.query by what it is asking for, so the order of calls does not matter. */
+function utilityPool(opts: {
+  bill?: { amount: string; bill_status: string } | null;
+  tenant?: boolean;
+  payments?: Array<{ id: string; amount: string; notes: string }>;
+}) {
+  mockPool.query.mockImplementation(async (sql: string) => {
+    if (/FROM payments p/.test(sql)) return { rows: opts.payments ?? [] };
+    if (/FROM utility_bills/.test(sql)) return { rows: opts.bill ? [opts.bill] : [] };
+    if (/FROM tenant_room_assignments tra/.test(sql)) {
+      return { rows: opts.tenant === false ? [] : [{ assignment_id: 'a1', tenant_id: 't1' }] };
+    }
+    return { rows: [] };
+  });
+}
+
 describe('markApartmentUtilityPaid', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockPool.connect.mockResolvedValue(mockClient);
+    queueClient();
+    createPayment.mockResolvedValue({ id: 'pay-u1', orNumber: 'OR-1' });
   });
 
-  it('flips an existing electric bill to paid with its current amount', async () => {
-    mockPool.query.mockResolvedValueOnce({ rows: [{ amount: '1250.50', bill_status: 'pending' }] });
+  it('records a cash utility payment for the open balance and marks the bill paid', async () => {
+    utilityPool({ bill: { amount: '1250.50', bill_status: 'pending' } });
     const result = await markApartmentUtilityPaid({
       roomId: ROOM,
       kind: 'electric',
       startDate: START,
       endDate: END,
     });
+    expect(createPayment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: 't1',
+        amount: 1250.5,
+        paymentType: 'utility',
+        paymentMethod: 'cash',
+        notes: expect.stringContaining('[apartment-records]'),
+      }),
+      mockClient
+    );
     expect(bulkUpsertApartmentUtilities).toHaveBeenCalledWith({
       startDate: START,
       endDate: END,
       billStatus: 'paid',
       updates: [{ roomId: ROOM, electric: 1250.5 }],
     });
-    expect(result).toMatchObject({ kind: 'electric', amount: 1250.5 });
+    expect(result).toMatchObject({ kind: 'electric', amount: 1250.5, balance: 0, paymentId: 'pay-u1' });
+  });
+
+  it('takes a part payment and leaves the bill open with the balance owed', async () => {
+    utilityPool({
+      bill: { amount: '2590', bill_status: 'pending' },
+      payments: [{ id: 'old', amount: '835', notes: 'electricity bill [ledger:x]' }],
+    });
+    const result = await markApartmentUtilityPaid({
+      roomId: ROOM,
+      kind: 'electric',
+      startDate: START,
+      endDate: END,
+      amount: 500,
+    });
+    expect(createPayment).toHaveBeenCalledWith(expect.objectContaining({ amount: 500 }), mockClient);
+    expect(bulkUpsertApartmentUtilities).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ amount: 500, balance: 1255, billAmount: 2590 });
+  });
+
+  it('refuses more than is still owed', async () => {
+    utilityPool({
+      bill: { amount: '2590', bill_status: 'pending' },
+      payments: [{ id: 'old', amount: '835', notes: 'electricity bill [ledger:x]' }],
+    });
+    await expect(
+      markApartmentUtilityPaid({ roomId: ROOM, kind: 'electric', startDate: START, endDate: END, amount: 1800 })
+    ).rejects.toMatchObject({ code: 'invalid_amount' });
+    expect(createPayment).not.toHaveBeenCalled();
+  });
+
+  it('only fixes the status when payments already cover the bill', async () => {
+    utilityPool({
+      bill: { amount: '144', bill_status: 'pending' },
+      payments: [{ id: 'old', amount: '144', notes: 'electricity bill [ledger:x]' }],
+    });
+    const result = await markApartmentUtilityPaid({ roomId: ROOM, kind: 'electric', startDate: START, endDate: END });
+    expect(createPayment).not.toHaveBeenCalled();
+    expect(bulkUpsertApartmentUtilities).toHaveBeenCalled();
+    expect(result).toMatchObject({ alreadyPaid: true, balance: 0 });
   });
 
   it('does nothing when the water bill is already paid', async () => {
-    mockPool.query.mockResolvedValueOnce({ rows: [{ amount: '300', bill_status: 'paid' }] });
-    const result = await markApartmentUtilityPaid({
-      roomId: ROOM,
-      kind: 'water',
-      startDate: START,
-      endDate: END,
-    });
+    utilityPool({ bill: { amount: '300', bill_status: 'paid' } });
+    const result = await markApartmentUtilityPaid({ roomId: ROOM, kind: 'water', startDate: START, endDate: END });
     expect(bulkUpsertApartmentUtilities).not.toHaveBeenCalled();
+    expect(createPayment).not.toHaveBeenCalled();
     expect(result.alreadyPaid).toBe(true);
   });
 
   it('says so when there is no bill to mark', async () => {
-    mockPool.query.mockResolvedValueOnce({ rows: [] });
+    utilityPool({ bill: null });
     await expect(
       markApartmentUtilityPaid({ roomId: ROOM, kind: 'water', startDate: START, endDate: END })
     ).rejects.toMatchObject({ code: 'no_bill' });
+  });
+});
+
+describe('markApartmentUtilityUnpaid', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPool.connect.mockResolvedValue(mockClient);
+  });
+
+  it('voids payments made from this page and reopens the bill', async () => {
+    utilityPool({
+      bill: { amount: '2590', bill_status: 'paid' },
+      payments: [
+        { id: 'old', amount: '835', notes: 'electricity bill [ledger:x]' },
+        { id: 'mine', amount: '1755', notes: 'Electric bill — Unit 1 [apartment-records]' },
+      ],
+    });
+    const result = await markApartmentUtilityUnpaid({ roomId: ROOM, kind: 'electric', startDate: START, endDate: END });
+    expect(deletePayment).toHaveBeenCalledTimes(1);
+    expect(deletePayment).toHaveBeenCalledWith('mine');
+    expect(result.voided).toBe(1755);
+  });
+
+  it('will not void a receipt recorded elsewhere', async () => {
+    utilityPool({
+      bill: { amount: '144', bill_status: 'paid' },
+      payments: [{ id: 'old', amount: '144', notes: 'electricity bill [ledger:x]' }],
+    });
+    await expect(
+      markApartmentUtilityUnpaid({ roomId: ROOM, kind: 'electric', startDate: START, endDate: END })
+    ).rejects.toMatchObject({ code: 'recorded_payment' });
+    expect(deletePayment).not.toHaveBeenCalled();
   });
 });

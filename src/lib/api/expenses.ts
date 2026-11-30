@@ -234,9 +234,9 @@ export async function createExpense(expenseData: Partial<Expense>): Promise<Expe
         WITH inserted AS (
           INSERT INTO expenses (
             building_id, room_id, category, amount, description,
-            vendor_name, expense_date, receipt_url, notes, parenta_txn_id
+            vendor_name, expense_date, receipt_url, notes, parenta_txn_id, is_recurring
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
           RETURNING *
         )
         SELECT
@@ -260,15 +260,16 @@ export async function createExpense(expenseData: Partial<Expense>): Promise<Expe
         expenseData.receiptUrl || null,
         expenseData.notes || null,
         parentaTxnId,
+        expenseData.isRecurring === true,
       ];
     } else {
       query = `
         WITH inserted AS (
           INSERT INTO expenses (
             building_id, category, amount, description,
-            vendor_name, expense_date, receipt_url, notes, parenta_txn_id
+            vendor_name, expense_date, receipt_url, notes, parenta_txn_id, is_recurring
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
           RETURNING *
         )
         SELECT
@@ -289,6 +290,7 @@ export async function createExpense(expenseData: Partial<Expense>): Promise<Expe
         expenseData.receiptUrl || null,
         expenseData.notes || null,
         parentaTxnId,
+        expenseData.isRecurring === true,
       ];
     }
     

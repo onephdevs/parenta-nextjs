@@ -42,6 +42,13 @@ export interface ApartmentLedgerLine {
   electric: number | null;
   water: number | null;
   unpaid: boolean;
+  /**
+   * Rent settled by applying the tenant's security deposit, with no cash taken. It shows as paid
+   * on the unit but is not part of Total collection, as on the office sheet ("used all deposit").
+   */
+  fromDeposit?: boolean;
+  /** Electric or water part-paid: what is still owed. `amountPaid` holds what was received. */
+  balance?: number;
 }
 
 export interface ApartmentUnitBlock {
@@ -61,6 +68,8 @@ export interface ApartmentUnitBlock {
   monthlyRate: number;
   dueDate: string | null;
   lines: ApartmentLedgerLine[];
+  /** The tenant moved out during this cycle. `refund` is the deposit handed back, when recorded. */
+  movedOut?: { date: string | null; refund: number | null };
 }
 
 export interface ApartmentExpenseItem {
@@ -74,6 +83,8 @@ export interface ApartmentExpenseItem {
   buildingName: string | null;
   /** Room/unit number when the expense was entered against one unit */
   unit: string | null;
+  /** Monthly = repeats every cycle (cleaning, salary, utility bills). Other = one-off. */
+  group: 'monthly' | 'other';
   /**
    * `expense` rows can be edited and deleted. Other rows are read-only and listed for totals only:
    * `utility_bill` is an unmetered building bill; `unit_utility` is the electric or water total of
@@ -127,6 +138,27 @@ export interface ApartmentRecordsSummary {
   totalUnits: number;
 }
 
+/**
+ * Cash collected in earlier cycles, counted from the first payment the system holds. The sheet's
+ * hand-typed "Previous total collection" has no source here, so each earlier cycle is listed and
+ * can be opened to check the figure.
+ */
+export interface ApartmentRunningTotals {
+  since: { monthKey: string; periodLabel: string } | null;
+  previous: number;
+  previousByBuilding: Record<string, number>;
+  /** Imported opening balances counted in `previous`, with the date each stands as of. */
+  openings: Array<{
+    buildingId: string;
+    buildingName: string;
+    amount: number;
+    asOfDate: string;
+    source: 'sheet' | 'manual';
+    sourceLabel: string | null;
+  }>;
+  cycles: Array<{ monthKey: string; periodLabel: string; cash: number }>;
+}
+
 export interface ApartmentRecordsData {
   startDate: string;
   endDate: string;
@@ -139,6 +171,7 @@ export interface ApartmentRecordsData {
   buildingId: string | null;
   buildings: ApartmentBuilding[];
   summary: ApartmentRecordsSummary;
+  runningTotals: ApartmentRunningTotals;
   expenses: ApartmentExpenseItem[];
   sheets: ApartmentBuildingSheet[];
 }

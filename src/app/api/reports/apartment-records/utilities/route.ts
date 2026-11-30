@@ -4,6 +4,7 @@ import {
   bulkUpsertApartmentUtilities,
   type ApartmentUtilityUpdate,
 } from '@/lib/services/apartment-records-service';
+import { logUtilitiesChange } from '@/lib/services/apartment-records-history';
 
 export const dynamic = 'force-dynamic';
 
@@ -49,7 +50,7 @@ function parseUpdates(body: {
 
 export async function POST(request: NextRequest) {
   try {
-    const { error } = await requireAdmin();
+    const { session, error } = await requireAdmin();
     if (error) return error;
 
     const body = await request.json();
@@ -82,6 +83,14 @@ export async function POST(request: NextRequest) {
       endDate,
       billStatus,
       updates,
+    });
+
+    await logUtilitiesChange({
+      actorUserId: session?.user?.id || null,
+      startDate,
+      endDate,
+      updates,
+      billStatus,
     });
 
     return NextResponse.json({

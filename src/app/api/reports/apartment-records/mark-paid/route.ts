@@ -14,7 +14,8 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * POST /api/reports/apartment-records/mark-paid
- * Body: { roomId, kind: 'rent' | 'electric' | 'water', startDate, endDate }
+ * Body: { roomId, kind: 'rent' | 'electric' | 'water', startDate, endDate, amount? }
+ * `amount` records a part payment on an electric or water bill. Rent is always settled in full.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -26,6 +27,8 @@ export async function POST(request: NextRequest) {
     const kind = body.kind;
     const startDate = typeof body.startDate === 'string' ? body.startDate : '';
     const endDate = typeof body.endDate === 'string' ? body.endDate : '';
+    const partAmount =
+      body.amount == null || body.amount === '' ? null : Number(body.amount);
 
     if (!UUID_RE.test(roomId)) {
       return NextResponse.json({ success: false, error: 'A valid unit is required' }, { status: 400 });
@@ -43,6 +46,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (partAmount != null && (!Number.isFinite(partAmount) || partAmount <= 0 || partAmount > 10_000_000)) {
+      return NextResponse.json(
+        { success: false, error: 'Enter an amount greater than zero' },
+        { status: 400 }
+      );
+    }
+    if (partAmount != null && kind === 'rent') {
+      return NextResponse.json(
+        { success: false, error: 'Rent is settled in full. Use Payment for a partial amount.' },
+        { status: 400 }
+      );
+    }
+
     const result =
       kind === 'rent'
         ? await markApartmentRentPaid({
@@ -51,13 +67,24 @@ export async function POST(request: NextRequest) {
             endDate,
             actorUserId: session?.user?.id || null,
           })
-        : await markApartmentUtilityPaid({ roomId, kind, startDate, endDate });
+        : await markApartmentUtilityPaid({
+            roomId,
+            kind,
+            startDate,
+            endDate,
+            amount: partAmount,
+            actorUserId: session?.user?.id || null,
+          });
 
     const label = kind === 'rent' ? 'Rent' : kind === 'electric' ? 'Electric' : 'Water';
     return NextResponse.json({
       success: true,
       data: result,
-      message: result.alreadyPaid ? `${label} was already paid` : `${label} marked paid`,
+      message: result.alreadyPaid
+        ? `${label} was already paid`
+        : result.balance && result.balance > 0
+          ? `${label} part payment recorded`
+          : `${label} marked paid`,
     });
   } catch (err) {
     if (err instanceof MarkPaidError) {

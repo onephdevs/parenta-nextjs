@@ -118,6 +118,14 @@ const ACTION_TITLES: Record<string, string> = {
   'payment.refunded': 'Payment refunded',
   'payment.deleted': 'Payment deleted',
   'payment.marked_unpaid': 'Marked unpaid',
+  'apartment.note_saved': 'Unit note saved',
+  'apartment.note_cleared': 'Unit note cleared',
+  'apartment.utilities_saved': 'Utilities saved',
+  'apartment.utility_marked_paid': 'Utility marked paid',
+  'apartment.utilities_imported': 'Utilities imported',
+  'apartment.period_opened': 'Billing period opened',
+  'apartment.opening_balance_set': 'Opening balance set',
+  'apartment.opening_balance_removed': 'Opening balance removed',
   'payment.allocated': 'Payment allocated',
   'payment.claim_submitted': 'Payment claim submitted',
   'payment.reminder_sent': 'Payment reminder',
@@ -320,6 +328,22 @@ export function formatActivityDescription(params: {
       return `${actor} recorded payment${quoted ? `: ${label}` : ''}`;
     case 'payment.marked_unpaid':
       return `${actor} marked ${label || 'a ledger line'} unpaid`;
+    case 'apartment.note_saved':
+      return `${actor} saved a note on ${label || 'a unit'}`;
+    case 'apartment.note_cleared':
+      return `${actor} cleared the note on ${label || 'a unit'}`;
+    case 'apartment.utilities_saved':
+      return `${actor} saved utilities for ${label || 'units'}`;
+    case 'apartment.utility_marked_paid':
+      return `${actor} marked ${label || 'a utility bill'} paid`;
+    case 'apartment.utilities_imported':
+      return `${actor} imported utilities for ${label || 'units'}`;
+    case 'apartment.period_opened':
+      return `${actor} opened ${label || 'a billing period'}`;
+    case 'apartment.opening_balance_set':
+      return `${actor} set the opening balance for ${label || 'an apartment'}`;
+    case 'apartment.opening_balance_removed':
+      return `${actor} removed the opening balance for ${label || 'an apartment'}`;
     case 'payment.claim_submitted':
       return `${actor} submitted payment for verification${quoted ? `: ${label}` : ''}`;
     case 'payment.reminder_sent': {

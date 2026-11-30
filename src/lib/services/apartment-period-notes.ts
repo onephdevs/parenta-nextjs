@@ -33,6 +33,21 @@ export async function listApartmentPeriodNotes(
   return notes;
 }
 
+/** The saved note for one unit in one cycle, or null when there is none. */
+export async function readApartmentPeriodNote(
+  roomId: string,
+  startDate: string,
+  endDate: string
+): Promise<string | null> {
+  const result = await pool.query(
+    `SELECT body FROM apartment_period_notes
+     WHERE room_id = $1::uuid AND period_start = $2::date AND period_end = $3::date`,
+    [roomId, startDate, endDate]
+  );
+  const body = String(result.rows[0]?.body || '').trim();
+  return body || null;
+}
+
 /** Save or clear the note for one unit in one billing cycle. Returns the saved text, or null when cleared. */
 export async function saveApartmentPeriodNote(input: {
   roomId: string;

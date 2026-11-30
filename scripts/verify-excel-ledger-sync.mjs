@@ -496,6 +496,29 @@ try {
     );
   }
 
+  // An unpaid bill must not be backed by a payment, or Total collection counts cash nobody paid.
+  for (const expected of UNPAID_UTILS) {
+    const stray = await client.query(
+      `SELECT p.amount::float AS amount
+       FROM payments p
+       JOIN rooms r ON r.id = COALESCE(p.room_id, (
+         SELECT tra.room_id FROM tenant_room_assignments tra
+         WHERE tra.tenant_id = p.tenant_id ORDER BY tra.start_date DESC LIMIT 1))
+       WHERE r.room_number = $1
+         AND p.payment_type = 'utility'
+         AND p.payment_status IN ('paid', 'completed', 'confirmed')
+         AND p.payment_date BETWEEN $2::date AND $3::date
+         AND p.notes ILIKE $4
+         AND p.notes ILIKE '%[ledger:%'
+         AND p.notes ILIKE 'UNPAID%'`,
+      [expected.room, PERIOD_START, PERIOD_END, `%${expected.type === 'electricity' ? 'electric' : 'water'}%`]
+    );
+    check(
+      stray.rows.length === 0,
+      `Unpaid util ${expected.room} ${expected.type} has ${stray.rows.length} paid UNPAID-tagged payment(s) vs 0`
+    );
+  }
+
   const extraInv = await client.query(
     `SELECT COUNT(*)::int n FROM invoices
      WHERE invoice_status IS DISTINCT FROM 'cancelled'

@@ -14,6 +14,7 @@ import {
   invalidateDashboardCache,
 } from '@/lib/cache/memory-cache';
 import { formatReportCategoryLabel } from '@/lib/constants/bills-expenses';
+import { buildingHasUtilityBill, expenseGroupFor } from '@/lib/apartment-expense-rules';
 import { runInBackground } from '@/lib/server/background';
 import {
   expenseLiveSql,
@@ -26,6 +27,7 @@ import {
 } from '@/lib/services/portfolio-ledger-service';
 import { initialInvoiceStatusForIssueDate } from '@/lib/services/invoice-issue-timing';
 import { listApartmentPeriodNotes } from '@/lib/services/apartment-period-notes';
+import { getCollectionBefore } from '@/lib/services/collection-history';
 import type {
   ApartmentBuilding,
   ApartmentBuildingSheet,
@@ -163,6 +165,10 @@ function unitLabel(roomNumber: string): string {
 function isPaidStatus(status: unknown): boolean {
   const s = String(status || '').toLowerCase();
   return s === 'paid' || s === 'completed' || s === 'confirmed';
+}
+
+function round2(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
 function notesOf(value: unknown): string {
@@ -310,6 +316,10 @@ function buildUnit(params: {
   startDate: string;
   endDate: string;
   note: ApartmentUnitBlock['note'];
+  /** Deposit applied to rent in the cycle, when the tenant paid no cash for it. */
+  depositApplied?: { amount: number; appliedOn: unknown } | null;
+  /** Deposit handed back to a tenant who moved out in the cycle. */
+  refund?: number | null;
 }): ApartmentUnitBlock {
   const { room, payments, electric, water, startDate, endDate, note } = params;
   const assignment = String(room.assignment_status || '').toLowerCase();
@@ -369,13 +379,47 @@ function buildUnit(params: {
   const utilityPays = payments.filter((p) => String(p.payment_type).toLowerCase() === 'utility');
   const electricPay = utilityPays.find((p) => classifyUtilityPayment(p, electricAmount, waterAmount) === 'electric');
   const waterPay = utilityPays.find((p) => classifyUtilityPayment(p, electricAmount, waterAmount) === 'water');
-  const electricPaid = Boolean(electric && isPaidStatus(electric.bill_status));
-  const waterPaid = Boolean(water && isPaidStatus(water.bill_status));
+  // Money is the record: a bill whose payments cover it is paid even if its status is behind, and
+  // payments short of the bill show as a part payment with the balance still owed.
+  const utilityPaidSum = (kind: 'electric' | 'water') =>
+    round2(
+      utilityPays
+        .filter((p) => isPaidStatus(p.payment_status))
+        .filter((p) => {
+          const notes = notesOf(p.notes);
+          return kind === 'electric' ? /electric/.test(notes) : /water/.test(notes) && !/electric/.test(notes);
+        })
+        .reduce((sum, p) => sum + num(p.amount), 0)
+    );
+  const electricPaidSum = utilityPaidSum('electric');
+  const waterPaidSum = utilityPaidSum('water');
+  const electricPaid = Boolean(
+    electric &&
+      (isPaidStatus(electric.bill_status) ||
+        (electricAmount != null && electricAmount > 0 && electricPaidSum + 0.01 >= electricAmount))
+  );
+  const waterPaid = Boolean(
+    water &&
+      (isPaidStatus(water.bill_status) ||
+        (waterAmount != null && waterAmount > 0 && waterPaidSum + 0.01 >= waterAmount))
+  );
+  const electricPart = electricAmount != null && !electricPaid && electricPaidSum > 0.009;
+  const waterPart = waterAmount != null && !waterPaid && waterPaidSum > 0.009;
+
+  // Rent covered from the deposit: no cash, so it stays out of collection, but it is not unpaid.
+  const depositRent =
+    !vacant && !isNewTenant && rentPaid <= 0 && advancePaid <= 0 && params.depositApplied
+      ? params.depositApplied
+      : null;
+  const depositRentAmount = depositRent ? depositRent.amount : 0;
 
   let payStatus: ApartmentPayStatus;
   if (vacant) payStatus = 'vacant';
   else if (isNewTenant) payStatus = 'newTenant';
-  else if (rentPaid <= 0 && advancePaid <= 0) payStatus = 'unpaid';
+  else if (depositRentAmount > 0) {
+    payStatus =
+      monthlyRate > 0 && depositRentAmount + 0.01 < monthlyRate ? 'partial' : 'paid';
+  } else if (rentPaid <= 0 && advancePaid <= 0) payStatus = 'unpaid';
   else if (monthlyRate > 0 && rentPaid > 0 && rentPaid + 0.01 < monthlyRate) payStatus = 'partial';
   else payStatus = 'paid';
 
@@ -440,11 +484,15 @@ function buildUnit(params: {
     pushLine(lines, {
       kind: 'rent',
       label: dueLabel || (payStatus === 'unpaid' ? 'Unpaid' : 'Rent'),
-      amountPaid: rentPaid > 0 ? rentPaid : null,
-      datePaid: excelDay(rentRow?.payment_date),
+      amountPaid: rentPaid > 0 ? rentPaid : depositRentAmount > 0 ? depositRentAmount : null,
+      datePaid:
+        depositRentAmount > 0 && rentPaid <= 0
+          ? excelDay(depositRent?.appliedOn)
+          : excelDay(rentRow?.payment_date),
       electric: null,
       water: null,
-      unpaid: rentPaid <= 0,
+      unpaid: rentPaid <= 0 && depositRentAmount <= 0,
+      ...(depositRentAmount > 0 && rentPaid <= 0 ? { fromDeposit: true } : {}),
     });
   }
 
@@ -452,11 +500,12 @@ function buildUnit(params: {
     pushLine(lines, {
       kind: 'electric',
       label: 'Electric Bill',
-      amountPaid: electricPaid ? electricAmount : null,
-      datePaid: electricPaid ? excelDay(electricPay?.payment_date || rentRow?.payment_date || advanceRow?.payment_date) : null,
+      amountPaid: electricPaid ? electricAmount : electricPart ? electricPaidSum : null,
+      datePaid: electricPaid || electricPart ? excelDay(electricPay?.payment_date || rentRow?.payment_date || advanceRow?.payment_date) : null,
       electric: electricAmount,
       water: null,
       unpaid: !electricPaid,
+      ...(electricPart && electricAmount != null ? { balance: round2(electricAmount - electricPaidSum) } : {}),
     });
   }
 
@@ -464,11 +513,12 @@ function buildUnit(params: {
     pushLine(lines, {
       kind: 'water',
       label: 'Water Bill',
-      amountPaid: waterPaid ? waterAmount : null,
-      datePaid: waterPaid ? excelDay(waterPay?.payment_date || rentRow?.payment_date || advanceRow?.payment_date) : null,
+      amountPaid: waterPaid ? waterAmount : waterPart ? waterPaidSum : null,
+      datePaid: waterPaid || waterPart ? excelDay(waterPay?.payment_date || rentRow?.payment_date || advanceRow?.payment_date) : null,
       electric: null,
       water: waterAmount,
       unpaid: !waterPaid,
+      ...(waterPart && waterAmount != null ? { balance: round2(waterAmount - waterPaidSum) } : {}),
     });
   }
 
@@ -486,6 +536,9 @@ function buildUnit(params: {
     payStatus,
     monthlyRate,
     dueDate: vacant ? null : dueDate,
+    ...(assignment === 'terminated'
+      ? { movedOut: { date: excelDay(room.end_date), refund: params.refund ?? null } }
+      : {}),
     lines: lines.length > 0 ? lines : [
       {
         kind: 'rent',
@@ -509,13 +562,22 @@ export async function getApartmentRecords(params: {
   const startDate = range.startDate;
   const endDate = range.endDate;
   const buildingId = params.buildingId || null;
-  const recordsCacheKey = `dashboard:apartment-records:v2:${startDate}:${endDate}:${buildingId || 'all'}`;
+  const recordsCacheKey = `dashboard:apartment-records:v5:${startDate}:${endDate}:${buildingId || 'all'}`;
   const cachedRecords = cacheGet<ApartmentRecordsData>(recordsCacheKey);
   if (cachedRecords) return cachedRecords;
   const base = [startDate, endDate, buildingId] as unknown[];
 
-  const [meta, roomsRes, paymentsRes, utilitiesRes, expensesRes, periodNotes, depositsRes] =
-    await Promise.all([
+  const [
+    meta,
+    roomsRes,
+    paymentsRes,
+    utilitiesRes,
+    expensesRes,
+    periodNotes,
+    depositsRes,
+    collectionBefore,
+    depositAppliedRes,
+  ] = await Promise.all([
     getApartmentRecordsMeta(),
     pool.query(
       `
@@ -542,7 +604,19 @@ export async function getApartmentRecords(params: {
         FROM tenant_room_assignments tra
         WHERE tra.room_id = r.id
           AND (
-            tra.assignment_status = 'active'
+            (
+              tra.assignment_status = 'active'
+              AND (
+                tra.start_date <= $2::date
+                OR LOWER(TRIM(r.room_number)) = 'admin'
+                OR EXISTS (
+                  SELECT 1 FROM payments pp
+                  WHERE pp.tenant_id = tra.tenant_id
+                    AND pp.payment_date BETWEEN $1::date AND $2::date
+                    AND pp.payment_status IN ('completed', 'paid', 'confirmed')
+                )
+              )
+            )
             OR (
               tra.assignment_status = 'terminated'
               AND tra.end_date BETWEEN $1::date AND $2::date
@@ -658,7 +732,9 @@ export async function getApartmentRecords(params: {
         e.description,
         e.amount,
         COALESCE(e.category, 'other') AS category,
+        COALESCE(e.is_recurring, false) AS is_recurring,
         e.building_id,
+        e.room_id,
         b.name AS building_name,
         rm.room_number AS room_number
       FROM expenses e
@@ -698,7 +774,6 @@ export async function getApartmentRecords(params: {
         FROM tenant_room_assignments tra
         JOIN rooms pr ON pr.id = tra.room_id
         WHERE tra.tenant_id = dl.tenant_id
-          AND tra.start_date <= $2::date
         ORDER BY CASE WHEN tra.assignment_status = 'active' THEN 0 ELSE 1 END, tra.start_date DESC
         LIMIT 1
       ) room ON true
@@ -706,6 +781,34 @@ export async function getApartmentRecords(params: {
       GROUP BY room.building_id
       `,
       base
+    ),
+    getCollectionBefore({ beforeDate: startDate, buildingId }),
+    // Rent paid by applying the deposit has no payment row, and a move-out refund is not an expense
+    // on its own, so both are read from the ledger.
+    pool.query(
+      `
+      SELECT
+        dl.tenant_id,
+        COALESCE(SUM(dl.amount) FILTER (WHERE dl.transaction_type = 'applied'), 0) AS applied,
+        MAX(dl.transaction_date) FILTER (WHERE dl.transaction_type = 'applied') AS applied_on,
+        COALESCE(SUM(dl.amount) FILTER (WHERE dl.transaction_type = 'refund'), 0) AS refunded
+      FROM deposit_ledger dl
+      LEFT JOIN invoices i ON i.id = dl.applied_to_invoice_id
+      WHERE dl.transaction_type IN ('applied', 'refund')
+        AND dl.transaction_date BETWEEN $1::date AND $2::date
+        AND COALESCE(
+          (
+            SELECT LOWER(COALESCE(ili.item_type, ''))
+            FROM invoice_line_items ili
+            WHERE ili.invoice_id = i.id
+            ORDER BY ili.created_at ASC, ili.id ASC
+            LIMIT 1
+          ),
+          'rent'
+        ) NOT LIKE '%util%'
+      GROUP BY dl.tenant_id
+      `,
+      [startDate, endDate]
     ),
   ]);
 
@@ -719,7 +822,10 @@ export async function getApartmentRecords(params: {
   let chequeRaw = 0;
 
   for (const row of paymentsRes.rows as PaymentRow[]) {
-    if (row.room_id) {
+    // A cheque (the hardware rental) is its own line under the grand total, not a unit's rent.
+    const rowMethod = String(row.payment_method || '').toLowerCase();
+    const isCheque = rowMethod === 'cheque' || rowMethod === 'check';
+    if (row.room_id && !isCheque) {
       const roomId = String(row.room_id);
       const list = paymentsByRoom.get(roomId) || [];
       list.push(row);
@@ -750,6 +856,21 @@ export async function getApartmentRecords(params: {
     depositBalanceByBuilding.set(bId, num(row.balance));
   }
 
+  const depositAppliedByTenant = new Map<string, { amount: number; appliedOn: unknown }>();
+  const depositRefundByTenant = new Map<string, number>();
+  for (const row of depositAppliedRes.rows as Array<{
+    tenant_id: string;
+    applied: unknown;
+    applied_on: unknown;
+    refunded: unknown;
+  }>) {
+    const tenantKey = String(row.tenant_id);
+    if (num(row.applied) > 0) {
+      depositAppliedByTenant.set(tenantKey, { amount: num(row.applied), appliedOn: row.applied_on });
+    }
+    if (num(row.refunded) > 0) depositRefundByTenant.set(tenantKey, num(row.refunded));
+  }
+
   const electricByRoom = new Map<string, UtilityRow>();
   const waterByRoom = new Map<string, UtilityRow>();
   const unmeteredRawRows: UtilityRow[] = [];
@@ -771,6 +892,7 @@ export async function getApartmentRecords(params: {
     return String(a.id).localeCompare(String(b.id));
   });
 
+  const refundExpenseByRoom = new Map<string, number>();
   const operatingExpenseItems: ApartmentExpenseItem[] = [];
   const cashAllowanceByBuilding = new Map<string, number>();
   let operatingExpensesRaw = 0;
@@ -782,13 +904,22 @@ export async function getApartmentRecords(params: {
     description: string;
     amount: unknown;
     category: string;
+    is_recurring: boolean;
     building_id: string | null;
+    room_id: string | null;
     building_name: string | null;
     room_number: string | null;
   }>) {
     const cat = String(row.category || 'other');
     const amt = num(row.amount);
     const bId = row.building_id ? String(row.building_id) : null;
+    // A deposit handed back at move-out, entered as an expense against the unit.
+    if (cat === 'refund' && row.room_id) {
+      refundExpenseByRoom.set(
+        String(row.room_id),
+        num((refundExpenseByRoom.get(String(row.room_id)) || 0) + amt)
+      );
+    }
 
     if (isCashAllowanceCategory(cat)) {
       cashAllowanceRaw += amt;
@@ -799,16 +930,21 @@ export async function getApartmentRecords(params: {
     }
 
     operatingExpensesRaw += amt;
+    const description = String(row.description || '');
     operatingExpenseItems.push({
       id: String(row.id),
       date: excelDay(row.expense_date) || isoDate(row.expense_date) || '',
-      description: String(row.description || ''),
+      description,
       amount: amt,
       category: cat,
       categoryLabel: formatReportCategoryLabel(cat),
       buildingId: bId,
       buildingName: row.building_name ? shortBuildingName(String(row.building_name)) : null,
       unit: row.room_number ? String(row.room_number).trim() || null : null,
+      group: expenseGroupFor(
+        { category: cat, description, source: 'expense' },
+        Boolean(row.is_recurring)
+      ),
       source: 'expense',
     });
   }
@@ -832,6 +968,7 @@ export async function getApartmentRecords(params: {
       buildingId: row.building_id ? String(row.building_id) : null,
       buildingName: row.building_name ? shortBuildingName(String(row.building_name)) : null,
       unit: null,
+      group: 'monthly',
       source: 'utility_bill',
     };
   });
@@ -854,6 +991,11 @@ export async function getApartmentRecords(params: {
       startDate,
       endDate,
       note: periodNotes.get(roomId) ?? null,
+      depositApplied: room.tenant_id ? depositAppliedByTenant.get(String(room.tenant_id)) ?? null : null,
+      refund:
+        refundExpenseByRoom.get(roomId) ||
+        (room.tenant_id ? depositRefundByTenant.get(String(room.tenant_id)) : 0) ||
+        null,
     });
     const buildingIdKey = String(room.building_id);
     const list = unitsByBuilding.get(buildingIdKey) || [];
@@ -882,6 +1024,8 @@ export async function getApartmentRecords(params: {
     ];
     for (const { category, amount } of rollups) {
       if (amount <= 0) continue;
+      // A real building bill replaces the unit readings; counting both would charge it twice.
+      if (buildingHasUtilityBill(expenseItems, bldgId, category)) continue;
       unitUtilityItems.push({
         id: `unit-util-${bldgId}-${category}`,
         date: endDate,
@@ -892,6 +1036,7 @@ export async function getApartmentRecords(params: {
         buildingId: bldgId,
         buildingName: shortName,
         unit: null,
+        group: 'monthly',
         source: 'unit_utility',
       });
     }
@@ -986,6 +1131,24 @@ export async function getApartmentRecords(params: {
     buildingId,
     buildings,
     expenses: expenseItems,
+    runningTotals: {
+      since: collectionBefore.since,
+      previous: collectionBefore.previousCash,
+      previousByBuilding: collectionBefore.cashByBuilding,
+      openings: collectionBefore.openings.map((opening) => ({
+        buildingId: opening.buildingId,
+        buildingName: opening.buildingName,
+        amount: opening.amount,
+        asOfDate: opening.asOfDate,
+        source: opening.source,
+        sourceLabel: opening.sourceLabel,
+      })),
+      cycles: collectionBefore.cycles.map((cycle) => ({
+        monthKey: cycle.monthKey,
+        periodLabel: cycle.periodLabel,
+        cash: cycle.cash,
+      })),
+    },
     summary: {
       collection,
       expenses: expensesTotal,

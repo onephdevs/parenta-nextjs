@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { getExpenseById, updateExpense, deleteExpense } from '@/lib/api/expenses';
 import { logActivitySafe } from '@/lib/services/activity-logger';
+import { expenseHistoryMetadata } from '@/lib/services/apartment-records-history';
 import { EXPENSE_CATEGORIES, normalizeExpenseCategory } from '@/lib/constants/bills-expenses';
 
 interface RouteParams {
@@ -106,7 +107,10 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       beforeData: before as unknown as Record<string, unknown>,
       afterData: expense as unknown as Record<string, unknown>,
       link: '/admin/financial/expenses',
-      metadata: { link: '/admin/financial/expenses' },
+      metadata: {
+        link: '/admin/financial/expenses',
+        ...expenseHistoryMetadata(expense as unknown as Record<string, unknown>),
+      },
     });
     
     return NextResponse.json({
@@ -153,7 +157,10 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       beforeData: (before as unknown as Record<string, unknown>) ?? null,
       afterData: null,
       link: '/admin/financial/expenses',
-      metadata: { link: '/admin/financial/expenses' },
+      metadata: {
+        link: '/admin/financial/expenses',
+        ...expenseHistoryMetadata(before as unknown as Record<string, unknown>),
+      },
     });
     
     return NextResponse.json({

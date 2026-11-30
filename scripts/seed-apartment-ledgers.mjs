@@ -344,21 +344,9 @@ async function importBuilding(label, buildingPattern, rows) {
         });
         if (pay.created) payments += 1;
         else skipped += 1;
-      } else if (assignment && !paid) {
-        const pay = await insertPayment({
-          tenantId: assignment.tenant_id,
-          assignmentId: assignment.assignment_id,
-          roomId: room.id,
-          amount,
-          paymentType: 'utility',
-          paymentDate: row.rentDue || PERIOD_END,
-          dueDate: row.rentDue || PERIOD_END,
-          status: 'pending',
-          notes: `UNPAID ${type} bill — ${row.room}`,
-        });
-        if (pay.created) payments += 1;
-        else skipped += 1;
       }
+      // An unpaid bill stays a pending utility bill and nothing else. A pending payment means a
+      // tenant claim waiting for the office, and confirming it would count money nobody paid.
     }
 
     if (row.vacant || !assignment) continue;

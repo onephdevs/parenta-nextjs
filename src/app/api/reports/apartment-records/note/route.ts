@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/api-auth';
-import { ApartmentNoteError, saveApartmentPeriodNote } from '@/lib/services/apartment-period-notes';
+import {
+  ApartmentNoteError,
+  readApartmentPeriodNote,
+  saveApartmentPeriodNote,
+} from '@/lib/services/apartment-period-notes';
+import { describeRoom, logApartmentActivity } from '@/lib/services/apartment-records-history';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,6 +39,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const previous = await readApartmentPeriodNote(roomId, startDate, endDate);
     const saved = await saveApartmentPeriodNote({
       roomId,
       startDate,
@@ -41,6 +47,28 @@ export async function POST(request: NextRequest) {
       body: note,
       actorUserId: session?.user?.id || null,
     });
+
+    if ((previous || null) !== (saved || null)) {
+      const room = await describeRoom(roomId);
+      const clip = (text: string | null) =>
+        text ? (text.length > 140 ? `${text.slice(0, 137)}…` : text) : '(empty)';
+      logApartmentActivity({
+        actorUserId: session?.user?.id || null,
+        actionType: saved ? 'apartment.note_saved' : 'apartment.note_cleared',
+        category: 'buildings',
+        entityType: 'room',
+        entityId: roomId,
+        label: room?.label || 'a unit',
+        startDate,
+        endDate,
+        roomId,
+        buildingId: room?.buildingId,
+        summary: saved ? `Note: ${clip(saved)}` : `Removed note: ${clip(previous)}`,
+        beforeData: { note: previous },
+        afterData: { note: saved },
+        extra: { unitLabel: room?.label },
+      });
+    }
 
     return NextResponse.json({
       success: true,

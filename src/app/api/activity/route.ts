@@ -52,6 +52,7 @@ export async function GET(request: NextRequest) {
     const actorUserId = searchParams.get('actorUserId');
     const entityType = searchParams.get('entityType');
     const entityId = searchParams.get('entityId');
+    const source = searchParams.get('source');
     const from = searchParams.get('from');
     const to = searchParams.get('to');
     const q = searchParams.get('q');
@@ -82,6 +83,11 @@ export async function GET(request: NextRequest) {
     if (entityId) {
       where.push(`al.entity_id = $${i++}`);
       params.push(entityId);
+    }
+    // Source filter, e.g. ?source=apartment-records for everything changed from that page.
+    if (source && /^[a-z0-9-]{1,60}$/i.test(source)) {
+      where.push(`al.metadata->>'source' LIKE $${i++}`);
+      params.push(`${source}%`);
     }
     if (from) {
       where.push(`al.created_at >= $${i++}`);

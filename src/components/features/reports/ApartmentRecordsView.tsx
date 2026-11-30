@@ -8,6 +8,7 @@ import {
   ArrowLeft,
   Calendar,
   Check,
+  ChevronDown,
   Mail,
   Pencil,
   Phone,
@@ -21,6 +22,10 @@ import {
 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Button } from '@/components/ui/Button';
+import { ApartmentHistoryAllLink, ApartmentHistoryList } from './ApartmentHistory';
+import { UtilityReconciliationCard } from './UtilityReconciliationCard';
+import { RunningCollectionCard } from './RunningCollectionCard';
+import { OpeningBalanceDialog } from './OpeningBalanceDialog';
 import {
   Checkbox,
   Dialog,
@@ -54,6 +59,15 @@ import {
   type ExpenseCategory,
 } from '@/lib/constants/bills-expenses';
 import { isCashAllowanceCategory } from '@/lib/services/period-money-rules';
+import {
+  buildingHasUtilityBill,
+  expenseGroupFor,
+  isMonthlyByDefault,
+} from '@/lib/apartment-expense-rules';
+
+function sheetAnchorId(buildingId: string): string {
+  return `apartment-sheet-${buildingId}`;
+}
 
 function buildingTabOrder(name: string): number {
   const upper = name.toUpperCase();
@@ -156,6 +170,21 @@ function rentStatusTone(status: ApartmentPayStatus): StatusTone {
     default:
       return 'paid';
   }
+}
+
+/** "Moved out 17-Jun-26 · refund ₱8,426" for a unit whose tenant left during the cycle. */
+function movedOutText(unit: ApartmentUnitBlock): string | null {
+  if (!unit.movedOut) return null;
+  const parts = [`Moved out${unit.movedOut.date ? ` ${unit.movedOut.date}` : ''}`];
+  if (unit.movedOut.refund && unit.movedOut.refund > 0) {
+    parts.push(`refund ${formatCurrency(unit.movedOut.refund)}`);
+  }
+  return parts.join(' · ');
+}
+
+/** Rent settled from the tenant's deposit. No cash, so there is no payment to undo. */
+function rentFromDeposit(unit: ApartmentUnitBlock): boolean {
+  return unit.lines.some((line) => line.kind === 'rent' && line.fromDeposit);
 }
 
 function unitDate(unit: ApartmentUnitBlock): { text: string; paid: boolean } | null {
@@ -283,7 +312,8 @@ function rebuildRecordsState(params: {
         0
       )
     );
-    if (electricTotal > 0) {
+    // Same rule as the server: a real building bill replaces the unit readings.
+    if (electricTotal > 0 && !buildingHasUtilityBill(nonUnitExpenses, sheet.buildingId, 'electricity')) {
       unitUtilityItems.push({
         id: `unit-util-${sheet.buildingId}-electricity`,
         date: base.endDate,
@@ -294,10 +324,11 @@ function rebuildRecordsState(params: {
         buildingId: sheet.buildingId,
         buildingName: sheet.shortName,
         unit: null,
+        group: 'monthly',
         source: 'unit_utility',
       });
     }
-    if (waterTotal > 0) {
+    if (waterTotal > 0 && !buildingHasUtilityBill(nonUnitExpenses, sheet.buildingId, 'water')) {
       unitUtilityItems.push({
         id: `unit-util-${sheet.buildingId}-water`,
         date: base.endDate,
@@ -308,6 +339,7 @@ function rebuildRecordsState(params: {
         buildingId: sheet.buildingId,
         buildingName: sheet.shortName,
         unit: null,
+        group: 'monthly',
         source: 'unit_utility',
       });
     }
@@ -440,6 +472,69 @@ function applyOptimisticUtilitiesToRecords(
     nonUnitExpenses,
     cashAllowance: prev.summary.cashAllowance,
   });
+}
+
+/** Move Total collection by a signed amount for the sheet that owns this unit. */
+function shiftCollectionForRoom(
+  prev: ApartmentRecordsData,
+  roomId: string,
+  delta: number
+): ApartmentRecordsData {
+  if (!delta) return prev;
+  const collection = round2(Math.max(0, prev.summary.collection + delta));
+  return {
+    ...prev,
+    sheets: prev.sheets.map((sheet) =>
+      sheet.units.some((unit) => unit.roomId === roomId)
+        ? { ...sheet, collection: round2(Math.max(0, sheet.collection + delta)) }
+        : sheet
+    ),
+    summary: {
+      ...prev.summary,
+      collection,
+      netIncome: round2(collection - prev.summary.expenses),
+      grandTotal: round2(
+        collection - prev.summary.expenses - prev.summary.cashAllowance + prev.summary.cheque
+      ),
+    },
+  };
+}
+
+/** Show a part-paid electric or water line: what was received and what is still owed. */
+function applyUtilityPartToRecords(
+  prev: ApartmentRecordsData,
+  roomId: string,
+  kind: 'electric' | 'water',
+  received: number,
+  balance: number,
+  paidDate: string
+): ApartmentRecordsData {
+  const paidLabel = formatClientExcelDay(paidDate);
+  const patched = {
+    ...prev,
+    sheets: prev.sheets.map((sheet) => ({
+      ...sheet,
+      units: sheet.units.map((unit) =>
+        unit.roomId !== roomId
+          ? unit
+          : {
+              ...unit,
+              lines: unit.lines.map((line) =>
+                line.kind === kind
+                  ? {
+                      ...line,
+                      amountPaid: round2((line.amountPaid ?? 0) + received),
+                      datePaid: paidLabel,
+                      unpaid: true,
+                      balance,
+                    }
+                  : line
+              ),
+            }
+      ),
+    })),
+  };
+  return shiftCollectionForRoom(patched, roomId, received);
 }
 
 type MarkPaidKind = 'rent' | 'electric' | 'water';
@@ -614,6 +709,7 @@ export default function ApartmentRecordsView({
   const [expenseAmount, setExpenseAmount] = useState('');
   const [expenseDescription, setExpenseDescription] = useState('');
   const [expenseCategory, setExpenseCategory] = useState<ExpenseCategory>('other');
+  const [expenseGroup, setExpenseGroup] = useState<'monthly' | 'other'>('other');
   const [expenseDate, setExpenseDate] = useState(serverData.defaultExpenseDate);
   const [expenseBuildingId, setExpenseBuildingId] = useState(
     initialBuildingId || serverData.buildingId || ''
@@ -621,6 +717,7 @@ export default function ApartmentRecordsView({
   const [expenseRoomId, setExpenseRoomId] = useState('');
   const [openRoomId, setOpenRoomId] = useState<string | null>(null);
   const [markingKey, setMarkingKey] = useState<string | null>(null);
+  const [openingOpen, setOpeningOpen] = useState(false);
 
   useEffect(() => {
     setRecords(serverData);
@@ -708,7 +805,7 @@ export default function ApartmentRecordsView({
 
   // One click settles the open balance (rent) or flips the existing bill (electric, water). The
   // server response drives the row update, so there is no refetch before the panel changes.
-  const markLinePaid = async (unit: ApartmentUnitBlock, kind: MarkPaidKind) => {
+  const markLinePaid = async (unit: ApartmentUnitBlock, kind: MarkPaidKind, partAmount?: number) => {
     if (markingKey) return;
     const label = kind === 'rent' ? 'Rent' : kind === 'electric' ? 'Electric' : 'Water';
     setMarkingKey(`${unit.roomId}:${kind}`);
@@ -722,20 +819,36 @@ export default function ApartmentRecordsView({
           kind,
           startDate: data.startDate,
           endDate: data.endDate,
+          ...(partAmount != null ? { amount: partAmount } : {}),
         }),
       });
       const json = await response.json();
       if (!response.ok || !json.success) {
         throw new Error(json.error || 'Failed to mark as paid');
       }
-      const paid = json.data as { amount: number; paidDate: string; alreadyPaid?: boolean };
-      setRecords((prev) => applyMarkPaidToRecords(prev, unit.roomId, kind, paid.amount, paid.paidDate));
+      const paid = json.data as {
+        amount: number;
+        paidDate: string;
+        alreadyPaid?: boolean;
+        paymentId?: string;
+        balance?: number;
+      };
+      const stillOwed = kind !== 'rent' && (paid.balance ?? 0) > 0.009;
+      setRecords((prev) => {
+        if (stillOwed && kind !== 'rent') {
+          return applyUtilityPartToRecords(prev, unit.roomId, kind, paid.amount, paid.balance ?? 0, paid.paidDate);
+        }
+        const settled = applyMarkPaidToRecords(prev, unit.roomId, kind, paid.amount, paid.paidDate);
+        // Rent already moved Total collection. A utility bill only does when a real payment was made.
+        return kind !== 'rent' && paid.paymentId ? shiftCollectionForRoom(settled, unit.roomId, paid.amount) : settled;
+      });
       clearCachedJson();
       showNotification({
         type: 'success',
-        title: `${label} marked paid`,
-        message:
-          kind === 'rent'
+        title: stillOwed ? `${label} part payment recorded` : `${label} marked paid`,
+        message: stillOwed
+          ? `${formatCurrency(paid.amount)} received for Unit ${unit.unit}. ${formatCurrency(paid.balance ?? 0)} is still owed.`
+          : kind === 'rent'
             ? `${formatCurrency(paid.amount)} recorded as cash for Unit ${unit.unit}. Use Void on the receipt to undo.`
             : `Unit ${unit.unit} ${label.toLowerCase()} bill is paid.`,
       });
@@ -771,8 +884,14 @@ export default function ApartmentRecordsView({
       if (!response.ok || !json.success) {
         throw new Error(json.error || 'Failed to mark as unpaid');
       }
-      const unpaid = json.data as { amount: number };
-      setRecords((prev) => applyMarkUnpaidToRecords(prev, unit.roomId, kind, unpaid.amount));
+      const unpaid = json.data as { amount: number; voided?: number };
+      setRecords((prev) => {
+        const reopened = applyMarkUnpaidToRecords(prev, unit.roomId, kind, unpaid.amount);
+        // Utility receipts made from this page are voided, so they leave Total collection too.
+        return kind !== 'rent' && unpaid.voided
+          ? shiftCollectionForRoom(reopened, unit.roomId, -unpaid.voided)
+          : reopened;
+      });
       clearCachedJson();
       showNotification({
         type: 'success',
@@ -805,6 +924,66 @@ export default function ApartmentRecordsView({
         buildingTabOrder(right.shortName || right.name)
     );
   }, [data.sheets]);
+
+  // All apartments: one jump bar, collapsible sections, and the section in view is highlighted
+  const multiApartment = orderedSheets.length > 1;
+  const [collapsedSheetIds, setCollapsedSheetIds] = useState<string[]>([]);
+  const [activeSheetId, setActiveSheetId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!multiApartment) {
+      setActiveSheetId(null);
+      return;
+    }
+    const root = document.querySelector<HTMLElement>('[data-app-main]');
+    const targets = orderedSheets
+      .map((sheet) => document.getElementById(sheetAnchorId(sheet.buildingId)))
+      .filter((node): node is HTMLElement => node !== null);
+    if (targets.length === 0 || typeof IntersectionObserver === 'undefined') return;
+    setActiveSheetId((current) => current ?? orderedSheets[0]?.buildingId ?? null);
+    const visible = new Map<string, number>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const id = entry.target.getAttribute('data-sheet-id');
+          if (!id) continue;
+          if (entry.isIntersecting) visible.set(id, entry.boundingClientRect.top);
+          else visible.delete(id);
+        }
+        // The apartment whose top edge is closest to the top of the screen wins.
+        let best: string | null = null;
+        let bestTop = Number.POSITIVE_INFINITY;
+        for (const [id, top] of visible) {
+          const distance = Math.abs(top - 120);
+          if (distance < bestTop) {
+            best = id;
+            bestTop = distance;
+          }
+        }
+        if (best) setActiveSheetId(best);
+      },
+      { root, rootMargin: '-100px 0px -45% 0px', threshold: [0, 0.01] }
+    );
+    targets.forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [multiApartment, orderedSheets]);
+
+  const toggleSheetCollapsed = (buildingId: string) => {
+    setCollapsedSheetIds((prev) =>
+      prev.includes(buildingId) ? prev.filter((id) => id !== buildingId) : [...prev, buildingId]
+    );
+  };
+
+  const jumpToSheet = (buildingId: string) => {
+    setCollapsedSheetIds((prev) => prev.filter((id) => id !== buildingId));
+    setActiveSheetId(buildingId);
+    requestAnimationFrame(() => {
+      const node = document.getElementById(sheetAnchorId(buildingId));
+      if (!node) return;
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      node.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+    });
+  };
 
   useEffect(() => {
     setExpenseDate(data.defaultExpenseDate);
@@ -1207,6 +1386,7 @@ export default function ApartmentRecordsView({
     }
 
     const chosenCategory = expenseCategory;
+    const chosenGroup = expenseGroup;
     const chosenDate = expenseDate;
     const chosenRoomId = expenseRoomId;
     const targetBuilding = records.buildings.find((b) => b.id === buildingId);
@@ -1242,6 +1422,10 @@ export default function ApartmentRecordsView({
         buildingId,
         buildingName: targetBuilding?.shortName ?? null,
         unit: targetUnit?.unit ?? null,
+        group: expenseGroupFor(
+          { category: chosenCategory, description, source: 'expense' },
+          chosenGroup === 'monthly'
+        ),
         source: 'expense',
       };
       return rebuildRecordsState({
@@ -1256,6 +1440,7 @@ export default function ApartmentRecordsView({
     setExpenseAmount('');
     setExpenseDescription('');
     setExpenseCategory('other');
+    setExpenseGroup('other');
     setExpenseRoomId('');
     setSavingExpense(true);
 
@@ -1267,6 +1452,7 @@ export default function ApartmentRecordsView({
           amount,
           description,
           category: chosenCategory,
+          isRecurring: chosenGroup === 'monthly',
           expenseDate: chosenDate,
           buildingId,
           ...(chosenRoomId ? { roomId: chosenRoomId } : {}),
@@ -1363,6 +1549,7 @@ export default function ApartmentRecordsView({
     ? data.buildings.find((building) => building.id === data.buildingId)?.shortName ?? 'Apartment'
     : 'All apartments';
   const summaryLabel = `${selectedBuildingName} · ${data.periodShortLabel}`;
+  const cashForDeposit = round2(s.collection - s.expenses - s.cashAllowance);
   const showGrandTotalSeparately = s.grandTotal !== s.netIncome || s.cashAllowance !== 0 || s.cheque !== 0;
   const periodNeedsRecords =
     data.summary.collection === 0 &&
@@ -1485,6 +1672,13 @@ export default function ApartmentRecordsView({
             onImport={() => setImportOpen(true)}
             onSave={() => void saveBulk()}
           />
+          {multiApartment ? (
+            <ApartmentJumpBar
+              sheets={orderedSheets}
+              activeId={activeSheetId}
+              onJump={jumpToSheet}
+            />
+          ) : null}
           {orderedSheets.length === 0 ? (
             <TableCard title="Tenants">
               <p className="px-6 py-8 text-sm text-gray-500">No units in this apartment yet.</p>
@@ -1494,7 +1688,10 @@ export default function ApartmentRecordsView({
               <BuildingTenantList
                 key={sheet.buildingId}
                 sheet={sheet}
-                showTitle={orderedSheets.length > 1}
+                showTitle={multiApartment}
+                collapsible={multiApartment}
+                collapsed={multiApartment && collapsedSheetIds.includes(sheet.buildingId)}
+                onToggleCollapsed={() => toggleSheetCollapsed(sheet.buildingId)}
                 bulkMode={bulkMode}
                 selectedIds={selectedIds}
                 drafts={drafts}
@@ -1513,7 +1710,7 @@ export default function ApartmentRecordsView({
           )}
         </div>
 
-        <aside className="space-y-5 lg:sticky lg:top-4">
+        <aside className="space-y-5 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
           <ExpensePanel
             periodLabel={data.periodShortLabel}
             items={data.expenses}
@@ -1523,38 +1720,83 @@ export default function ApartmentRecordsView({
             onAdd={() => setExpenseOpen(true)}
             onDelete={(item) => void deleteExpenseRow(item)}
           />
+          <OccupancyCard sheets={orderedSheets} />
           <TableCard title="Period summary" description={summaryLabel}>
-            <SummaryRow label="Rent" value={charges.rent} />
-            <SummaryRow label="Electric" value={s.electricTotal} />
-            <SummaryRow label="Water" value={s.waterTotal} />
-            <SummaryRow label="Total collection" value={s.collection} variant="subtotal" />
+            {orderedSheets.length > 1
+              ? orderedSheets.map((sheet) => (
+                  <SummaryRow
+                    key={sheet.buildingId}
+                    label={`Collection · ${sheet.shortName}`}
+                    value={sheet.collection}
+                  />
+                ))
+              : null}
             <SummaryRow
-              label="Pending for collection"
-              value={charges.pending}
-              title="Charged this cycle and not yet collected. Net income uses money already received, so this is not deducted."
+              label="Total collection"
+              value={s.collection}
+              variant={orderedSheets.length > 1 ? 'subtotal' : 'line'}
+              title="Cash received this cycle: rent, electric, water, advance and deposits. Cheques are listed separately below."
             />
             <SummaryRow label="Less expenses" value={s.expenses} variant="deduct" />
             {showGrandTotalSeparately ? (
               <>
                 <SummaryRow label="Net income" value={s.netIncome} variant="subtotal" />
                 {s.cashAllowance !== 0 && (
-                  <SummaryRow label="Cash allowance" value={s.cashAllowance} variant="deduct" />
+                  <SummaryRow label="Less cash allowance" value={s.cashAllowance} variant="deduct" />
                 )}
-                {s.cheque !== 0 && <SummaryRow label="Cheque" value={s.cheque} />}
+                <SummaryRow
+                  label="Cash for deposit"
+                  value={cashForDeposit}
+                  variant="subtotal"
+                  title="What is left in cash to take to the bank: collection, less expenses, less cash allowance."
+                />
+                {s.cheque !== 0 && <SummaryRow label="Plus cheque" value={s.cheque} />}
                 <SummaryRow label="Grand total" value={s.grandTotal} variant="total" />
               </>
             ) : (
               <SummaryRow label="Net income" value={s.netIncome} variant="total" />
             )}
+            <SummaryHeading>Billed this cycle</SummaryHeading>
+            <SummaryRow label="Rent" value={charges.rent} />
+            <SummaryRow label="Electric" value={s.electricTotal} />
+            <SummaryRow label="Water" value={s.waterTotal} />
+            <SummaryRow
+              label="Pending for collection"
+              value={charges.pending}
+              title="Charged this cycle and not yet collected. Net income uses money already received, so this is not deducted."
+            />
+            <SummaryHeading>Held for tenants</SummaryHeading>
             <SummaryRow
               label="Deposit collected"
               value={s.depositCollected ?? 0}
-              title="Security deposits received during this cycle. Held for the tenant, so this is not part of net income."
+              title="Security deposits received during this cycle. They are part of Total collection, as on the office sheet."
             />
             <SummaryRow
               label="Deposit balance"
               value={s.depositBalance ?? 0}
-              title="Still held for tenants at the end of this cycle. Not part of net income."
+              title="Still held for tenants at the end of this cycle."
+            />
+          </TableCard>
+          <RunningCollectionCard
+            sheets={orderedSheets}
+            runningTotals={data.runningTotals}
+            scopedToBuilding={Boolean(activeBuildingId || records.buildingId)}
+            collection={s.collection}
+            currentMonthKey={data.monthKey}
+            onSetOpening={() => setOpeningOpen(true)}
+          />
+          <UtilityReconciliationCard sheets={orderedSheets} expenses={data.expenses} />
+          <TableCard
+            title="History"
+            description={`Changes made on this page · ${data.periodShortLabel}`}
+            actions={<ApartmentHistoryAllLink />}
+            className="print:hidden"
+          >
+            <ApartmentHistoryList
+              startDate={data.startDate}
+              endDate={data.endDate}
+              buildingId={data.buildingId}
+              refreshToken={records}
             />
           </TableCard>
         </aside>
@@ -1756,13 +1998,31 @@ export default function ApartmentRecordsView({
             <Select
               id="apartment-expense-category"
               value={expenseCategory}
-              onChange={(event) => setExpenseCategory(event.target.value as ExpenseCategory)}
+              onChange={(event) => {
+                const next = event.target.value as ExpenseCategory;
+                setExpenseCategory(next);
+                setExpenseGroup(isMonthlyByDefault(next) ? 'monthly' : 'other');
+              }}
             >
               {EXPENSE_CATEGORIES.map((category) => (
                 <option key={category} value={category}>
                   {EXPENSE_CATEGORY_LABELS[category]}
                 </option>
               ))}
+            </Select>
+          </FormField>
+          <FormField
+            label="Shows under"
+            htmlFor="apartment-expense-group"
+            hint="Monthly expenses repeat every cycle (cleaning, garbage, diesel, salary, electric and water bills). Other expenses are one-off."
+          >
+            <Select
+              id="apartment-expense-group"
+              value={expenseGroup}
+              onChange={(event) => setExpenseGroup(event.target.value as 'monthly' | 'other')}
+            >
+              <option value="monthly">Monthly expenses</option>
+              <option value="other">Other expenses</option>
             </Select>
           </FormField>
           <FormField label="Date" htmlFor="apartment-expense-date" required>
@@ -1822,7 +2082,7 @@ export default function ApartmentRecordsView({
           buildingName={openUnitPanel.buildingName}
           periodLabel={data.periodShortLabel}
           markingKey={markingKey}
-          onMarkPaid={(kind) => void markLinePaid(openUnitPanel.unit, kind)}
+          onMarkPaid={(kind, amount) => void markLinePaid(openUnitPanel.unit, kind, amount)}
           onMarkUnpaid={(kind) => void markLineUnpaid(openUnitPanel.unit, kind)}
           startDate={data.startDate}
           endDate={data.endDate}
@@ -1830,6 +2090,17 @@ export default function ApartmentRecordsView({
           onClose={() => setOpenRoomId(null)}
         />
       ) : null}
+      <OpeningBalanceDialog
+        isOpen={openingOpen}
+        onClose={() => setOpeningOpen(false)}
+        startDate={data.startDate}
+        endDate={data.endDate}
+        apartments={data.buildings.map((building) => ({ id: building.id, name: building.name }))}
+        onSaved={() => {
+          clearCachedJson();
+          refreshInBackground();
+        }}
+      />
       {dialog}
     </div>
   );
@@ -1979,9 +2250,76 @@ const RENT_COL = 'w-[8.5rem] shrink-0';
 const DATE_COL = 'w-[6.75rem] shrink-0';
 const UTILITY_COL = 'w-[7rem] shrink-0';
 
+/** Sticky "jump to" bar for the All apartments view: one tap reaches any apartment's list. */
+function ApartmentJumpBar({
+  sheets,
+  activeId,
+  onJump,
+}: {
+  sheets: ApartmentBuildingSheet[];
+  activeId: string | null;
+  onJump: (buildingId: string) => void;
+}) {
+  return (
+    <nav
+      aria-label="Jump to apartment"
+      className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2 shadow-sm print:hidden"
+    >
+      <span className="mr-1 text-xs font-medium uppercase tracking-wide text-gray-500">Jump to</span>
+      {sheets.map((sheet) => {
+        const active = sheet.buildingId === activeId;
+        const owing = sheet.units.filter(
+          (unit) => unit.payStatus === 'unpaid' || unit.payStatus === 'partial'
+        ).length;
+        const occupied = sheet.units.filter(
+          (unit) => unit.payStatus !== 'vacant'
+        ).length;
+        return (
+          <button
+            key={sheet.buildingId}
+            type="button"
+            aria-current={active ? 'true' : undefined}
+            onClick={() => onJump(sheet.buildingId)}
+            className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-1 ${
+              active
+                ? 'border-gray-900 bg-gray-900 text-white'
+                : 'border-gray-200 bg-white text-gray-800 hover:border-gray-300 hover:bg-gray-50'
+            }`}
+          >
+            <span className="font-medium">{sheet.shortName}</span>
+            <span className={`text-xs ${active ? 'text-gray-300' : 'text-gray-500'}`}>
+              {sheet.units.length} {sheet.units.length === 1 ? 'unit' : 'units'}
+            </span>
+            {owing > 0 ? (
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                  active ? 'bg-white text-rose-600' : 'bg-rose-50 text-rose-600'
+                }`}
+              >
+                {owing} owing
+              </span>
+            ) : occupied > 0 ? (
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                  active ? 'bg-white text-emerald-700' : 'bg-emerald-50 text-emerald-700'
+                }`}
+              >
+                All paid
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
 function BuildingTenantList({
   sheet,
   showTitle,
+  collapsible,
+  collapsed,
+  onToggleCollapsed,
   bulkMode,
   selectedIds,
   drafts,
@@ -1998,6 +2336,9 @@ function BuildingTenantList({
 }: {
   sheet: ApartmentBuildingSheet;
   showTitle: boolean;
+  collapsible: boolean;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
   bulkMode: boolean;
   selectedIds: string[];
   drafts: Record<string, UtilityDraft>;
@@ -2016,17 +2357,44 @@ function BuildingTenantList({
   const selectedInSheet = sheetIds.filter((id) => selectedIds.includes(id)).length;
   const allSelected = sheetIds.length > 0 && selectedInSheet === sheetIds.length;
 
+  const listId = `apartment-list-${sheet.buildingId}`;
+
   return (
+    <div id={sheetAnchorId(sheet.buildingId)} data-sheet-id={sheet.buildingId} className="scroll-mt-20">
     <TableCard
       title={showTitle ? sheet.shortName : undefined}
       description={
         showTitle ? `${sheet.occupiedUnits} occupied of ${sheet.totalUnits} units` : undefined
       }
+      actions={
+        collapsible ? (
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            aria-controls={listId}
+            onClick={onToggleCollapsed}
+            className="flex items-center gap-1.5 rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-1 print:hidden"
+          >
+            {collapsed ? 'Show units' : 'Hide units'}
+            <ChevronDown
+              aria-hidden="true"
+              className={`h-4 w-4 transition-transform ${collapsed ? '-rotate-90' : ''}`}
+            />
+          </button>
+        ) : undefined
+      }
     >
-      {sheet.units.length === 0 ? (
-        <p className="px-6 py-8 text-sm text-gray-500">No units in this apartment yet.</p>
+      {collapsed ? null : sheet.units.length === 0 ? (
+        <p id={listId} className="px-6 py-8 text-sm text-gray-500">No units in this apartment yet.</p>
       ) : (
-        <div className="max-h-[min(42rem,calc(100vh-16rem))] overflow-auto">
+        <div
+          id={listId}
+          className={
+            collapsible
+              ? 'max-h-[min(30rem,calc(100vh-22rem))] overflow-auto'
+              : 'max-h-[min(42rem,calc(100vh-16rem))] overflow-auto'
+          }
+        >
           <WorkItemHeader
             className="sticky top-0 z-10 bg-slate-50"
             leading={
@@ -2089,6 +2457,7 @@ function BuildingTenantList({
         </div>
       </div>
     </TableCard>
+    </div>
   );
 }
 
@@ -2110,7 +2479,7 @@ function UnitNoteFields({
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
   const focused = useRef(false);
-  const fieldRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+  const fieldRef = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (focused.current) return;
@@ -2285,7 +2654,8 @@ function UnitRecordRow({
     Boolean(unit.tenantId) &&
     rent != null &&
     (unit.payStatus === 'unpaid' || unit.payStatus === 'partial');
-  const rentUnpayable = Boolean(unit.tenantId) && unit.payStatus === 'paid';
+  const depositRent = rentFromDeposit(unit);
+  const rentUnpayable = Boolean(unit.tenantId) && unit.payStatus === 'paid' && !depositRent;
   const electricMarkable =
     utilityUnpaid(unit, 'electric') && unitUtilityAmount(unit, 'electric') != null;
   const waterMarkable = utilityUnpaid(unit, 'water') && unitUtilityAmount(unit, 'water') != null;
@@ -2405,10 +2775,12 @@ function UnitRecordRow({
             }
             caption={
               unit.payStatus === 'vacant'
-                ? 'Vacant'
+                ? movedOutText(unit) ?? 'Vacant'
                 : unit.payStatus === 'newTenant'
                   ? 'New tenant'
-                  : null
+                  : depositRent
+                    ? 'From deposit'
+                    : null
             }
             markPaid={
               rentMarkable
@@ -2588,8 +2960,6 @@ function expenseCategoryTone(category: string): WorkItemTone {
   }
 }
 
-const EXPENSE_DATE_COL = DATE_COL;
-const EXPENSE_CATEGORY_COL = 'w-[8.5rem] shrink-0';
 const EXPENSE_AMOUNT_COL = 'w-[7rem] shrink-0';
 
 function ExpensePanel({
@@ -2617,6 +2987,24 @@ function ExpensePanel({
       return true;
     });
   }, [items]);
+
+  // Same two sections as the office sheet: costs that repeat every month, then one-offs.
+  const sections = useMemo(() => {
+    const sortKey = (item: ApartmentExpenseItem) => excelDayToIso(item.date) ?? item.date;
+    const byDate = (a: ApartmentExpenseItem, b: ApartmentExpenseItem) =>
+      sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0;
+    const monthly = unique.filter((item) => item.group === 'monthly').sort(byDate);
+    const other = unique.filter((item) => item.group !== 'monthly').sort(byDate);
+    return [
+      { key: 'monthly', title: 'Monthly expenses', items: monthly },
+      { key: 'other', title: 'Other expenses', items: other },
+    ]
+      .filter((section) => section.items.length > 0)
+      .map((section) => ({
+        ...section,
+        total: round2(section.items.reduce((sum, item) => sum + item.amount, 0)),
+      }));
+  }, [unique]);
 
   return (
     <TableCard
@@ -2651,14 +3039,23 @@ function ExpensePanel({
             showActions
             showTrailing={false}
             extra={
-              <>
-                <span className={`${EXPENSE_CATEGORY_COL} text-right`}>Category</span>
-                <span className={`${EXPENSE_DATE_COL} text-right`}>Date</span>
-                <span className={`${EXPENSE_AMOUNT_COL} text-right`}>Amount</span>
-              </>
+              <span className={`${EXPENSE_AMOUNT_COL} text-right`}>Amount</span>
             }
           />
-          {unique.map((item) => {
+          {sections.map((section) => (
+            <div key={section.key} role="rowgroup" aria-label={section.title}>
+              <div className="flex items-center justify-between gap-3 border-y border-gray-200 bg-gray-50 px-3 py-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-gray-600">
+                  {section.title}
+                  <span className="ml-2 font-normal normal-case tracking-normal text-gray-400">
+                    {section.items.length} {section.items.length === 1 ? 'item' : 'items'}
+                  </span>
+                </span>
+                <span className="text-xs font-semibold tabular-nums text-gray-900">
+                  {formatCurrency(section.total)}
+                </span>
+              </div>
+              {section.items.map((item) => {
             const isOptimisticPending = item.id.startsWith('optimistic-exp-');
             const isReadOnlySource = Boolean(item.source && item.source !== 'expense');
             return (
@@ -2666,39 +3063,32 @@ function ExpensePanel({
               key={item.id}
               href={isReadOnlySource || isOptimisticPending ? undefined : `/admin/financial/expenses/${item.id}`}
               title={item.description}
-              subtitle={
-                [
-                  showBuilding ? item.buildingName : null,
-                  item.unit ? `Unit ${item.unit}` : null,
-                  item.source === 'utility_bill' ? 'Utility bill' : null,
-                  item.source === 'unit_utility' ? 'From unit readings' : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ') || null
+              showTitle={false}
+              titleSlot={
+                <div className="min-w-0">
+                  <p className="line-clamp-2 text-sm font-medium text-gray-900">{item.description}</p>
+                  <p className="mt-0.5 truncate text-xs text-gray-500">
+                    {[
+                      item.date || null,
+                      showBuilding ? item.buildingName : null,
+                      item.unit ? `Unit ${item.unit}` : null,
+                      item.source === 'expense' ? item.categoryLabel : null,
+                      item.source === 'utility_bill' ? 'Utility bill' : null,
+                      item.source === 'unit_utility' ? 'From unit readings' : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                </div>
               }
               showBadges={false}
               showDate={false}
               showMeta={false}
               showTrailing={false}
               extra={
-                <>
-                  <span className={`${EXPENSE_CATEGORY_COL} truncate text-right text-xs text-gray-600`}>
-                    {item.categoryLabel}
-                  </span>
-                  <div className={`${EXPENSE_DATE_COL} flex items-center justify-end gap-1 text-xs text-gray-600`}>
-                    {item.date ? (
-                      <>
-                        <Calendar className="h-3.5 w-3.5 text-gray-400" />
-                        <span className="tabular-nums">{item.date}</span>
-                      </>
-                    ) : (
-                      <span className="text-gray-300">—</span>
-                    )}
-                  </div>
-                  <span className={`${EXPENSE_AMOUNT_COL} text-right text-xs tabular-nums text-gray-900`}>
-                    {formatCurrency(item.amount)}
-                  </span>
-                </>
+                <span className={`${EXPENSE_AMOUNT_COL} text-right text-sm tabular-nums text-gray-900`}>
+                  {formatCurrency(item.amount)}
+                </span>
               }
               actions={
                 isReadOnlySource ? undefined : (
@@ -2719,6 +3109,8 @@ function ExpensePanel({
             />
             );
           })}
+            </div>
+          ))}
         </div>
       )}
       <div className="flex items-end justify-between gap-3 border-t-2 border-gray-900 bg-gray-50 px-3 py-3.5">
@@ -2756,6 +3148,59 @@ function LedgerFootNote({
         {formatCurrency(value)}
       </div>
     </div>
+  );
+}
+
+function SummaryHeading({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="border-t border-gray-200 bg-gray-50 px-6 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+      {children}
+    </div>
+  );
+}
+
+const STORE_OR_ADMIN = /^(store|admin)$/i;
+
+/** "Occupied 25 units & Store, Vacant 5 units" — the office's count, with Store and Admin kept apart. */
+function occupancyOf(sheet: ApartmentBuildingSheet) {
+  const regular = sheet.units.filter((unit) => !STORE_OR_ADMIN.test(unit.unit.trim()));
+  const store = sheet.units.find((unit) => /^store$/i.test(unit.unit.trim()));
+  const occupied = regular.filter((unit) => unit.payStatus !== 'vacant').length;
+  return {
+    occupied,
+    vacant: regular.length - occupied,
+    storeOccupied: Boolean(store && store.payStatus !== 'vacant'),
+  };
+}
+
+function unitsWord(count: number): string {
+  return `${count} ${count === 1 ? 'unit' : 'units'}`;
+}
+
+function OccupancyCard({ sheets }: { sheets: ApartmentBuildingSheet[] }) {
+  if (sheets.length === 0) return null;
+  return (
+    <TableCard title="Occupancy" description="Units with a tenant and units open to rent this cycle">
+      {sheets.map((sheet) => {
+        const { occupied, vacant, storeOccupied } = occupancyOf(sheet);
+        return (
+          <div key={sheet.buildingId} className="border-t border-gray-100 px-6 py-3 first:border-t-0">
+            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">{sheet.shortName}</p>
+            <div className="mt-1.5 flex items-center justify-between gap-4 text-sm">
+              <span className="text-gray-600">Occupied</span>
+              <span className="font-medium tabular-nums text-gray-900">
+                {unitsWord(occupied)}
+                {storeOccupied ? ' & Store' : ''}
+              </span>
+            </div>
+            <div className="mt-1 flex items-center justify-between gap-4 text-sm">
+              <span className="text-gray-600">Vacant</span>
+              <span className="font-medium tabular-nums text-gray-900">{unitsWord(vacant)}</span>
+            </div>
+          </div>
+        );
+      })}
+    </TableCard>
   );
 }
 
@@ -2827,11 +3272,91 @@ function formatPanelDate(iso: string | null): string {
 }
 
 function panelLineAmount(unit: ApartmentUnitBlock, line: ApartmentLedgerLine): number | null {
+  // A part-paid bill still shows the whole bill. The caption says what was received.
+  if (line.balance != null) return (line.kind === 'electric' ? line.electric : line.water) ?? null;
   if (line.amountPaid != null) return line.amountPaid;
   if (line.kind === 'electric' && line.electric != null) return line.electric;
   if (line.kind === 'water' && line.water != null) return line.water;
   if (line.kind === 'rent' && line.unpaid && unit.monthlyRate > 0) return unit.monthlyRate;
   return null;
+}
+
+/** Records part of an electric or water bill. The rest stays owed and shows on the line. */
+function PartPaymentInline({
+  balance,
+  busy,
+  disabled,
+  onSubmit,
+}: {
+  balance: number;
+  busy: boolean;
+  disabled: boolean;
+  onSubmit: (amount: number) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState('');
+  const amount = Number(value);
+  const valid = Number.isFinite(amount) && amount > 0 && amount < balance - 0.009;
+
+  if (!open) {
+    return (
+      <div className="invisible h-0 overflow-hidden group-hover/fee:visible group-hover/fee:h-auto">
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          disabled={disabled}
+          className="mt-1 text-[11px] font-medium text-gray-500 hover:text-gray-800 disabled:opacity-50"
+        >
+          Part payment
+        </button>
+      </div>
+    );
+  }
+  return (
+    <form
+      className="mt-1 flex items-center gap-1"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!valid) return;
+        onSubmit(round2(amount));
+        setOpen(false);
+        setValue('');
+      }}
+    >
+      <label className="sr-only" htmlFor="part-payment-amount">
+        Amount received, less than {formatCurrency(balance)}
+      </label>
+      <input
+        id="part-payment-amount"
+        type="number"
+        inputMode="decimal"
+        min="0"
+        step="0.01"
+        autoFocus
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        placeholder={`Under ${balance.toLocaleString()}`}
+        className="w-24 rounded-md border border-gray-300 px-1.5 py-0.5 text-right text-xs tabular-nums"
+      />
+      <button
+        type="submit"
+        disabled={!valid || disabled}
+        className="rounded-md border border-gray-300 bg-white px-1.5 py-0.5 text-[11px] font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {busy ? 'Saving…' : 'Record'}
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          setOpen(false);
+          setValue('');
+        }}
+        className="text-[11px] text-gray-500 hover:text-gray-800"
+      >
+        Cancel
+      </button>
+    </form>
+  );
 }
 
 function UnitTenantPanel({
@@ -2850,7 +3375,7 @@ function UnitTenantPanel({
   buildingName: string;
   periodLabel: string;
   markingKey: string | null;
-  onMarkPaid: (kind: MarkPaidKind) => void;
+  onMarkPaid: (kind: MarkPaidKind, amount?: number) => void;
   onMarkUnpaid: (kind: MarkPaidKind) => void;
   startDate: string;
   endDate: string;
@@ -2983,7 +3508,11 @@ function UnitTenantPanel({
                 </dl>
               </section>
             ) : (
-              <p className="text-sm text-gray-600">No tenant is assigned to this unit.</p>
+              <p className="text-sm text-gray-600">
+                {movedOutText(unit)
+                  ? `${movedOutText(unit)}. No tenant is assigned now.`
+                  : 'No tenant is assigned to this unit.'}
+              </p>
             )}
 
             <section>
@@ -3024,7 +3553,10 @@ function UnitTenantPanel({
                         ? !line.unpaid && (line.electric != null || line.water != null)
                           ? line.kind
                           : null
-                        : line.kind === 'rent' && unit.tenantId && unit.payStatus === 'paid'
+                        : line.kind === 'rent' &&
+                            unit.tenantId &&
+                            unit.payStatus === 'paid' &&
+                            !line.fromDeposit
                           ? 'rent'
                           : null;
                     const markingPaid = markKind != null && markingKey === `${unit.roomId}:${markKind}`;
@@ -3041,8 +3573,10 @@ function UnitTenantPanel({
                         <div className="min-w-0">
                           <p className="text-sm text-gray-900">{line.label}</p>
                           <p className={`text-xs ${look === 'overdue' ? 'text-rose-600' : 'text-gray-500'}`}>
-                            {line.datePaid
-                              ? `Paid ${line.datePaid}`
+                            {line.balance != null
+                              ? `Paid ${formatCurrency(line.amountPaid ?? 0)} · ${formatCurrency(line.balance)} owed`
+                              : line.datePaid
+                              ? `${line.fromDeposit ? 'Paid from deposit' : 'Paid'} ${line.datePaid}`
                               : look === 'overdue'
                                 ? 'Overdue'
                                 : look === 'unpaid'
@@ -3062,6 +3596,16 @@ function UnitTenantPanel({
                               }}
                             />
                           ) : null}
+                          {markKind === 'electric' || markKind === 'water' ? (
+                            <PartPaymentInline
+                              balance={
+                                line.balance ?? (markKind === 'electric' ? line.electric : line.water) ?? 0
+                              }
+                              busy={markingPaid}
+                              disabled={markingKey != null}
+                              onSubmit={(value) => onMarkPaid(markKind, value)}
+                            />
+                          ) : null}
                           {unmarkKind ? (
                             <LedgerMarkPaidButton
                               text="Mark unpaid"
@@ -3078,6 +3622,22 @@ function UnitTenantPanel({
                   })}
                 </ul>
               )}
+            </section>
+
+            <section>
+              <h3 className="text-sm font-semibold text-gray-900">History</h3>
+              <p className="mt-0.5 text-xs text-gray-500">Changes to this unit in this cycle.</p>
+              <div className="mt-2">
+                <ApartmentHistoryList
+                  startDate={startDate}
+                  endDate={endDate}
+                  roomId={unit.roomId}
+                  refreshToken={unit}
+                  limit={10}
+                  padded={false}
+                  emptyText="No changes recorded for this unit yet."
+                />
+              </div>
             </section>
           </div>
 

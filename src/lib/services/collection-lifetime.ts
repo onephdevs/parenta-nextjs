@@ -5,6 +5,7 @@
 
 import pool from '@/lib/db';
 import { PAYMENT_IS_REVENUE_UNIT } from '@/lib/sql/revenue-unit-filter';
+import { getCollectionBefore } from '@/lib/services/collection-history';
 
 export type LifetimeScope = 'portfolio' | string; // building UUID or 'portfolio'
 
@@ -27,6 +28,11 @@ export interface LifetimePreview {
   periodEnd: string;
   alreadyCommitted: boolean;
   asOfDate: string | null;
+  /**
+   * `committed` is the running total saved by a commit. `records` is counted from the payments the
+   * system holds when nothing has been committed, so the reports agree with Apartment records.
+   */
+  previousSource?: 'committed' | 'records';
 }
 
 function scopeKeyFor(buildingId?: string | null): string {
@@ -130,7 +136,17 @@ export async function previewLifetimeCollection(params: {
     [scopeKey, params.startDate, params.endDate]
   );
 
-  const previousTotal = totals.overallCollection;
+  // Nothing committed yet: count what the system holds from before this period (cash and cheques,
+  // the same basis as the period figure) instead of showing zero.
+  const hasCommittedTotal = Boolean(totals.asOfDate);
+  let previousTotal = totals.overallCollection;
+  if (!hasCommittedTotal) {
+    const before = await getCollectionBefore({
+      beforeDate: params.startDate,
+      buildingId: params.buildingId,
+    });
+    previousTotal = num(before.previousCash + before.previousCheque);
+  }
   return {
     scopeKey,
     buildingId: params.buildingId || null,
@@ -141,6 +157,7 @@ export async function previewLifetimeCollection(params: {
     periodEnd: params.endDate,
     alreadyCommitted: commitCheck.rows.length > 0,
     asOfDate: totals.asOfDate,
+    previousSource: hasCommittedTotal ? 'committed' : 'records',
   };
 }
 
@@ -187,7 +204,16 @@ export async function commitLifetimePeriod(params: {
       `SELECT overall_collection FROM collection_lifetime_totals WHERE scope_key = $1 FOR UPDATE`,
       [scopeKey]
     );
-    const previousTotal = num(totalsResult.rows[0]?.overall_collection);
+    // First commit for this scope: start from what the system already holds before the period, so
+    // committing a later cycle does not drop the earlier ones.
+    let previousTotal = num(totalsResult.rows[0]?.overall_collection);
+    if (!totalsResult.rows[0]) {
+      const before = await getCollectionBefore({
+        beforeDate: params.startDate,
+        buildingId,
+      });
+      previousTotal = num(before.previousCash + before.previousCheque);
+    }
 
     const periodCollection = await sumPeriodCollection(params);
     const overallCollection = num(previousTotal + periodCollection);

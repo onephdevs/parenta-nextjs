@@ -30,7 +30,7 @@ Use this table for the video walkthrough and for day-to-day.
 | Expense **Delete** (trash) | A period expense was entered by mistake. | Click the trash → confirm **Delete expense?**. The line leaves this cycle’s list and totals. | Changing the amount — open the row and use **Edit Expense**. |
 | **View all expenses** | You need the full Expenses list. | Opens `/admin/financial/expenses`. | Adding this period’s line — stay on **Add expense**. |
 | Unit row | See who is in the unit without leaving this page. | Side panel: name, phone, email, lease, and this period’s rent, electric, and water (from the page already loaded). **Mark paid** on an unpaid **Rent**, **Electric**, or **Water** line settles it in one click. **Payment** opens the full form for a partial or non-cash amount. **Full profile** opens the tenant page. Vacant units show no tenant. Off during **Edit bulk**. | Typing rent on this page — there is no rent amount field here. |
-| **Mark paid** (unit panel) | The tenant already has an open rent invoice for this cycle, or the unit already has an electric or water bill, and the money is in hand. | **Rent**: records the invoice’s open balance as a cash payment dated today (or the nearest day inside the cycle), allocates it to that invoice, and gives an OR number and a receipt. **Electric** / **Water**: marks that bill paid. The row and totals update at once. To undo rent, open the receipt and **Void** it. | Collecting when the tenant uploaded a GCash receipt — confirm it under **Payments** → **Pending verification** instead (the button will say so). Also not for a unit with no open invoice for this cycle: use **Add next period** first, or **Payments**. |
+| **Mark paid** (unit panel) | The tenant already has an open rent invoice for this cycle, or the unit already has an electric or water bill, and the money is in hand. | **Rent**: records the invoice’s open balance as a cash payment dated today (or the nearest day inside the cycle), allocates it to that invoice, and gives an OR number and a receipt. **Electric** / **Water**: records the bill's open balance as a cash utility payment (with an OR number) and marks the bill paid. The row and **Total collection** update at once. For a tenant who pays only some of the bill, click **Part payment** on that line, type the amount received (less than what is owed) and **Record**; the line then reads **Paid ₱X · ₱Y owed** until the rest is paid. To undo rent, open the receipt and **Void** it. **Mark unpaid** on an electric or water bill voids the payments made from this page. If the bill was paid by a receipt recorded under **Payments** or imported from the ledger, the page asks you to void that receipt under **Payments** instead. | Collecting when the tenant uploaded a GCash receipt — confirm it under **Payments** → **Pending verification** instead (the button will say so). Also not for a unit with no open invoice for this cycle: use **Add next period** first, or **Payments**. |
 | Expense row | Open that expense’s detail. | `/admin/financial/expenses/[id]` (**Edit Expense** / **Delete**). | Adding a new expense. |
 | **Print** | Paper copy of the ledger on screen. | Browser print dialog. | Excel export — this page has no Export button. |
 | **All reports** | Leave this ledger for another report. | Back to `/admin/reports`. | Switching buildings — use the apartment buttons. |
@@ -61,6 +61,7 @@ Use this table for the video walkthrough and for day-to-day.
 
 **Tenant list**
 - With **All apartments**, each building has its own table with its name and occupied count at the top. With one building picked, there is one table.
+- With **All apartments**, a **Jump to** bar stays at the top while you scroll. Each button shows the building, its unit count, and how many units are **owing** (or **All paid**). Click one to scroll straight to that building. The building in view is highlighted. **Hide units** / **Show units** on a building heading folds its table so the next building is closer; the building's collection line stays visible.
 - Columns: **Unit**, **Note**, **Due date**, **Electric**, **Water**, **Rent**. The note field opens when you click the pen, then saves when you leave it. The tenant name stays on the unit panel. **Mark paid** and **Mark unpaid** appear when you hover that fee. **Mark unpaid** is only on a fee that is already paid. **Mark paid** is on unpaid and overdue fees.
 - A paid amount is green with a check. An unpaid amount is black. An overdue amount is red, and the due date on that row is red too. **Vacant** and **New tenant** stay as a short label under rent.
 - Due date is the lease due day mapped into this cycle, or the date paid once rent is collected.
@@ -72,16 +73,44 @@ Use this table for the video walkthrough and for day-to-day.
 - **Add expense** — dialog. Required: **Amount**, **Description**, **Date**. **Category**: **Cleaning**, **Maintenance**, **Repair**, **Upgrade**, **Garbage collection**, **Food allowance**, **Fuel / diesel**, **Staff salary**, **Refund**, **Cash allowance**, **Other**. **Apartment** required when **All apartments** is selected. Date must be between the cycle start and end. **Save expense** / **Cancel**.
 - Trash **Delete** (`Delete {description}`) — confirm **Delete expense?** / **Delete “{description}”? This cannot be undone.** The line is cancelled and drops off this cycle.
 - **View all expenses** → `/admin/financial/expenses`.
-- Expense columns: **Expense**, **Category**, **Date**, **Amount**. Empty: **No expenses this period. Use Add expense to record one.** Footer **Total expenses**.
+- Expenses are listed in two sections, as on the office sheet: **Monthly expenses** (costs that repeat every cycle: cleaning, garbage, diesel, salary, and the building electric and water bills) and **Other expenses** (one-offs: refunds, surveyor, repairs, supplies). Each section shows its item count and subtotal. The **Add expense** dialog has **Shows under**, which is set from the category (cleaning, garbage collection, fuel / diesel and staff salary start as Monthly) and can be changed.
+- Each row shows the description, then date, apartment, and category underneath, with the **Amount** on the right. Empty: **No expenses this period. Use Add expense to record one.** Footer **Total expenses**.
+- A building electric or water bill that you add as an expense (for example **Electric Bill Aprt-1 Balibago - June**) is counted once. The **Electricity — all units** and **Water — all units** lines from unit readings only appear when no building bill was entered for that apartment.
 
-**Period summary**
-- **Rent**, **Electric**, and **Water** are the charges on the ledger for this cycle. Vacant units are not included in rent.
-- **Total collection** is cash already received. **Net income** is that amount minus **Less expenses**.
-- **Pending for collection** sits under **Total collection** and above **Less expenses**. It is unpaid or partial rent plus unpaid electric and water for occupied units. It is not taken off **Net income**.
-- **Grand total** appears as its own line only when a **Cash allowance** or **Cheque** adjustment is not zero. Otherwise **Net income** is the bottom line.
-- **Deposit collected** is security deposit received during this cycle. **Deposit balance** is what is still held at the end of the cycle. Both sit under net income and are not taken off it.
-- **Cash allowance** / **Cheque** only if those amounts are not zero.
+**Occupancy**
+- One block per apartment: **Occupied** (units with a tenant, plus **& Store** when the store is rented) and **Vacant**. **Admin** is not counted. Units are counted as they were in the cycle on screen.
+
+**Period summary** (same order as the office sheet)
+- **Collection · {apartment}** for each apartment when **All apartments** is selected, then **Total collection**: cash received in the cycle, including rent, electric, water, advance and deposits. Cheques are listed separately.
+- **Less expenses**, then **Net income**.
+- **Less cash allowance** and **Cash for deposit** (net income minus cash allowance) appear when there is a cash allowance or a cheque.
+- **Plus cheque** (for example the hardware rental), then **Grand total**.
+- **Billed this cycle**: **Rent**, **Electric**, **Water** charged on the ledger (vacant units not included in rent), and **Pending for collection** (unpaid or partial rent plus unpaid electric and water for occupied units, not taken off net income).
+- **Held for tenants**: **Deposit collected** (security deposit received this cycle, already inside **Total collection**) and **Deposit balance** (still held at the end of the cycle).
 - The summary label names the scope: **All apartments · {period}** or **{Building} · {period}**.
+
+**Utility bills vs billed**
+- Under Period summary, per apartment: the provider's electric and water bill (the **Electric Bill …** / **Water Bill …** expense) against the sum billed to units, and the **Difference**. A dash means no building bill is entered for the cycle.
+
+**Running collection**
+- **Previous collection**, **This cycle** and **Overall collection**. The office sheet types in a previous total by hand; the system can only add up the payments recorded in it. **How this is counted** lists each earlier cycle and links to it. When All apartments is selected there is also an **Overall** line per apartment.
+
+**Opening balance** (once per apartment, not typed into code)
+- **Set opening balance** on the Running collection card opens the **Opening balance** dialog. Check **Stands as of**: it defaults to the day before the cycle on screen starts (for 16 Jun – 15 Jul that is 15 Jun 2026).
+- **Import from the sheet**: drop the same apartment records sheet you keep each cycle (.xlsx or .csv). The page reads the **Previous Total Collection** line under each apartment's collection, picks the apartment from the heading (for example “Aprt-1 Balibago Collection =”), and shows it with the sheet's own collection and overall figures so you can see the sheet adds up. If it cannot tell the apartment, choose it. Or click **Type an amount instead**.
+- The dialog says how many pesos of payments the system already holds up to that date. They are counted inside the opening balance, not on top of it, so nothing is counted twice. Payments dated after it add to it.
+- **Save opening balance**. Then **Previous collection** = opening balance + recorded payments after its date, and the reports (portfolio, collected amount, disbursement) use the same figure. **How this is counted** shows the opening balance with its date and source file.
+- To change it, import or type again: the new figure replaces the old one. **Remove** returns that apartment to counting recorded payments only. Every save and removal is in **History** with who did it and the old and new amount.
+- Viewing a cycle earlier than the opening balance's date does not include it.
+
+**Paid from deposit, moved out**
+- Rent covered by the tenant's deposit shows as paid with **From deposit** and is not part of **Total collection**, because no cash came in.
+- A unit whose tenant left in the cycle shows **Moved out {date}** and, when a refund expense is recorded for that unit, **refund ₱X**. The unit panel shows the same line.
+
+**History**
+- The **History** card (under Period summary) lists who changed what in the cycle on screen, newest first: rent or utilities marked paid or unpaid, utilities saved or imported, notes saved or cleared, expenses added or removed, and the period being opened. Opening a unit shows the same list for that unit only.
+- **All history** opens **Activity** (`/admin/activity?source=apartment-records`) with every change made from this page, across cycles. Each entry shows the person who made it and the time.
+- Entries are a record and cannot be edited or deleted from here.
 
 **Not on this page**
 - No search, pagination, column sort, bulk delete of units, or Excel/PDF export.

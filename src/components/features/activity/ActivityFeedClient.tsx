@@ -91,6 +91,7 @@ export default function ActivityFeedClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const deepLinkId = searchParams.get('id');
+  const source = searchParams.get('source') || '';
 
   const [items, setItems] = useState<ActivityItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -134,6 +135,7 @@ export default function ActivityFeedClient() {
       if (q.trim()) params.set('q', q.trim());
       if (from) params.set('from', from);
       if (to) params.set('to', to);
+      if (source) params.set('source', source);
 
       const res = await fetch(`/api/activity?${params}`, { credentials: 'include' });
       const data = await res.json();
@@ -149,7 +151,7 @@ export default function ActivityFeedClient() {
     } finally {
       setLoading(false);
     }
-  }, [page, category, actionType, q, from, to]);
+  }, [page, category, actionType, q, from, to, source]);
 
   useEffect(() => {
     fetchFeed();
@@ -182,6 +184,23 @@ export default function ActivityFeedClient() {
         title="Recent Activity"
         description="Chronological audit of meaningful changes across the app."
       />
+
+      {source === 'apartment-records' && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-purple-200 bg-purple-50 px-4 py-2.5 text-sm text-purple-900">
+          <span>
+            Showing changes made from <strong>Apartment records</strong> only.
+          </span>
+          <Link href="/admin/activity" className="font-medium underline hover:no-underline">
+            Show all activity
+          </Link>
+          <Link
+            href="/admin/reports/apartment-records"
+            className="ml-auto font-medium underline hover:no-underline"
+          >
+            Back to Apartment records
+          </Link>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
         <ListSummaryCard

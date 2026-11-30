@@ -1,6 +1,11 @@
 /**
  * Tiny in-process TTL cache for single-instance Hostinger/PM2 deploys.
  * Not shared across processes — use Redis only if multi-instance is introduced.
+ *
+ * On Vercel every request can land on a different instance, and invalidating the cache on the
+ * instance that handled a write does nothing for the others. That served stale pages right
+ * after a save (an expense or payment would vanish for up to a minute). There the cache is
+ * switched off so every read comes from the database.
  */
 
 interface CacheEntry<T> {
@@ -10,7 +15,11 @@ interface CacheEntry<T> {
 
 const store = new Map<string, CacheEntry<unknown>>();
 
+/** True when more than one instance can serve requests, so a local cache could be stale. */
+const CACHE_DISABLED = Boolean(process.env.VERCEL) || process.env.DISABLE_MEMORY_CACHE === '1';
+
 export function cacheGet<T>(key: string): T | undefined {
+  if (CACHE_DISABLED) return undefined;
   const entry = store.get(key);
   if (!entry) return undefined;
   if (Date.now() > entry.expiresAt) {
@@ -21,6 +30,7 @@ export function cacheGet<T>(key: string): T | undefined {
 }
 
 export function cacheSet<T>(key: string, value: T, ttlMs: number): void {
+  if (CACHE_DISABLED) return;
   store.set(key, { value, expiresAt: Date.now() + ttlMs });
 }
 

@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { getExpenses, createExpense } from '@/lib/api/expenses';
 import { logActivitySafe } from '@/lib/services/activity-logger';
+import { expenseHistoryMetadata } from '@/lib/services/apartment-records-history';
 import { EXPENSE_CATEGORIES, normalizeExpenseCategory } from '@/lib/constants/bills-expenses';
 
 export async function GET(request: NextRequest) {
@@ -105,6 +106,7 @@ export async function POST(request: NextRequest) {
       expenseDate,
       receiptUrl: body.receiptUrl || '',
       notes: body.notes || '',
+      isRecurring: body.isRecurring === true,
     };
 
     const expense = await createExpense(expenseData);
@@ -120,7 +122,10 @@ export async function POST(request: NextRequest) {
       entityLabel: description,
       afterData: expense as unknown as Record<string, unknown>,
       link: expenseId ? `/admin/financial/expenses/${expenseId}` : '/admin/financial/expenses',
-      metadata: { link: expenseId ? `/admin/financial/expenses/${expenseId}` : '/admin/financial/expenses' },
+      metadata: {
+        link: expenseId ? `/admin/financial/expenses/${expenseId}` : '/admin/financial/expenses',
+        ...expenseHistoryMetadata({ ...expenseData, ...(expense as unknown as Record<string, unknown>) }),
+      },
     });
     
     return NextResponse.json({ expense }, { status: 201 });

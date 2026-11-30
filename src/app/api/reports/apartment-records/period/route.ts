@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/api-auth';
-import { logActivitySafe } from '@/lib/services/activity-logger';
+import { logApartmentActivity } from '@/lib/services/apartment-records-history';
+import { rangeFromMonthKey } from '@/lib/services/portfolio-ledger-service';
 import { invalidateDashboardCache } from '@/lib/cache/memory-cache';
 import { openApartmentBillingPeriod } from '@/lib/services/apartment-records-service';
 
@@ -30,24 +31,30 @@ export async function POST(request: NextRequest) {
     const result = await openApartmentBillingPeriod({ monthKey, buildingId });
     invalidateDashboardCache();
 
-    if (result.invoicesCreated > 0) {
-      logActivitySafe({
-        actorUserId: session?.user?.id || null,
-        actorRole: 'admin',
-        actionType: 'bulk.invoices_generated',
-        category: 'system',
-        entityType: 'bulk_operation',
-        entityLabel: `${result.invoicesCreated} rent invoice(s) for ${result.periodLabel}`,
-        afterData: {
-          monthKey: result.monthKey,
-          invoicesCreated: result.invoicesCreated,
-          invoicesSkipped: result.invoicesSkipped,
-          occupiedUnits: result.occupiedUnits,
-          buildingId,
-        },
-        link: `/admin/reports/apartment-records?month=${result.monthKey}`,
-      });
-    }
+    // Always recorded, even when every invoice already existed, so the history shows who opened the cycle.
+    const range = rangeFromMonthKey(result.monthKey);
+    logApartmentActivity({
+      actorUserId: session?.user?.id || null,
+      actionType: 'apartment.period_opened',
+      category: 'invoices',
+      entityType: 'bulk_operation',
+      label: `${result.periodShortLabel || result.periodLabel}`,
+      startDate: range.startDate,
+      endDate: range.endDate,
+      buildingId,
+      summary:
+        result.invoicesCreated > 0
+          ? `${result.invoicesCreated} rent invoice${result.invoicesCreated === 1 ? '' : 's'} created, ${result.invoicesSkipped} already in place`
+          : 'All rent invoices were already in place',
+      afterData: {
+        monthKey: result.monthKey,
+        invoicesCreated: result.invoicesCreated,
+        invoicesSkipped: result.invoicesSkipped,
+        occupiedUnits: result.occupiedUnits,
+        buildingId,
+      },
+      notify: result.invoicesCreated > 0,
+    });
 
     const invoicePart =
       result.invoicesCreated > 0
