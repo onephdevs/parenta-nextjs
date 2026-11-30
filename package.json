@@ -22,7 +22,9 @@
     "test:occupancy": "node scripts/test-occupancy-reconcile.mjs",
     "test:unit": "vitest run",
     "test:training-recordings": "playwright test e2e/training-recordings --project=chromium",
-    "test:qa": "playwright test e2e/qa --project=chromium"
+    "test:qa": "playwright test e2e/qa --project=chromium",
+    "wipe:app-data": "npx tsx --env-file=.env.local scripts/wipe-app-data.ts",
+    "import:sheet3": "npx tsx --env-file=.env.local scripts/import-sheet3.ts"
   },
   "dependencies": {
     "@headlessui/react": "^2.2.9",

@@ -17,6 +17,23 @@ description: >-
 
 # Excel ledger sync
 
+## Current way to load Sheet3 (use this first)
+
+The sheet is read straight from the CSV (`data/imports/alfonso-apartment-sheet3.csv`), not from hand-typed arrays.
+
+```bash
+npm run wipe:app-data            # dry run: real row counts, rolled back
+npm run wipe:app-data -- --commit   # back up first: pg_dump -Fc "$DIRECT_URL" -f ~/parenta-backups/x.dump
+npm run import:sheet3            # check only: sheet totals, units exist, no leases yet, not imported before
+npm run import:sheet3 -- --commit   # import, then re-read the database and compare with the sheet
+```
+
+- Leases are made by `ensureLeaseForUnit` (the service the Apartment records page uses), so every occupied unit gets a lease, a stand-in tenant ("Tenant Unit N"), a billing day and an occupied status. Nobody is named on the sheet. Move-in dates are not on the sheet either: new tenants use their paid date, everyone else is dated the month before the period on the rent due day.
+- The check blocks the import on errors (a unit missing, rent without a date, rows that do not add up to the sheet's collection, expenses, grand total or occupancy counts, leases already present, sheet already imported). Warnings are printed but do not block (partial rent, the Unit 27 deposit note, the sheet's own meter totals skipping bills written only on the Electric/Water Bill rows, undated expenses).
+- After the import it checks 29 things, including that Apartment records for 2026-07 shows collection 248,792, expenses 110,353, grand total 143,439, 34 occupied units and 3 new tenants.
+- It does not create portal logins, contacts, task cards, activity, invoices, or Aug/Sep rent invoices. The nightly job opens the current cycle's invoices. The older scripts below (and `verify:excel-ledger`, which expects their Aug/Sep invoices, portal users and cards) describe the previous load and no longer match a freshly imported database.
+- Grand total is ₱143,439 (the current CSV), not the ₱144,570 in the older table below.
+
 Source of truth is the Jun 16–Jul 15 2026 apartment spreadsheet, encoded in:
 
 - `scripts/seed-apartment1-tenants.mjs` / `seed-apartment2-tenants.mjs` — profiles + portal users + leases

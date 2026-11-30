@@ -1767,10 +1767,25 @@ export default function ApartmentRecordsView({
             <SummaryRow label="Electric" value={s.electricTotal} />
             <SummaryRow label="Water" value={s.waterTotal} />
             <SummaryRow
-              label="Pending for collection"
+              label={
+                orderedSheets.length === 1
+                  ? `Pending for collection · ${orderedSheets[0].shortName}`
+                  : 'Pending for collection'
+              }
               value={charges.pending}
               title="Charged this cycle and not yet collected. Net income uses money already received, so this is not deducted."
             />
+            {orderedSheets.length > 1
+              ? orderedSheets.map((sheet) => (
+                  <SummaryRow
+                    key={`pending-${sheet.buildingId}`}
+                    variant="note"
+                    label={sheet.shortName}
+                    value={cycleChargeTotals([sheet]).pending}
+                    title={`Charged this cycle at ${sheet.shortName} and not yet collected.`}
+                  />
+                ))
+              : null}
             <SummaryHeading>Held for tenants</SummaryHeading>
             <SummaryRow
               label="Deposit collected"
