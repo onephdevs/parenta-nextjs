@@ -1760,6 +1760,7 @@ export default function ApartmentRecordsView({
                 onToggleCollapsed={() => toggleSheetCollapsed(sheet.buildingId)}
                 bulkMode={bulkMode}
                 selectedIds={selectedIds}
+                openRoomId={openRoomId}
                 drafts={drafts}
                 onToggleUnit={toggleUnit}
                 onToggleSheet={() => toggleSheet(sheet.units)}
@@ -2178,7 +2179,7 @@ export default function ApartmentRecordsView({
           <SetOccupantDialog
             isOpen={occupantDialog === 'set'}
             onClose={() => setOccupantDialog(null)}
-            unit={openUnitPanel.unit}
+            unit={currentOccupantUnit(openUnitPanel.unit)}
             monthKey={data.monthKey}
             onSaved={() => {
               clearCachedJson();
@@ -2188,7 +2189,7 @@ export default function ApartmentRecordsView({
           <MoveOutDialog
             isOpen={occupantDialog === 'moveout'}
             onClose={() => setOccupantDialog(null)}
-            unit={openUnitPanel.unit}
+            unit={currentOccupantUnit(openUnitPanel.unit)}
             onSaved={() => {
               clearCachedJson();
               refreshInBackground();
@@ -2428,6 +2429,7 @@ function BuildingTenantList({
   onToggleCollapsed,
   bulkMode,
   selectedIds,
+  openRoomId,
   drafts,
   onToggleUnit,
   onToggleSheet,
@@ -2447,6 +2449,7 @@ function BuildingTenantList({
   onToggleCollapsed: () => void;
   bulkMode: boolean;
   selectedIds: string[];
+  openRoomId: string | null;
   drafts: Record<string, UtilityDraft>;
   onToggleUnit: (roomId: string) => void;
   onToggleSheet: () => void;
@@ -2493,14 +2496,7 @@ function BuildingTenantList({
       {collapsed ? null : sheet.units.length === 0 ? (
         <p id={listId} className="px-6 py-8 text-sm text-gray-500">No units in this apartment yet.</p>
       ) : (
-        <div
-          id={listId}
-          className={
-            collapsible
-              ? 'max-h-[min(30rem,calc(100vh-22rem))] overflow-auto'
-              : 'max-h-[min(42rem,calc(100vh-16rem))] overflow-auto'
-          }
-        >
+        <div id={listId}>
           <WorkItemHeader
             className="sticky top-0 z-10 bg-slate-50"
             leading={
@@ -2534,6 +2530,7 @@ function BuildingTenantList({
               unit={unit}
               bulkMode={bulkMode}
               selected={selectedIds.includes(unit.roomId)}
+              active={openRoomId === unit.roomId}
               draft={drafts[unit.roomId]}
               onToggle={() => onToggleUnit(unit.roomId)}
               onDraftChange={onDraftChange}
@@ -2712,10 +2709,18 @@ function UnitNoteFields({
   );
 }
 
+/** The dialogs treat any tenant on the unit as the current occupant, so a moved-out unit has none. */
+function currentOccupantUnit(unit: ApartmentUnitBlock): ApartmentUnitBlock {
+  return unit.payStatus === 'vacant' && unit.tenantId
+    ? { ...unit, tenantId: null, tenantName: null, phone: null, email: null }
+    : unit;
+}
+
 function UnitRecordRow({
   unit,
   bulkMode,
   selected,
+  active,
   draft,
   onToggle,
   onDraftChange,
@@ -2730,6 +2735,8 @@ function UnitRecordRow({
   unit: ApartmentUnitBlock;
   bulkMode: boolean;
   selected: boolean;
+  /** The unit whose panel is open: stays highlighted until the panel closes. */
+  active: boolean;
   draft?: UtilityDraft;
   onToggle: () => void;
   onDraftChange: (roomId: string, field: keyof UtilityDraft, value: string) => void;
@@ -2910,7 +2917,13 @@ function UnitRecordRow({
         </>
       }
       dotTone={statusTone(unit.payStatus, dateOverdue)}
-      className={selected ? 'bg-sky-50/70 hover:bg-sky-50/80' : undefined}
+      className={
+        active
+          ? 'bg-slate-100 shadow-[inset_3px_0_0_0_theme(colors.gray.900)] hover:bg-slate-100'
+          : selected
+            ? 'bg-sky-50/70 hover:bg-sky-50/80'
+            : undefined
+      }
     />
   );
 }
@@ -3496,7 +3509,8 @@ function UnitTenantPanel({
   const [slidIn, setSlidIn] = useState(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const occupied = Boolean(unit.tenantId);
+  // A unit moved out this period still carries the last tenant for its history, but it has no one in it.
+  const occupied = Boolean(unit.tenantId) && unit.payStatus !== 'vacant';
   const dueOverdue =
     isPastDue(unit.dueDate) &&
     (unit.payStatus === 'unpaid' ||
