@@ -221,7 +221,6 @@ Core rule: a **room** belongs to a **building**; an active **tenant_room_assignm
 | Uploads | Vercel Blob (and/or local `public/uploads` in some paths) |
 | Email | Gmail app password (optional notifications) |
 | Production hosting | Vercel (`parenta-nextjs.vercel.app`); domain parenta.com.mx |
-| Legacy | Hostinger/PM2 scripts exist but are legacy |
 
 Local: `npm run dev` → port **3030**.
 

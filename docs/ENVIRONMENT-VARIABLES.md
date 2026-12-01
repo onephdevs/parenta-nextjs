@@ -85,9 +85,9 @@ PORT=3030
 ```
 
 **Description:** Port number for the application  
-**Required:** ✅ YES (for Hostinger deployment)  
+**Required:** No on Vercel (it sets the port). Used for local dev.  
 **Default:** 3030  
-**Note:** Hostinger uses port 3030 for Node.js apps
+**Note:** Local dev runs on port 3030.
 
 ---
 
@@ -176,7 +176,7 @@ PORT=3030
 
 ### Production: `.env.production`
 
-For deployment on Hostinger or other servers:
+For a self-hosted server (production on Vercel uses the project's environment variables instead):
 
 ```bash
 # ========================================
@@ -379,7 +379,7 @@ Use this checklist when setting up a new environment:
 - [ ] `NEXTAUTH_SECRET` - Secure random key
 - [ ] `NEXTAUTH_URL` - Your app's URL
 - [ ] `NODE_ENV` - development or production
-- [ ] `PORT` - 3030 (for Hostinger)
+- [ ] `PORT` - 3030 (local dev only)
 
 ### Optional (Recommended) ⚠️
 - [ ] `GMAIL_USER` - For email notifications

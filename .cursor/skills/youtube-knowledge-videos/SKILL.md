@@ -85,7 +85,7 @@ The article loop already sets `youtubeId` from that map. `KnowledgeArticleView` 
 
 ### 4. Production
 
-If the user wants vercel.app updated, follow the `vercel-prod-deploy` skill (`npx vercel deploy --prod --yes`). Hostinger is a separate pipeline.
+If the user wants vercel.app updated, follow the `vercel-prod-deploy` skill (`npx vercel deploy --prod --yes`).
 
 YouTube may still be processing for a few minutes after upload; a black embed can mean encoding, not a missing id.
 

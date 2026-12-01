@@ -14,8 +14,6 @@ Pushing to GitHub does **not** guarantee Vercel rebuilt. This project’s GitHub
 
 Do this only when the user wants Vercel updated (deploy, “make vercel match local”, “latest deploy was N hours ago”, confirm vercel.app has the new UI).
 
-Hostinger (`https://parenta.com.mx`) is a **separate** pipeline. Never claim it updated because Vercel did.
-
 ## Safety
 
 - Never commit unless the user asked to commit/push
@@ -101,7 +99,6 @@ Tell the user:
 - Git SHA local/`origin/main` vs previous Vercel SHA
 - Whether the upload included **uncommitted** files
 - Hard-refresh `/` and `/admin` (or incognito)
-- Hostinger was **not** updated
 
 ## Examples
 

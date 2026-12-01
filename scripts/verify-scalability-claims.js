@@ -695,7 +695,7 @@ async function main() {
     connectionTimeoutMillis: 10000,
     scriptPools: 'many (CLI only)',
     prismaClient: false,
-    deployTarget: 'Hostinger shared + PM2 single process (not serverless)',
+    deployTarget: 'Vercel (serverless)',
     maxConcurrentConnections: 10,
     note: 'Production does not assign globalThis.__parentaPgPool; OK for single module load under PM2, weaker if module re-evaluated.',
   };

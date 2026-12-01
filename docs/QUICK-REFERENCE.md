@@ -47,12 +47,3 @@ vercel inspect parenta-nextjs.vercel.app
 ## Database
 
 Supabase PostgreSQL (external). App hosting is Vercel only.
-
-## Legacy Hostinger
-
-Hostinger/PM2 scripts under `scripts/deploy-*.sh` and `scripts/ssh-hostinger.sh` are **legacy**. Do not use for production. If an old PM2 process is still running on Hostinger, stop it:
-
-```bash
-# Only if scripts/.deploy-secrets is configured locally
-./scripts/ssh-hostinger.sh stop
-```

@@ -142,7 +142,6 @@ Ensure ALL pages and components use the global currency context instead of hardc
 - [ ] Test currency switching in Settings
 - [ ] Verify database default is PHP
 - [ ] Test on Vercel production
-- [ ] Test on Hostinger production
 
 ## Implementation Strategy
 
@@ -219,7 +218,6 @@ vercel --prod
 - [ ] All pages manually verified
 - [ ] Build succeeds with no errors
 - [ ] Deployed to Vercel
-- [ ] Deployed to Hostinger
 - [ ] Tested on production
 - [ ] Documentation updated
 - [ ] Task marked complete

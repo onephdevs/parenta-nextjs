@@ -1,5 +1,5 @@
 /**
- * Tiny in-process TTL cache for single-instance Hostinger/PM2 deploys.
+ * Tiny in-process TTL cache for a single server instance.
  * Not shared across processes — use Redis only if multi-instance is introduced.
  *
  * On Vercel every request can land on a different instance, and invalidating the cache on the
