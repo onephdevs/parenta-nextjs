@@ -152,6 +152,6 @@ https://youtu.be/UnoXLo2l17U
 
 - **Export:** the Export menu on Apartment records downloads the period as CSV or PDF, and the status report as CSV or PDF. The records CSV can be imported again with Import CSV.
 - **Status report:** open it from the Status report button, or go to `/admin/reports/apartment-records/status`. Units are grouped as overdue, unpaid, part paid, paid and vacant, with what is owed and the monthly rent lost to vacant units.
-- **Billing period:** Settings → System → Billing period. Choose "16th to 15th" (December = Nov 16 to Dec 15) or "Calendar month" (December = Dec 1 to Dec 31). One setting for all properties. After the 16th, "today's period" moves to the next one.
+- **Billing period:** Settings → System → Billing period. Choose "Half-month (16th to 15th)" (December = Nov 16 to Dec 15) or "Per month (calendar month)" (December = Dec 1 to Dec 31). One setting for all properties. After the 16th, "today's period" moves to the next one.
 - **Move-out note:** the Move out dialog writes a note about how the security deposit was applied, refunded or kept. You can edit it. It is saved on the lease and in the unit's history. A last day in the future is not accepted.
 - **Dashboard:** the money block uses the same numbers as Apartment records: total collection, electricity, water and other expenses, net income (collections − expenses), and the grand total.

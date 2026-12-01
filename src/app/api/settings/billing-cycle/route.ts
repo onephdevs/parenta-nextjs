@@ -23,7 +23,7 @@ export async function PUT(request: NextRequest) {
     const raw = String(body?.mode ?? '');
     if (!BILLING_CYCLE_OPTIONS.some((option) => option.value === raw)) {
       return NextResponse.json(
-        { success: false, error: 'Choose "16th to 15th" or "Calendar month"' },
+        { success: false, error: 'Choose "Half-month (16th to 15th)" or "Per month (calendar month)"' },
         { status: 400 }
       );
     }

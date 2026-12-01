@@ -708,8 +708,8 @@ export default function SettingsClient({ session: _session }: SettingsClientProp
                   </p>
                   <div role="radiogroup" aria-label="Billing period" className="grid gap-3 sm:grid-cols-2">
                     {[
-                      { value: 'cycle_16_15' as const, label: '16th to 15th', example: 'December = Nov 16 to Dec 15' },
-                      { value: 'calendar' as const, label: 'Calendar month', example: 'December = Dec 1 to Dec 31' },
+                      { value: 'cycle_16_15' as const, label: 'Half-month (16th to 15th)', example: 'December = Nov 16 to Dec 15' },
+                      { value: 'calendar' as const, label: 'Per month (calendar month)', example: 'December = Dec 1 to Dec 31' },
                     ].map((option) => (
                       <label
                         key={option.value}

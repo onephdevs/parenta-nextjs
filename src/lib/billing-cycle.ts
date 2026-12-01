@@ -17,8 +17,8 @@ export const BILLING_CYCLE_KEY = 'apartment_billing_cycle';
 export const DEFAULT_BILLING_CYCLE: BillingCycleMode = 'cycle_16_15';
 
 export const BILLING_CYCLE_OPTIONS: Array<{ value: BillingCycleMode; label: string; example: string }> = [
-  { value: 'cycle_16_15', label: '16th to 15th', example: 'December = Nov 16 to Dec 15' },
-  { value: 'calendar', label: 'Calendar month', example: 'December = Dec 1 to Dec 31' },
+  { value: 'cycle_16_15', label: 'Half-month (16th to 15th)', example: 'December = Nov 16 to Dec 15' },
+  { value: 'calendar', label: 'Per month (calendar month)', example: 'December = Dec 1 to Dec 31' },
 ];
 
 let activeMode: BillingCycleMode = DEFAULT_BILLING_CYCLE;
