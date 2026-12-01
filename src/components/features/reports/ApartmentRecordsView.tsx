@@ -3027,7 +3027,7 @@ function UnitRecordRow({
         </>
       }
       dotTone={statusTone(unit.payStatus, dateOverdue)}
-      className={`${unitRowMarker(unit.roomId)} ${
+      className={`group/row ${unitRowMarker(unit.roomId)} ${
         active
           ? 'bg-white shadow-[inset_3px_0_0_0_theme(colors.gray.900)] hover:bg-white'
           : selected
@@ -3061,14 +3061,14 @@ interface MarkPaidAction {
   onClick: () => void;
 }
 
-/** Small inline action. Hidden until the pointer is on that fee. */
+
 function LedgerMarkPaidButton({ text, action }: { text: string; action: MarkPaidAction }) {
   return (
     <div
       className={
         action.busy
           ? ''
-          : 'invisible h-0 overflow-hidden group-hover/fee:visible group-hover/fee:h-auto'
+          : 'invisible h-0 overflow-hidden group-hover/row:visible group-hover/row:h-auto group-focus-within/row:visible group-focus-within/row:h-auto'
       }
     >
       <button
