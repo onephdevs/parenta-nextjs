@@ -107,7 +107,14 @@ export function ApartmentHistoryList({
       {items.map((item) => (
         <li key={item.id} className={`${px} py-3`}>
           <p className="text-sm text-gray-900">{item.description}</p>
-          {item.detail ? <p className="mt-0.5 text-xs text-gray-600">{item.detail}</p> : null}
+          {item.detail ? (
+            <p
+              className="mt-0.5 line-clamp-3 break-words text-xs text-gray-600"
+              title={item.detail}
+            >
+              {item.detail}
+            </p>
+          ) : null}
           <p className="mt-0.5 text-xs text-gray-500">{whenLabel(item.createdAt)}</p>
         </li>
       ))}

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/api-auth';
+import { loadBillingCycleMode } from '@/lib/billing-cycle-settings';
 import { moveOutUnit, UnitLeaseError } from '@/lib/services/unit-lease-service';
+import { MOVE_OUT_NOTE_MAX, sanitizeMoveOutNote } from '@/lib/move-out-note';
 import {
   getMoveOutSettlementPreview,
   type MoveOutSettlementInput,
@@ -57,6 +59,7 @@ export async function GET(request: NextRequest) {
   try {
     const { error } = await requireAdmin();
     if (error) return error;
+    await loadBillingCycleMode();
 
     const roomId = request.nextUrl.searchParams.get('roomId') || '';
     if (!UUID_RE.test(roomId)) {
@@ -87,9 +90,12 @@ export async function GET(request: NextRequest) {
 
 /**
  * POST /api/reports/apartment-records/move-out
- * Body: { roomId, endDate?, settlement?: { applyToUnpaid?, refundAmount?, forfeitAmount?, note? } }
- * Ends the tenancy (the lease stays as history) and marks the unit vacant. With a settlement, the
- * tenant's deposit is applied, refunded and/or kept in the same transaction.
+ * Body: { roomId, endDate?, note?, settlement?: { applyToUnpaid?, refundAmount?, forfeitAmount?, note? } }
+ * Ends the tenancy (the lease stays as history) and marks the unit vacant (or reserved when someone
+ * is holding it). With a settlement, the tenant's deposit is applied, refunded and/or kept in the
+ * same transaction. `note` (up to 500 characters) documents how the deposit was applied; it is
+ * added to the lease notes, the unit history and the deposit ledger rows. `endDate` cannot be in
+ * the future or before the lease started.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -107,17 +113,42 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: parsed.error, code: 'invalid_settlement' }, { status: 400 });
     }
 
+    if (body.note !== undefined && body.note !== null && typeof body.note !== 'string') {
+      return NextResponse.json({ success: false, error: 'The note must be text.', code: 'invalid_note' }, { status: 400 });
+    }
+    if (typeof body.note === 'string' && body.note.trim().length > MOVE_OUT_NOTE_MAX) {
+      return NextResponse.json(
+        { success: false, error: `The note can be up to ${MOVE_OUT_NOTE_MAX} characters.`, code: 'invalid_note' },
+        { status: 400 }
+      );
+    }
+    const note = sanitizeMoveOutNote(body.note);
+
     const result = await moveOutUnit({
       roomId,
       endDate,
       actorUserId: session?.user?.id || null,
       settlement: parsed.settlement ?? null,
+      note,
     });
 
-    return NextResponse.json({ success: true, data: result, message: 'Moved out. The unit is vacant.' });
+    return NextResponse.json({
+      success: true,
+      data: result,
+      message:
+        result.roomStatus === 'reserved'
+          ? 'Moved out. The unit is reserved for the next tenant.'
+          : 'Moved out. The unit is vacant.',
+    });
   } catch (err) {
     if (err instanceof UnitLeaseError) {
-      const status = err.code === 'invalid_settlement' ? 400 : 409;
+      const badRequest = [
+        'invalid_settlement',
+        'invalid_date',
+        'future_move_out',
+        'before_lease_start',
+      ].includes(err.code);
+      const status = badRequest ? 400 : 409;
       return NextResponse.json({ success: false, error: err.message, code: err.code }, { status });
     }
     console.error('POST /api/reports/apartment-records/move-out error:', err);

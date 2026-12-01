@@ -4,16 +4,19 @@
  */
 
 import pool from '@/lib/db';
+import { cycleBounds, monthKeyForDate } from '@/lib/billing-cycle';
+import { loadBillingCycleMode } from '@/lib/billing-cycle-settings';
 import { cacheGet, cacheSet } from '@/lib/cache/memory-cache';
 import { scopePortfolioLedger } from '@/lib/portfolio-ledger-scope';
 import { EFFECTIVE_DUE_SQL } from '@/lib/billing/invoice-due';
 import { formatReportCategoryLabel } from '@/lib/constants/bills-expenses';
+import { utilityBillLiveSql } from '@/lib/services/period-money-rules';
 import {
-  cashAllowanceExpenseSql,
-  expenseLiveSql,
-  operatingExpenseSql,
-  utilityBillLiveSql,
-} from '@/lib/services/period-money-rules';
+  bucketExpenses,
+  buildDashboardMoney,
+  classifyDashboardExpense,
+  roundMoney,
+} from '@/lib/dashboard-net-income';
 import type {
   ExpenseCategoryRow,
   LedgerAlert,
@@ -22,6 +25,7 @@ import type {
   PropertyCardData,
   RentRollRow,
   RentRollStatus,
+  UtilityRecoveryRow,
   WaterfallStep,
 } from '@/lib/portfolio-ledger-types';
 import { PAYMENT_IS_REVENUE_UNIT, ROOM_IS_REVENUE } from '@/lib/sql/revenue-unit-filter';
@@ -41,10 +45,6 @@ export type {
 
 const PAID = `p.payment_status IN ('paid', 'completed', 'confirmed')`;
 const OPEN_INVOICE = `i.invoice_status IN ('sent', 'partial', 'overdue')`;
-/** Operating expenses only — cash allowance / owner draws are a separate waterfall line */
-const OPERATING_EXPENSE = operatingExpenseSql('e');
-const CASH_ALLOWANCE_EXPENSE = cashAllowanceExpenseSql('e');
-const EXPENSE_LIVE = expenseLiveSql('e');
 const UTILITY_BILL_LIVE = utilityBillLiveSql('ub');
 /** Excel Total Collection = all paid cash (rent, advance, utility, deposit); cheques are added later */
 const COLLECTION_PAYMENT = `
@@ -91,13 +91,11 @@ function monthKey(year: number, month1: number): string {
 
 function rangeFromYearMonth(year: number, month1: number) {
   /**
-   * Apartment records billing cycle: 16th of previous month → 15th of selected month.
-   * Example: July 2026 → 2026-06-16 … 2026-07-15
+   * The billing period named by (year, month). With the 16th-15th setting, July 2026 is
+   * 2026-06-16 ... 2026-07-15; with the calendar-month setting it is 2026-07-01 ... 2026-07-31.
+   * See src/lib/billing-cycle.ts.
    */
-  const end = new Date(Date.UTC(year, month1 - 1, 15));
-  const start = new Date(Date.UTC(year, month1 - 2, 16));
-  const priorEnd = new Date(Date.UTC(year, month1 - 2, 15));
-  const priorStart = new Date(Date.UTC(year, month1 - 3, 16));
+  const { start, end, priorStart, priorEnd } = cycleBounds(year, month1);
   const iso = (d: Date) => d.toISOString().slice(0, 10);
   const startLabel = start.toLocaleDateString('en-US', {
     month: 'short',
@@ -134,6 +132,12 @@ export function manilaMonthRange(anchor = new Date()) {
   }).formatToParts(anchor);
   const year = Number(parts.find((p) => p.type === 'year')?.value);
   const month = Number(parts.find((p) => p.type === 'month')?.value);
+  const day = Number(parts.find((p) => p.type === 'day')?.value);
+  // The period today falls in: on Dec 20 the 16th-15th period is January's.
+  const key = monthKeyForDate(
+    `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+  );
+  if (key) return rangeFromYearMonth(Number(key.slice(0, 4)), Number(key.slice(5, 7)));
   return rangeFromYearMonth(year, month);
 }
 
@@ -236,16 +240,19 @@ export async function getPortfolioLedger(params: {
   endDate?: string;
   buildingId?: string | null;
 }): Promise<PortfolioLedgerData> {
+  await loadBillingCycleMode();
   const current = manilaMonthRange();
   const range = params.month
     ? rangeFromMonthKey(params.month)
     : params.startDate && params.endDate
       ? rangeFromMonthKey(params.startDate.slice(0, 7))
       : current;
-  const startDate = params.startDate || range.startDate;
-  const endDate = params.endDate || range.endDate;
+  // The dashboard always shows a whole 16th–15th billing cycle, the same one Apartment records
+  // uses for its money, so a custom start/end cannot drift from those numbers.
+  const startDate = range.startDate;
+  const endDate = range.endDate;
   const requestedBuildingId = params.buildingId || null;
-  const portfolioCacheKey = `dashboard:portfolio:${startDate}:${endDate}`;
+  const portfolioCacheKey = `dashboard:portfolio:v2:${startDate}:${endDate}`;
   const cached = cacheGet<PortfolioLedgerData>(portfolioCacheKey);
   if (cached) {
     return requestedBuildingId ? scopePortfolioLedger(cached, requestedBuildingId) : cached;
@@ -261,15 +268,11 @@ export async function getPortfolioLedger(params: {
 
   const [
     occupancyRes,
-    collectionRes,
     priorCollectionRes,
-    expensesTotalRes,
-    expensesByCatRes,
-    utilityExpenseRes,
-    waterfallRes,
     rentRollRes,
     recoveryRes,
     earliestRes,
+    records,
   ] = await Promise.all([
     pool.query(
       `
@@ -309,99 +312,7 @@ export async function getPortfolioLedger(params: {
         AND ${COLLECTION_PAYMENT}
       GROUP BY 1
       `,
-      [startDate, endDate]
-    ),
-    pool.query(
-      `
-      SELECT
-        COALESCE(r.building_id, r2.building_id) AS building_id,
-        COALESCE(SUM(p.amount), 0) AS total
-      FROM payments p
-      LEFT JOIN rooms r ON r.id = p.room_id
-      LEFT JOIN LATERAL (
-        SELECT pr.building_id
-        FROM tenant_room_assignments ptra
-        JOIN rooms pr ON pr.id = ptra.room_id
-        WHERE ptra.tenant_id = p.tenant_id
-        ORDER BY CASE WHEN ptra.assignment_status = 'active' THEN 0 ELSE 1 END, ptra.start_date DESC
-        LIMIT 1
-      ) r2 ON p.room_id IS NULL
-      WHERE p.payment_date BETWEEN $1 AND $2
-        AND ${COLLECTION_PAYMENT}
-      GROUP BY 1
-      `,
       [priorStart, priorEnd]
-    ),
-    pool.query(
-      `
-      SELECT
-        e.building_id,
-        COALESCE(SUM(e.amount) FILTER (WHERE ${OPERATING_EXPENSE}), 0) AS expenses,
-        COALESCE(SUM(e.amount) FILTER (WHERE ${CASH_ALLOWANCE_EXPENSE}), 0) AS cash_allowance
-      FROM expenses e
-      WHERE e.expense_date BETWEEN $1 AND $2
-        AND ${EXPENSE_LIVE}
-      GROUP BY 1
-      `,
-      [startDate, endDate]
-    ),
-    pool.query(
-      `
-      SELECT
-        e.building_id,
-        COALESCE(e.category, 'other') AS category,
-        COALESCE(SUM(e.amount), 0) AS amount
-      FROM expenses e
-      WHERE e.expense_date BETWEEN $1 AND $2
-        AND ${EXPENSE_LIVE}
-        AND ${OPERATING_EXPENSE}
-      GROUP BY 1, 2
-      `,
-      [startDate, endDate]
-    ),
-    pool.query(
-      `
-      SELECT
-        COALESCE(ub.building_id, r.building_id) AS building_id,
-        CASE
-          WHEN LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity') THEN 'electricity'
-          ELSE 'water'
-        END AS category,
-        COALESCE(SUM(ub.amount), 0) AS amount
-      FROM utility_bills ub
-      LEFT JOIN rooms r ON r.id = ub.room_id
-      WHERE ub.parent_bill_id IS NULL
-        AND ub.room_id IS NULL
-        AND LOWER(COALESCE(ub.utility_type, '')) IN ('electric', 'electricity', 'water')
-        AND ub.billing_period_start <= $2::date
-        AND ub.billing_period_end >= $1::date
-        AND ${UTILITY_BILL_LIVE}
-      GROUP BY 1, 2
-      `,
-      [startDate, endDate]
-    ),
-    pool.query(
-      `
-      SELECT
-        COALESCE(r.building_id, r2.building_id) AS building_id,
-        COALESCE(SUM(p.amount), 0) AS total
-      FROM payments p
-      LEFT JOIN rooms r ON r.id = p.room_id
-      LEFT JOIN LATERAL (
-        SELECT pr.building_id
-        FROM tenant_room_assignments ptra
-        JOIN rooms pr ON pr.id = ptra.room_id
-        WHERE ptra.tenant_id = p.tenant_id
-        ORDER BY CASE WHEN ptra.assignment_status = 'active' THEN 0 ELSE 1 END, ptra.start_date DESC
-        LIMIT 1
-      ) r2 ON p.room_id IS NULL
-      WHERE p.payment_date BETWEEN $1 AND $2
-        AND ${PAID}
-        AND LOWER(COALESCE(p.payment_method, '')) IN ('cheque', 'check')
-        AND ${PAYMENT_IS_REVENUE_UNIT}
-      GROUP BY 1
-      `,
-      [startDate, endDate]
     ),
     pool.query(
       `
@@ -552,6 +463,11 @@ export async function getPortfolioLedger(params: {
       )::date AS min_date
       `
     ),
+    // Single source of truth for the money block: the exact function Apartment records uses
+    // (and its 45s cache). Loaded lazily because that module imports this one for the cycle helpers.
+    import('@/lib/services/apartment-records-service').then((mod) =>
+      mod.getApartmentRecords({ month: range.monthKey })
+    ),
   ]);
 
   const buildings: LedgerBuilding[] = occupancyRes.rows.map((row) => ({
@@ -560,27 +476,10 @@ export async function getPortfolioLedger(params: {
     shortName: shortBuildingName(String(row.name)),
   }));
 
-  const collectionByBuilding = new Map<string, number>();
-  for (const row of collectionRes.rows) {
-    if (row.building_id) collectionByBuilding.set(String(row.building_id), num(row.total));
-  }
   const priorByBuilding = new Map<string, number>();
   for (const row of priorCollectionRes.rows) {
     if (row.building_id) priorByBuilding.set(String(row.building_id), num(row.total));
   }
-  const expenseByBuilding = new Map<string, number>();
-  const cashByBuilding = new Map<string, number>();
-  for (const row of expensesTotalRes.rows) {
-    const id = row.building_id ? String(row.building_id) : '';
-    expenseByBuilding.set(id, num(row.expenses));
-    cashByBuilding.set(id, num(row.cash_allowance));
-  }
-  const chequeByBuilding = new Map<string, number>();
-  for (const row of waterfallRes.rows) {
-    const id = row.building_id ? String(row.building_id) : '';
-    chequeByBuilding.set(id, num(row.total));
-  }
-  const utilityByBuilding = new Map<string, number>();
 
   const expenseLabel = (key: string) =>
     key === 'electricity'
@@ -589,28 +488,22 @@ export async function getPortfolioLedger(params: {
         ? 'Utilities — water'
         : formatReportCategoryLabel(key);
 
-  const expenseLines: ExpenseCategoryRow[] = [];
-  for (const row of expensesByCatRes.rows) {
-    const key = String(row.category || 'other');
-    expenseLines.push({
+  // Money comes straight from Apartment records: its collection, its expense rows (operating
+  // expenses + building bills + unit electric/water), its cash allowance and cheque, and its
+  // running collection. Nothing is re-summed here with a different rule.
+  const recordSummary = records.summary;
+  const sheetByBuilding = new Map(records.sheets.map((sheet) => [sheet.buildingId, sheet]));
+
+  const expenseLines: ExpenseCategoryRow[] = records.expenses.map((item) => {
+    const kind = classifyDashboardExpense(item);
+    const key = kind === 'other' ? item.category || 'other' : kind;
+    return {
       key,
       label: expenseLabel(key),
-      value: num(row.amount),
-      buildingId: row.building_id ? String(row.building_id) : null,
-    });
-  }
-  for (const row of utilityExpenseRes.rows) {
-    const key = String(row.category);
-    const id = row.building_id ? String(row.building_id) : '';
-    const amount = num(row.amount);
-    utilityByBuilding.set(id, num((utilityByBuilding.get(id) || 0) + amount));
-    expenseLines.push({
-      key,
-      label: expenseLabel(key),
-      value: amount,
-      buildingId: row.building_id ? String(row.building_id) : null,
-    });
-  }
+      value: num(item.amount),
+      buildingId: item.buildingId,
+    };
+  });
   const expenses: ExpenseCategoryRow[] = expenseLines
     .reduce<ExpenseCategoryRow[]>((merged, line) => {
       const existing = merged.find((row) => row.key === line.key);
@@ -621,21 +514,25 @@ export async function getPortfolioLedger(params: {
     .filter((row) => row.value > 0)
     .sort((a, b) => b.value - a.value);
 
-  const sumMap = (map: Map<string, number>) =>
-    num([...map.values()].reduce((sum, value) => sum + value, 0));
-  const wfCollection = sumMap(collectionByBuilding);
-  const priorCollection = sumMap(priorByBuilding);
-  const cashAllowance = sumMap(cashByBuilding);
-  const cheque = sumMap(chequeByBuilding);
-  // Company utility invoices already live in `expenses`; only add unmetered building-level bills.
-  const expensesTotal = num(sumMap(expenseByBuilding) + sumMap(utilityByBuilding));
-  // Excel apartment records:
-  // Collection − Expenses = subtotal
-  // − Cash allowance (Ima) = Cash for deposit
-  // + Cheque (hardware) = Grand Total
-  const afterExpenses = num(wfCollection - expensesTotal);
-  const cashForDeposit = num(afterExpenses - cashAllowance);
-  const grandTotal = num(cashForDeposit + cheque);
+  const priorCollection = num([...priorByBuilding.values()].reduce((sum, v) => sum + v, 0));
+  const portfolioBuckets = bucketExpenses(records.expenses);
+  const money = buildDashboardMoney({
+    collection: recordSummary.collection,
+    electricityExpense: portfolioBuckets.electricity,
+    waterExpense: portfolioBuckets.water,
+    // Everything else, so electricity + water + other equals Apartment records' "Less expenses".
+    otherExpense: roundMoney(
+      recordSummary.expenses - portfolioBuckets.electricity - portfolioBuckets.water
+    ),
+    cashAllowance: recordSummary.cashAllowance,
+    cheque: recordSummary.cheque,
+    previousCollection: records.runningTotals.previous,
+  });
+  const wfCollection = money.collection;
+  const expensesTotal = money.totalExpenses;
+  const cashAllowance = money.cashAllowance;
+  const cheque = money.cheque;
+  const grandTotal = money.grandTotal;
 
   const waterfall: WaterfallStep[] = [
     { label: 'Total collection', value: wfCollection, sign: '+' },
@@ -711,6 +608,8 @@ export async function getPortfolioLedger(params: {
 
   const properties: PropertyCardData[] = occupancyRes.rows.map((row) => {
     const id = String(row.id);
+    const sheet = sheetByBuilding.get(id);
+    const buckets = bucketExpenses(records.expenses.filter((item) => item.buildingId === id));
     const late = lateByBuilding.get(id) || { late: 0, trackable: 0, days: [] };
     const avgDaysLate =
       late.days.length > 0
@@ -723,10 +622,14 @@ export async function getPortfolioLedger(params: {
       occupied: Number(row.occupied || 0),
       vacant: Number(row.total || 0) - Number(row.occupied || 0),
       totalUnits: Number(row.total || 0),
-      collection: collectionByBuilding.get(id) || 0,
-      expenses: num((expenseByBuilding.get(id) || 0) + (utilityByBuilding.get(id) || 0)),
-      cashAllowance: cashByBuilding.get(id) || 0,
-      cheque: chequeByBuilding.get(id) || 0,
+      collection: sheet?.collection || 0,
+      expenses: roundMoney(buckets.electricity + buckets.water + buckets.other),
+      cashAllowance: sheet?.cashAllowance || 0,
+      cheque: sheet?.cheque || 0,
+      electricityExpense: buckets.electricity,
+      waterExpense: buckets.water,
+      otherExpense: buckets.other,
+      previousCollection: records.runningTotals.previousByBuilding[id] || 0,
       priorCollection: priorByBuilding.get(id) || 0,
       lateRate: late.trackable > 0 ? Math.round((late.late / late.trackable) * 100) : 0,
       avgDaysLate,
@@ -786,7 +689,7 @@ export async function getPortfolioLedger(params: {
       collection: wfCollection,
       priorCollection,
       expenses: expensesTotal,
-      netIncome: num(wfCollection - expensesTotal),
+      netIncome: money.netIncome,
       occupied,
       totalUnits,
       occupancyRate: totalUnits > 0 ? Math.round((occupied / totalUnits) * 1000) / 10 : 0,
@@ -795,6 +698,7 @@ export async function getPortfolioLedger(params: {
       lateRate: trackableUnits > 0 ? Math.round((lateUnits / trackableUnits) * 100) : 0,
     },
     waterfall,
+    money,
     grandTotal,
     properties,
     rentRoll,

@@ -7,7 +7,10 @@ const mockPool = {
 };
 
 vi.mock('@/lib/db', () => ({ default: mockPool, pool: mockPool }));
-vi.mock('@/lib/cache/memory-cache', () => ({ invalidateDashboardCache: vi.fn() }));
+const invalidateDashboardCache = vi.fn();
+const invalidatePublicPortfolioCache = vi.fn();
+vi.mock('@/lib/cache/memory-cache', () => ({ invalidateDashboardCache, invalidatePublicPortfolioCache }));
+vi.mock('@/lib/billing-cycle-settings', () => ({ loadBillingCycleMode: vi.fn(async () => 'cycle_16_15') }));
 vi.mock('@/lib/services/activity-logger', () => ({ logActivitySafe: vi.fn() }));
 
 const logApartmentActivity = vi.fn();
@@ -52,6 +55,8 @@ const {
   ensureLeaseForOccupiedUnit,
   setUnitOccupant,
   moveOutUnit,
+  moveOutDateProblem,
+  previousTenantConflict,
   healApartmentLeases,
   UnitLeaseError,
 } = await import('@/lib/services/unit-lease-service');
@@ -402,7 +407,14 @@ describe('moveOutUnit', () => {
     ]);
     endTenancyAndVacate.mockResolvedValueOnce({ assignmentId: 'a1' });
     const result = await moveOutUnit({ roomId: ROOM, endDate: '2026-11-30' });
-    expect(result).toEqual({ assignmentId: 'a1', tenantId: 't1', endDate: '2026-11-30', cancelledInvoices: 2 });
+    expect(result).toEqual({
+      assignmentId: 'a1',
+      tenantId: 't1',
+      endDate: '2026-11-30',
+      cancelledInvoices: 2,
+      roomStatus: 'vacant',
+      note: null,
+    });
     const cancel = mockClient.query.mock.calls.find(([sql]) => /UPDATE invoices/i.test(String(sql)))!;
     expect(String(cancel[0])).toMatch(/COALESCE\(amount_paid, 0\) = 0/);
     expect(String(cancel[0])).toMatch(/issue_date > \$2::date/);
@@ -497,6 +509,294 @@ describe('moveOutUnit', () => {
       code: 'invalid_date',
     });
     expect(mockPool.connect).not.toHaveBeenCalled();
+  });
+});
+
+describe('moveOutUnit: date conflicts', () => {
+  const NOW = new Date('2026-12-01T04:00:00Z'); // 1 Dec 2026, noon in Manila
+  const leaseRows = (start = '2026-06-16') => [
+    [/FROM rooms r\s+JOIN buildings/i, [roomRow({ room_status: 'occupied' })]] as [RegExp, unknown[]],
+    [
+      /FROM tenant_room_assignments tra/i,
+      [{ assignment_id: 'a1', tenant_id: 't1', start_date: start, monthly_rate: '4800.00' }],
+    ] as [RegExp, unknown[]],
+  ];
+
+  it('judges a last day against today and the lease start', () => {
+    const today = '2026-12-01';
+    expect(moveOutDateProblem({ endDate: '2026-12-01', leaseStart: '2026-06-16', today })).toBeNull();
+    expect(moveOutDateProblem({ endDate: '2026-06-16', leaseStart: '2026-06-16', today })).toBeNull();
+    expect(moveOutDateProblem({ endDate: '2026-12-02', today })).toMatchObject({ code: 'future_move_out' });
+    expect(moveOutDateProblem({ endDate: '2026-06-15', leaseStart: '2026-06-16', today })).toMatchObject({
+      code: 'before_lease_start',
+    });
+    expect(moveOutDateProblem({ endDate: '2026-06-15', leaseStart: null, today })).toBeNull();
+  });
+
+  it('refuses a last day in the future before opening a connection', async () => {
+    await expect(moveOutUnit({ roomId: ROOM, endDate: '2026-12-02', now: NOW })).rejects.toMatchObject({
+      code: 'future_move_out',
+    });
+    expect(mockPool.connect).not.toHaveBeenCalled();
+    expect(endTenancyAndVacate).not.toHaveBeenCalled();
+  });
+
+  it('accepts today (Manila), even when it is already tomorrow in UTC terms', async () => {
+    // 1 Dec 2026 18:00 UTC is 2 Dec 02:00 in Manila.
+    routeClient(leaseRows());
+    endTenancyAndVacate.mockResolvedValueOnce({ assignmentId: 'a1' });
+    const result = await moveOutUnit({ roomId: ROOM, endDate: '2026-12-02', now: new Date('2026-12-01T18:00:00Z') });
+    expect(result.endDate).toBe('2026-12-02');
+  });
+
+  it('rejects a last day before the lease started and undoes everything', async () => {
+    const seen = routeClient(leaseRows('2026-11-20'));
+    await expect(moveOutUnit({ roomId: ROOM, endDate: '2026-11-10', now: NOW })).rejects.toMatchObject({
+      code: 'before_lease_start',
+      message: expect.stringContaining('2026-11-20'),
+    });
+    expect(endTenancyAndVacate).not.toHaveBeenCalled();
+    expect(seen.some((s) => /^ROLLBACK/.test(s))).toBe(true);
+    expect(seen.some((s) => /^COMMIT/.test(s))).toBe(false);
+  });
+
+  it('allows moving out on the day the lease started', async () => {
+    routeClient(leaseRows('2026-12-01'));
+    endTenancyAndVacate.mockResolvedValueOnce({ assignmentId: 'a1' });
+    const result = await moveOutUnit({ roomId: ROOM, endDate: '2026-12-01', now: NOW });
+    expect(result.endDate).toBe('2026-12-01');
+  });
+
+  it('keeps the unit reserved when a reservation or paid onboarding card holds it', async () => {
+    const seen = routeClient([
+      ...leaseRows(),
+      [/FROM reservations rv/i, [{ '?column?': 1 }]],
+    ]);
+    endTenancyAndVacate.mockResolvedValueOnce({ assignmentId: 'a1' });
+    const result = await moveOutUnit({ roomId: ROOM, endDate: '2026-12-01', now: NOW });
+    expect(result.roomStatus).toBe('reserved');
+    const reserve = seen.find((s) => /UPDATE rooms SET room_status = 'reserved'/.test(s));
+    expect(reserve).toBeDefined();
+    expect(reserve).toMatch(/room_status = 'vacant'/);
+    expect(seen.findIndex((s) => /^COMMIT/.test(s))).toBeGreaterThan(seen.indexOf(reserve!));
+  });
+
+  it('leaves the unit vacant when nobody holds it', async () => {
+    const seen = routeClient(leaseRows());
+    endTenancyAndVacate.mockResolvedValueOnce({ assignmentId: 'a1' });
+    const result = await moveOutUnit({ roomId: ROOM, endDate: '2026-12-01', now: NOW });
+    expect(result.roomStatus).toBe('vacant');
+    expect(seen.some((s) => /room_status = 'reserved'/.test(s))).toBe(false);
+  });
+
+  it('still moves out when the reservation check fails (the unit just stays vacant)', async () => {
+    const seen: string[] = [];
+    mockClient.query.mockImplementation(async (sql: string) => {
+      const text = sql.trim();
+      seen.push(text);
+      if (/FROM reservations rv/.test(text)) throw new Error('relation "reservations" does not exist');
+      if (/FROM rooms r\s+JOIN buildings/i.test(text)) return { rows: [roomRow({ room_status: 'occupied' })], rowCount: 1 };
+      if (/FROM tenant_room_assignments tra/i.test(text)) {
+        return {
+          rows: [{ assignment_id: 'a1', tenant_id: 't1', start_date: '2026-06-16', monthly_rate: '4800' }],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    endTenancyAndVacate.mockResolvedValueOnce({ assignmentId: 'a1' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const result = await moveOutUnit({ roomId: ROOM, endDate: '2026-12-01', now: NOW });
+    warn.mockRestore();
+    expect(result.roomStatus).toBe('vacant');
+    expect(seen.some((s) => /ROLLBACK TO SAVEPOINT/.test(s))).toBe(true);
+    expect(seen.some((s) => /^COMMIT/.test(s))).toBe(true);
+  });
+
+  it('second click after a move-out stops before touching the deposit', async () => {
+    // First click: lease found, moved out. Second click: the unit has no active lease any more.
+    let leaseGone = false;
+    const seen: string[] = [];
+    mockClient.query.mockImplementation(async (sql: string) => {
+      const text = sql.trim();
+      seen.push(text);
+      if (/FROM rooms r\s+JOIN buildings/i.test(text)) return { rows: [roomRow()], rowCount: 1 };
+      if (/FROM tenant_room_assignments tra/i.test(text)) {
+        const rows = leaseGone
+          ? []
+          : [{ assignment_id: 'a1', tenant_id: 't1', start_date: '2026-06-16', monthly_rate: '4800' }];
+        return { rows, rowCount: rows.length };
+      }
+      if (/get_tenant_deposit_balance/.test(text)) return { rows: [{ balance: '5000' }], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    });
+    endTenancyAndVacate.mockImplementationOnce(async () => {
+      leaseGone = true;
+      return { assignmentId: 'a1' };
+    });
+    const settlement = { refundAmount: 5000 };
+    await moveOutUnit({ roomId: ROOM, endDate: '2026-12-01', now: NOW, settlement });
+    const refundsAfterFirst = seen.filter((s) => /INSERT INTO deposit_ledger/.test(s)).length;
+    expect(refundsAfterFirst).toBe(1);
+
+    await expect(
+      moveOutUnit({ roomId: ROOM, endDate: '2026-12-01', now: NOW, settlement })
+    ).rejects.toMatchObject({ code: 'no_active_lease', message: expect.stringContaining('already') });
+    expect(seen.filter((s) => /INSERT INTO deposit_ledger/.test(s))).toHaveLength(refundsAfterFirst);
+    expect(endTenancyAndVacate).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes the dashboard and landing page counts after the commit', async () => {
+    const seen = routeClient(leaseRows());
+    endTenancyAndVacate.mockResolvedValueOnce({ assignmentId: 'a1' });
+    await moveOutUnit({ roomId: ROOM, endDate: '2026-12-01', now: NOW });
+    expect(invalidateDashboardCache).toHaveBeenCalledTimes(1);
+    expect(invalidatePublicPortfolioCache).toHaveBeenCalledTimes(1);
+    expect(seen.some((s) => /^COMMIT/.test(s))).toBe(true);
+  });
+});
+
+describe('moveOutUnit: note', () => {
+  const NOW = new Date('2026-12-01T04:00:00Z');
+  const handlers = (notes?: string | null): Array<[RegExp, unknown[]]> => [
+    [/FROM rooms r\s+JOIN buildings/i, [roomRow({ room_status: 'occupied' })]],
+    [
+      /FROM tenant_room_assignments tra/i,
+      [{ assignment_id: 'a1', tenant_id: 't1', start_date: '2026-06-16', monthly_rate: '4800.00', notes }],
+    ],
+    [/get_tenant_deposit_balance/i, [{ balance: '9600' }]],
+    [
+      /FROM invoices i/i,
+      [
+        {
+          id: 'inv1',
+          invoice_number: 'INV-1',
+          total_amount: '4800',
+          amount_paid: '0',
+          balance_due: '4800',
+          invoice_status: 'sent',
+          due_date: '2026-11-15',
+          negotiated_due_date: null,
+          issue_date: '2026-11-01',
+        },
+      ],
+    ],
+  ];
+
+  it('appends the note to the lease notes without overwriting them', async () => {
+    routeClient(handlers());
+    endTenancyAndVacate.mockResolvedValueOnce({ assignmentId: 'a1' });
+    await moveOutUnit({ roomId: ROOM, endDate: '2026-12-01', now: NOW, note: 'Keys returned' });
+    const append = mockClient.query.mock.calls.find(([sql]) =>
+      /UPDATE tenant_room_assignments\s+SET notes/i.test(String(sql))
+    )!;
+    expect(String(append[0])).toMatch(/notes \|\| E'\\n' \|\| \$2::text/);
+    expect(append[1]).toEqual(['a1', 'Moved out 2026-12-01 from Apartment records. Note: Keys returned']);
+    // The lifecycle helper is no longer asked to overwrite the notes column.
+    expect(endTenancyAndVacate.mock.calls[0][1]).not.toHaveProperty('notes');
+  });
+
+  it('writes the final note to the ledger rows, the history summary and its extra', async () => {
+    routeClient(handlers());
+    endTenancyAndVacate.mockResolvedValueOnce({ assignmentId: 'a1' });
+    const result = await moveOutUnit({
+      roomId: ROOM,
+      endDate: '2026-12-01',
+      now: NOW,
+      note: 'Tenant agreed to use one month of deposit',
+      settlement: { applyToUnpaid: true, refundAmount: 4800 },
+    });
+    expect(result.note).toBe('Tenant agreed to use one month of deposit');
+    const ledger = mockClient.query.mock.calls.filter(([sql]) => /INSERT INTO deposit_ledger/.test(String(sql)));
+    expect(ledger).toHaveLength(2);
+    expect(String(ledger[1][1][2])).toBe(
+      'Deposit refunded at move-out on 2026-12-01 (Tenant agreed to use one month of deposit)'
+    );
+    const logged = logApartmentActivity.mock.calls[0][0];
+    expect(logged.summary).toContain('Moved out on 2026-12-01.');
+    expect(logged.summary).toContain('Deposit: ₱4,800.00 applied to unpaid invoices, ₱4,800.00 refunded.');
+    expect(logged.summary).toContain('Note: Tenant agreed to use one month of deposit');
+    expect(logged.extra.moveOutNote).toBe('Tenant agreed to use one month of deposit');
+  });
+
+  it('does not say the same thing twice when the note is the untouched auto note', async () => {
+    routeClient(handlers());
+    endTenancyAndVacate.mockResolvedValueOnce({ assignmentId: 'a1' });
+    const auto =
+      'Security deposit ₱9,600.00: ₱4,800.00 applied to unpaid invoices, ₱4,800.00 refunded, ₱0.00 kept.';
+    await moveOutUnit({
+      roomId: ROOM,
+      endDate: '2026-12-01',
+      now: NOW,
+      note: auto,
+      settlement: { applyToUnpaid: true, refundAmount: 4800 },
+    });
+    const logged = logApartmentActivity.mock.calls[0][0];
+    expect(logged.summary).toBe(`Moved out on 2026-12-01. ${auto}`);
+  });
+
+  it('stores nothing extra and logs the plain line when there is no note', async () => {
+    routeClient(handlers());
+    endTenancyAndVacate.mockResolvedValueOnce({ assignmentId: 'a1' });
+    const result = await moveOutUnit({ roomId: ROOM, endDate: '2026-12-01', now: NOW });
+    expect(result.note).toBeNull();
+    const logged = logApartmentActivity.mock.calls[0][0];
+    expect(logged.summary).toBe('Moved out on 2026-12-01.');
+    expect(logged.extra).not.toHaveProperty('moveOutNote');
+  });
+
+  it('cleans the note before storing it', async () => {
+    routeClient(handlers());
+    endTenancyAndVacate.mockResolvedValueOnce({ assignmentId: 'a1' });
+    const result = await moveOutUnit({
+      roomId: ROOM,
+      endDate: '2026-12-01',
+      now: NOW,
+      note: `  ${'x'.repeat(700)}\u0007 `,
+    });
+    expect(result.note).toHaveLength(500);
+  });
+});
+
+describe('setUnitOccupant after a move-out', () => {
+  it('judges a new move-in against the last tenant’s last day', () => {
+    const today = '2026-12-01';
+    expect(previousTenantConflict({ startDate: '2026-12-01', previousEndDate: '2026-12-01', today })).toBeNull();
+    expect(previousTenantConflict({ startDate: '2026-12-05', previousEndDate: '2026-12-01', today })).toBeNull();
+    expect(previousTenantConflict({ startDate: '2026-11-20', previousEndDate: '2026-12-01', today })).toContain(
+      'on or after 2026-12-01'
+    );
+    expect(previousTenantConflict({ startDate: '2026-12-01', previousEndDate: null, today })).toBeNull();
+    // A last day still in the future counts as today, so a move-in today is not blocked.
+    expect(previousTenantConflict({ startDate: '2026-12-01', previousEndDate: '2026-12-15', today })).toBeNull();
+    expect(previousTenantConflict({ startDate: '2026-11-30', previousEndDate: '2026-12-15', today })).toContain(
+      '2026-12-01'
+    );
+  });
+
+  it('refuses a move-in dated before the last tenant left, without creating anything', async () => {
+    const seen = routeClient([
+      [/FROM rooms r\s+JOIN buildings/i, [roomRow()]],
+      [/FROM tenant_room_assignments prev/i, [{ end_date: '2026-11-30' }]],
+    ]);
+    await expect(
+      setUnitOccupant({ roomId: ROOM, name: 'Maria Cruz', moveInDate: '2026-11-15' })
+    ).rejects.toMatchObject({ code: 'overlaps_previous_tenant' });
+    expect(seen.some((s) => /INSERT INTO tenants/i.test(s))).toBe(false);
+    expect(seen.some((s) => /^ROLLBACK/.test(s))).toBe(true);
+  });
+
+  it('accepts a new tenant starting on the day the last one left', async () => {
+    const seen = routeClient([
+      [/FROM rooms r\s+JOIN buildings/i, [roomRow()]],
+      [/FROM tenant_room_assignments prev/i, [{ end_date: '2026-11-30' }]],
+      [/INSERT INTO tenants/i, [{ id: 't2' }]],
+      [/INSERT INTO tenant_room_assignments/i, [{ id: 'a2' }]],
+    ]);
+    const result = await setUnitOccupant({ roomId: ROOM, name: 'Maria Cruz', moveInDate: '2026-11-30' });
+    expect(result).toMatchObject({ created: true, tenantId: 't2', startDate: '2026-11-30' });
+    expect(seen.some((s) => /SET room_status = 'occupied'/.test(s))).toBe(true);
+    expect(invalidatePublicPortfolioCache).toHaveBeenCalled();
   });
 });
 

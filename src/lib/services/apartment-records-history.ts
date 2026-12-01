@@ -16,6 +16,7 @@ import {
   getActionTitle,
   type ActivityCategory,
 } from '@/lib/services/activity-taxonomy';
+import { monthKeyForDate } from '@/lib/billing-cycle';
 import { rangeFromMonthKey } from '@/lib/services/portfolio-ledger-service';
 
 export const APARTMENT_HISTORY_SOURCE = 'apartment-records';
@@ -23,17 +24,11 @@ export const APARTMENT_RECORDS_LINK = '/admin/reports/apartment-records';
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** The 16th–15th cycle a date belongs to. 16 Jun to 15 Jul is the July cycle. */
+/** The billing period a date belongs to (with the 16th–15th setting, 16 Jun to 15 Jul is July). */
 export function periodForDate(iso: string): { startDate: string; endDate: string; monthKey: string } | null {
-  const day = String(iso || '').slice(0, 10);
-  if (!ISO_DATE.test(day)) return null;
-  const year = Number(day.slice(0, 4));
-  const month = Number(day.slice(5, 7));
-  const dom = Number(day.slice(8, 10));
-  const shift = dom >= 16 ? 1 : 0;
-  const date = new Date(Date.UTC(year, month - 1 + shift, 1));
-  const monthKey = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
-  const range = rangeFromMonthKey(monthKey);
+  const key = monthKeyForDate(iso);
+  if (!key) return null;
+  const range = rangeFromMonthKey(key);
   return { startDate: range.startDate, endDate: range.endDate, monthKey: range.monthKey };
 }
 

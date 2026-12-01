@@ -25,6 +25,31 @@ export interface LedgerKpis {
   lateRate: number;
 }
 
+/**
+ * The dashboard money block for one billing period. Same numbers as the Apartment records
+ * Period summary: net income = collection − expenses; grand total = net − allowance + cheque.
+ */
+export interface DashboardMoney {
+  /** Rent + electric + water paid (cash and transfers; cheques are separate). */
+  collection: number;
+  electricityExpense: number;
+  waterExpense: number;
+  otherExpense: number;
+  totalExpenses: number;
+  /** collection − totalExpenses */
+  netIncome: number;
+  cashAllowance: number;
+  /** netIncome − cashAllowance */
+  afterAllowance: number;
+  cheque: number;
+  /** afterAllowance + cheque — the sheet's Grand Total */
+  grandTotal: number;
+  /** Collection before this period (running collection). */
+  previousCollection: number;
+  /** previousCollection + collection */
+  overallCollection: number;
+}
+
 export interface WaterfallStep {
   label: string;
   value: number;
@@ -43,6 +68,12 @@ export interface PropertyCardData {
   expenses: number;
   cashAllowance: number;
   cheque: number;
+  /** Expense split for this property (electricity + water + other = expenses). */
+  electricityExpense: number;
+  waterExpense: number;
+  otherExpense: number;
+  /** Running collection before this period for this property. */
+  previousCollection: number;
   priorCollection: number;
   lateRate: number;
   avgDaysLate: number;
@@ -102,6 +133,7 @@ export interface PortfolioLedgerData {
   buildings: LedgerBuilding[];
   kpis: LedgerKpis;
   waterfall: WaterfallStep[];
+  money: DashboardMoney;
   grandTotal: number;
   properties: PropertyCardData[];
   rentRoll: RentRollRow[];

@@ -71,6 +71,8 @@ export interface ApartmentUnitBlock {
   payStatus: ApartmentPayStatus;
   monthlyRate: number;
   dueDate: string | null;
+  /** Vacant units only: end date (YYYY-MM-DD) of the most recent lease, when the system has one. */
+  vacantSince?: string | null;
   /**
    * What the office still has to fill in for the occupant: `name` only for a stand-in name
    * ("Tenant Unit 5"), `phone` and `email` when empty. Empty for vacant units.

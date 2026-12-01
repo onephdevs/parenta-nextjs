@@ -4,6 +4,7 @@
  */
 
 import pool from '@/lib/db';
+import { loadBillingCycleMode } from '@/lib/billing-cycle-settings';
 import { resolveRentDueDay } from '@/lib/billing/billing-cycle';
 import { dueDateForBillingMonth } from '@/lib/billing/invoice-due';
 import {
@@ -267,6 +268,8 @@ interface RoomRow {
   tenant_phone: string | null;
   tenant_email: string | null;
   due_date: unknown;
+  /** Latest lease end on or before the period end. Drives "vacant since" on the status report. */
+  last_lease_end?: unknown;
 }
 
 interface PaymentRow {
@@ -540,6 +543,7 @@ function buildUnit(params: {
     payStatus,
     monthlyRate,
     dueDate: vacant ? null : dueDate,
+    ...(vacant && room.last_lease_end ? { vacantSince: isoDate(room.last_lease_end) } : {}),
     occupantGaps: occupantGapsForUnit({
       tenantName,
       phone: room.tenant_phone,
@@ -567,12 +571,13 @@ export async function getApartmentRecords(params: {
   month?: string;
   buildingId?: string | null;
 }): Promise<ApartmentRecordsData> {
+  await loadBillingCycleMode();
   const current = manilaMonthRange();
   const range = params.month ? rangeFromMonthKey(params.month) : current;
   const startDate = range.startDate;
   const endDate = range.endDate;
   const buildingId = params.buildingId || null;
-  const recordsCacheKey = `dashboard:apartment-records:v7:${startDate}:${endDate}:${buildingId || 'all'}`;
+  const recordsCacheKey = `dashboard:apartment-records:v8:${startDate}:${endDate}:${buildingId || 'all'}`;
   const cachedRecords = cacheGet<ApartmentRecordsData>(recordsCacheKey);
   if (cachedRecords) return cachedRecords;
   const base = [startDate, endDate, buildingId] as unknown[];
@@ -606,7 +611,12 @@ export async function getApartmentRecords(params: {
         NULLIF(TRIM(CONCAT(COALESCE(t.first_name, ''), ' ', COALESCE(t.last_name, ''))), '') AS tenant_name,
         NULLIF(TRIM(t.phone), '') AS tenant_phone,
         NULLIF(TRIM(t.email), '') AS tenant_email,
-        inv.due_date
+        inv.due_date,
+        (
+          SELECT MAX(lx.end_date)
+          FROM tenant_room_assignments lx
+          WHERE lx.room_id = r.id AND lx.end_date IS NOT NULL AND lx.end_date <= $2::date
+        ) AS last_lease_end
       FROM rooms r
       JOIN buildings b ON b.id = r.building_id
       LEFT JOIN LATERAL (
@@ -1656,6 +1666,7 @@ export async function openApartmentBillingPeriod(params: {
   monthKey: string;
   buildingId?: string | null;
 }): Promise<OpenApartmentPeriodResult> {
+  await loadBillingCycleMode();
   const current = manilaMonthRange();
   const maxOpenKey = maxOpenApartmentMonthKey(current.monthKey);
   if (!/^\d{4}-\d{2}$/.test(params.monthKey) || params.monthKey > maxOpenKey) {

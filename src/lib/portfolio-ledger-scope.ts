@@ -4,6 +4,7 @@ import type {
   PortfolioLedgerData,
   WaterfallStep,
 } from '@/lib/portfolio-ledger-types';
+import { buildDashboardMoney } from '@/lib/dashboard-net-income';
 
 function num(value: number): number {
   return Math.round((Number(value) || 0) * 100) / 100;
@@ -62,10 +63,26 @@ export function scopePortfolioLedger(
   const rentRoll = data.rentRoll.filter((row) => row.buildingId === buildingId);
   const expenseLines = (data.expenseLines || []).filter((row) => row.buildingId === buildingId);
   const utilityRecovery = data.utilityRecovery.filter((row) => row.buildingId === buildingId);
-  const collection = num(properties.reduce((sum, row) => sum + row.collection, 0));
-  const expenses = num(properties.reduce((sum, row) => sum + (row.expenses || 0), 0));
-  const cashAllowance = num(properties.reduce((sum, row) => sum + (row.cashAllowance || 0), 0));
-  const cheque = num(properties.reduce((sum, row) => sum + (row.cheque || 0), 0));
+  const sumOf = (pick: (row: PortfolioLedgerData['properties'][number]) => number | undefined) =>
+    num(properties.reduce((sum, row) => sum + (pick(row) || 0), 0));
+  const collection = sumOf((row) => row.collection);
+  const cashAllowance = sumOf((row) => row.cashAllowance);
+  const cheque = sumOf((row) => row.cheque);
+  const money = buildDashboardMoney({
+    collection,
+    electricityExpense: sumOf((row) => row.electricityExpense),
+    waterExpense: sumOf((row) => row.waterExpense),
+    // Whatever is not electricity or water, so the three always add up to the property's expenses.
+    otherExpense: num(
+      sumOf((row) => row.expenses) -
+        sumOf((row) => row.electricityExpense) -
+        sumOf((row) => row.waterExpense)
+    ),
+    cashAllowance,
+    cheque,
+    previousCollection: sumOf((row) => row.previousCollection),
+  });
+  const expenses = money.totalExpenses;
   const priorCollection = num(properties.reduce((sum, row) => sum + (row.priorCollection || 0), 0));
   const occupied = properties.reduce((sum, row) => sum + row.occupied, 0);
   const totalUnits = properties.reduce((sum, row) => sum + row.totalUnits, 0);
@@ -97,7 +114,7 @@ export function scopePortfolioLedger(
       collection,
       priorCollection,
       expenses,
-      netIncome: num(collection - expenses),
+      netIncome: money.netIncome,
       occupied,
       totalUnits,
       occupancyRate: totalUnits > 0 ? Math.round((occupied / totalUnits) * 1000) / 10 : 0,
@@ -106,7 +123,8 @@ export function scopePortfolioLedger(
       lateRate: trackableUnits > 0 ? Math.round((lateUnits / trackableUnits) * 100) : 0,
     },
     waterfall,
-    grandTotal: num(collection - expenses - cashAllowance + cheque),
+    money,
+    grandTotal: money.grandTotal,
     alerts: [],
   };
   scoped.alerts = alertsFor(scoped);

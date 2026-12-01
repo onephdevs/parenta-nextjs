@@ -10,27 +10,24 @@ import {
   Droplet,
   AlertTriangle,
   CheckCircle2,
-  ArrowRight,
   Users,
   Receipt,
   Flame,
   ChevronRight,
   ChevronDown,
   ChevronUp,
-  Plus,
-  Minus,
   Search,
   Download,
   type LucideIcon,
 } from 'lucide-react';
 import type {
+  DashboardMoney,
   ExpenseCategoryRow,
   LedgerBuilding,
   PortfolioLedgerData,
   PropertyCardData,
   RentRollRow,
   RentRollStatus,
-  WaterfallStep,
 } from '@/lib/portfolio-ledger-types';
 import { scopePortfolioLedger } from '@/lib/portfolio-ledger-scope';
 import { cachedJson } from '@/lib/client/cached-json';
@@ -46,18 +43,35 @@ function csvCell(value: string | number) {
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-function exportPeriodCsv(row: {
-  property: string;
-  period: string;
-  rent: number;
-  electricity: number;
-  water: number;
-  expenses: number;
-  netIncome: number;
-}) {
+function exportPeriodCsv(row: { property: string; period: string; money: DashboardMoney }) {
+  const m = row.money;
   const lines = [
-    ['Property', 'Billing period', 'Rent payment', 'Electricity', 'Water', 'Expenses', 'Net income'],
-    [row.property, row.period, row.rent, row.electricity, row.water, row.expenses, row.netIncome],
+    [
+      'Property',
+      'Billing period',
+      'Total collection',
+      'Electricity expense',
+      'Water expense',
+      'Other expenses',
+      'Total expenses',
+      'Net income',
+      'Cash allowance',
+      'Cheque',
+      'Grand total',
+    ],
+    [
+      row.property,
+      row.period,
+      m.collection,
+      m.electricityExpense,
+      m.waterExpense,
+      m.otherExpense,
+      m.totalExpenses,
+      m.netIncome,
+      m.cashAllowance,
+      m.cheque,
+      m.grandTotal,
+    ],
   ];
   const csv = lines.map((line) => line.map(csvCell).join(',')).join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
@@ -162,20 +176,13 @@ export default function PortfolioLedger() {
 
   if (!view) return null;
 
-  const k = view.kpis;
+  const money = view.money;
   const expenseTotal = view.expenses.reduce((s, c) => s + c.value, 0) || 1;
-  const electricity = view.rentRoll.reduce((sum, row) => sum + (row.elec || 0), 0);
-  const water = view.rentRoll.reduce((sum, row) => sum + (row.water || 0), 0);
   const propertyName =
     scope === 'ALL'
       ? 'All properties'
       : (buildings.length > 0 ? buildings : view.buildings).find((b) => b.id === scope)?.shortName ||
         'Property';
-  let running = 0;
-  const runningTotals = view.waterfall.map((step) => {
-    running += step.value;
-    return running;
-  });
 
   return (
     <div className="space-y-6">
@@ -226,11 +233,7 @@ export default function PortfolioLedger() {
               exportPeriodCsv({
                 property: propertyName,
                 period: view.periodLabel,
-                rent: k.collection,
-                electricity,
-                water,
-                expenses: k.expenses,
-                netIncome: k.netIncome,
+                money,
               })
             }
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-800 shadow-sm hover:bg-slate-50"
@@ -257,76 +260,42 @@ export default function PortfolioLedger() {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         <Kpi
           icon={Wallet}
-          label="Rent payment"
-          value={peso(k.collection)}
-          sub="Collected this period"
+          label="Total collection"
+          value={peso(money.collection)}
+          sub="Rent + electric + water paid"
           tone="ink"
         />
         <Kpi
           icon={Zap}
           label="Electricity"
-          value={peso(electricity)}
-          sub="Billed to units"
-          tone="ink"
+          value={peso(money.electricityExpense)}
+          sub="Expense this period"
+          tone="rose"
         />
         <Kpi
           icon={Droplet}
           label="Water"
-          value={peso(water)}
-          sub="Billed to units"
-          tone="ink"
+          value={peso(money.waterExpense)}
+          sub="Expense this period"
+          tone="rose"
         />
         <Kpi
           icon={Receipt}
-          label="Expenses"
-          value={peso(k.expenses)}
-          sub="This period"
+          label="Other expenses"
+          value={peso(money.otherExpense)}
+          sub="Everything except electric and water"
           tone="rose"
         />
         <Kpi
           icon={CheckCircle2}
           label="Net income"
-          value={peso(k.netIncome)}
-          sub="collection − expenses"
+          value={peso(money.netIncome)}
+          sub="Collections − expenses"
           tone="emerald"
         />
       </div>
 
-      <div className="relative overflow-hidden rounded-xl bg-white p-5 ring-1 ring-slate-200">
-        <div className="mb-4 flex items-center justify-between">
-          <div>
-            <div className="text-lg font-semibold text-slate-900">Cash summary</div>
-            <div className="text-xs text-slate-500">
-              Matches apartment records: collection − expenses − cash allowance + cheque = grand total
-            </div>
-          </div>
-          <span className="rounded bg-slate-50 px-2 py-1 font-mono text-xs text-slate-500 ring-1 ring-slate-200">
-            {view.periodLabel}
-          </span>
-        </div>
-        <div className="flex flex-col items-stretch gap-0 md:flex-row md:gap-2">
-          {view.waterfall.map((step, i) => (
-            <WaterfallCell
-              key={step.label}
-              step={step}
-              running={runningTotals[i]}
-              showArrow={i < view.waterfall.length - 1}
-            />
-          ))}
-          <div className="hidden items-center justify-center px-1 md:flex">
-            <ArrowRight size={16} className="text-slate-300" />
-          </div>
-          <div className="flex-1 rounded-lg p-3.5 text-white" style={{ background: NAVY }}>
-            <div className="mb-1.5 text-xs text-slate-300">Grand total</div>
-            <div className="font-mono text-xl" style={{ color: TEAL }}>
-              {peso(view.grandTotal)}
-            </div>
-            <div className="mt-1 text-[11px] leading-snug text-slate-300">
-              Cash left this period (same as Excel Grand Total)
-            </div>
-          </div>
-        </div>
-      </div>
+      <MoneySummary money={money} periodLabel={view.periodLabel} />
 
       {view.properties.length > 0 && (
         <PropertyComparison properties={view.properties} selectedId={scope} />
@@ -364,37 +333,127 @@ export default function PortfolioLedger() {
   );
 }
 
-function WaterfallCell({
-  step,
-  running,
-  showArrow,
+function MoneyRow({
+  label,
+  value,
+  sign,
+  indent,
+  strong,
+  hint,
 }: {
-  step: WaterfallStep;
-  running: number;
-  showArrow: boolean;
+  label: string;
+  value: number;
+  sign?: '+' | '-';
+  indent?: boolean;
+  strong?: boolean;
+  hint?: string;
 }) {
   return (
-    <>
-      <div className="flex-1 rounded-lg bg-slate-50/60 p-3.5 ring-1 ring-slate-200">
-        <div className="mb-1.5 flex items-center gap-1.5 text-xs text-slate-500">
-          {step.sign === '+' ? (
-            <Plus size={12} className="text-emerald-600" />
-          ) : (
-            <Minus size={12} className="text-rose-500" />
-          )}
-          {step.label}
+    <div
+      className={`flex items-baseline justify-between gap-3 py-1.5 ${indent ? 'pl-4' : ''} ${
+        strong ? 'border-t border-slate-200 pt-2.5' : ''
+      }`}
+    >
+      <span className="min-w-0">
+        <span className={`block text-sm ${strong ? 'font-semibold text-slate-900' : 'text-slate-600'}`}>
+          {label}
+        </span>
+        {hint ? <span className="block text-[11px] text-slate-400">{hint}</span> : null}
+      </span>
+      <span
+        className={`shrink-0 font-mono text-sm tabular-nums ${
+          strong
+            ? 'font-semibold text-slate-900'
+            : sign === '-'
+              ? 'text-rose-600'
+              : 'text-slate-800'
+        }`}
+      >
+        {sign === '-' && value > 0 ? '−' : ''}
+        {peso(value)}
+      </span>
+    </div>
+  );
+}
+
+function MoneySummary({ money, periodLabel }: { money: DashboardMoney; periodLabel: string }) {
+  return (
+    <div className="rounded-xl bg-white p-5 ring-1 ring-slate-200">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <div className="text-lg font-semibold text-slate-900">Money summary</div>
+          <div className="text-xs text-slate-500">
+            Net income = collections − expenses. Same numbers as Apartment records for this period.
+          </div>
         </div>
-        <div className={`font-mono text-lg ${step.sign === '+' ? 'text-emerald-700' : 'text-rose-600'}`}>
-          {peso(step.value)}
-        </div>
-        <div className="mt-1 font-mono text-[11px] text-slate-400">running: {peso(running)}</div>
+        <span className="rounded bg-slate-50 px-2 py-1 font-mono text-xs text-slate-500 ring-1 ring-slate-200">
+          {periodLabel}
+        </span>
       </div>
-      {showArrow && (
-        <div className="hidden items-center justify-center px-1 md:flex">
-          <ArrowRight size={16} className="text-slate-300" />
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="rounded-lg bg-slate-50/60 px-4 py-2 ring-1 ring-slate-200">
+          <MoneyRow
+            label="Total collection"
+            value={money.collection}
+            hint="Rent + electric + water paid"
+          />
+          <MoneyRow label="Electricity expense" value={money.electricityExpense} sign="-" indent />
+          <MoneyRow label="Water expense" value={money.waterExpense} sign="-" indent />
+          <MoneyRow label="Other expenses" value={money.otherExpense} sign="-" indent />
+          <MoneyRow label="Total expenses" value={money.totalExpenses} sign="-" />
+          <MoneyRow
+            label="Net income"
+            value={money.netIncome}
+            strong
+            hint="Collections − expenses"
+          />
         </div>
-      )}
-    </>
+        <div className="rounded-lg p-4 text-white" style={{ background: NAVY }}>
+          <div className="mb-1 text-xs text-slate-300">Grand total</div>
+          <div className="font-mono text-2xl" style={{ color: TEAL }}>
+            {peso(money.grandTotal)}
+          </div>
+          <div className="mt-1 text-[11px] leading-snug text-slate-300">
+            Net income{money.cashAllowance !== 0 ? ' − cash allowance' : ''}
+            {money.cheque !== 0 ? ' + cheque' : ''} (same as the sheet&apos;s Grand Total)
+          </div>
+          {(money.cashAllowance !== 0 || money.cheque !== 0) && (
+            <dl className="mt-3 space-y-1 border-t border-white/10 pt-3 font-mono text-xs text-slate-200">
+              <div className="flex justify-between gap-3">
+                <dt>Net income</dt>
+                <dd>{peso(money.netIncome)}</dd>
+              </div>
+              {money.cashAllowance !== 0 && (
+                <div className="flex justify-between gap-3">
+                  <dt>Less cash allowance</dt>
+                  <dd>−{peso(money.cashAllowance)}</dd>
+                </div>
+              )}
+              {money.cheque !== 0 && (
+                <div className="flex justify-between gap-3">
+                  <dt>Plus cheque</dt>
+                  <dd>{peso(money.cheque)}</dd>
+                </div>
+              )}
+            </dl>
+          )}
+          <dl className="mt-3 space-y-1 border-t border-white/10 pt-3 font-mono text-xs text-slate-200">
+            <div className="flex justify-between gap-3">
+              <dt>Previous collection</dt>
+              <dd>{peso(money.previousCollection)}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt>This period</dt>
+              <dd>{peso(money.collection)}</dd>
+            </div>
+            <div className="flex justify-between gap-3 font-semibold text-white">
+              <dt>Overall collection</dt>
+              <dd>{peso(money.overallCollection)}</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+    </div>
   );
 }
 

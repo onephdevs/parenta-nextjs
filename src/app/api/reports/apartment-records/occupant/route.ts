@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/api-auth';
+import { loadBillingCycleMode } from '@/lib/billing-cycle-settings';
 import { setUnitOccupant, UnitLeaseError } from '@/lib/services/unit-lease-service';
 import { MoveInAmountError, normalizeMoveInAmounts } from '@/lib/services/unit-deposit-service';
 
@@ -27,6 +28,7 @@ export async function POST(request: NextRequest) {
   try {
     const { session, error } = await requireAdmin();
     if (error) return error;
+    await loadBillingCycleMode();
 
     const body = await request.json().catch(() => ({}));
     const roomId = typeof body.roomId === 'string' ? body.roomId : '';

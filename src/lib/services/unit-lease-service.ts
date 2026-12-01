@@ -17,7 +17,8 @@
 import type { PoolClient } from 'pg';
 import { releaseDueInvoices } from '@/lib/services/invoice-issue-timing';
 import pool from '@/lib/db';
-import { invalidateDashboardCache } from '@/lib/cache/memory-cache';
+import { loadBillingCycleMode } from '@/lib/billing-cycle-settings';
+import { invalidateDashboardCache, invalidatePublicPortfolioCache } from '@/lib/cache/memory-cache';
 import { endTenancyAndVacate } from '@/lib/services/tenant-lifecycle';
 import {
   executeMoveOutSettlement,
@@ -27,6 +28,11 @@ import {
   type MoveOutSettlementInput,
   type MoveOutSettlementSummary,
 } from '@/lib/services/move-out-settlement-service';
+import {
+  buildMoveOutDepositNote,
+  sanitizeMoveOutNote,
+  truncateNote,
+} from '@/lib/move-out-note';
 import {
   MoveInAmountError,
   normalizeMoveInAmounts,
@@ -50,6 +56,9 @@ export type UnitLeaseErrorCode =
   | 'name_required'
   | 'no_active_lease'
   | 'invalid_date'
+  | 'future_move_out'
+  | 'before_lease_start'
+  | 'overlaps_previous_tenant'
   | 'invalid_amount'
   | 'invalid_settlement';
 
@@ -133,6 +142,15 @@ export function resolveLeaseRent(input: {
   return { rate: 0, source: 'none' };
 }
 
+/**
+ * A unit going occupied or vacant changes more than the Apartment records page: the cached
+ * dashboard numbers and the landing page's available-unit count both read the room status.
+ */
+function invalidateOccupancyCaches(): void {
+  invalidateDashboardCache();
+  invalidatePublicPortfolioCache();
+}
+
 function assertIsoDate(value: string, label: string): string {
   const day = String(value || '').slice(0, 10);
   if (!ISO_DATE.test(day)) throw new UnitLeaseError(`${label} must be a valid date`, 'invalid_date');
@@ -205,6 +223,27 @@ async function findActiveLease(
     [roomId]
   );
   return res.rows[0] ?? null;
+}
+
+/**
+ * A new tenant cannot start before the last tenant left. The database only allows one active lease
+ * per unit, so it would not stop this: the history would just show two people in one unit.
+ * A last day that is still in the future (left over from before moving out on a future date was
+ * refused) counts as today, so it never blocks a move-in that starts today.
+ */
+export function previousTenantConflict(params: {
+  startDate: string;
+  previousEndDate: string | null | undefined;
+  today: string;
+}): string | null {
+  const end = String(params.previousEndDate || '').slice(0, 10);
+  if (!ISO_DATE.test(end)) return null;
+  const effectiveEnd = end > params.today ? params.today : end;
+  if (params.startDate >= effectiveEnd) return null;
+  return (
+    `The last tenant left this unit on ${effectiveEnd}. ` +
+    `Choose a move-in date on or after ${effectiveEnd}.`
+  );
 }
 
 /** Runs inside the caller's transaction. */
@@ -312,13 +351,14 @@ async function ensureLeaseInTx(
 
 /** Make sure an occupied unit has an active lease. Creates one (a stand-in tenant if unnamed). */
 export async function ensureLeaseForUnit(params: EnsureLeaseParams): Promise<UnitLeaseResult> {
+  await loadBillingCycleMode();
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const room = await lockRoom(client, params.roomId);
     const result = await ensureLeaseInTx(client, room, params);
     await client.query('COMMIT');
-    if (result.created) invalidateDashboardCache();
+    if (result.created) invalidateOccupancyCaches();
     return result;
   } catch (error) {
     await client.query('ROLLBACK');
@@ -404,6 +444,7 @@ export interface SetOccupantResult extends UnitLeaseResult {
 }
 
 export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOccupantResult> {
+  await loadBillingCycleMode();
   const named = splitPersonName(params.name);
   if (!named.firstName) {
     throw new UnitLeaseError('Enter the tenant’s name', 'name_required');
@@ -494,6 +535,22 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
         placeholder: false,
       };
     } else {
+      const previous = await client.query<{ end_date: string | null }>(
+        `SELECT prev.end_date::text AS end_date
+         FROM tenant_room_assignments prev
+         WHERE prev.room_id = $1::uuid
+           AND prev.assignment_status = 'terminated'
+           AND prev.end_date IS NOT NULL
+         ORDER BY prev.end_date DESC
+         LIMIT 1`,
+        [room.id]
+      );
+      const conflict = previousTenantConflict({
+        startDate: moveIn || manilaToday(),
+        previousEndDate: previous.rows[0]?.end_date,
+        today: manilaToday(),
+      });
+      if (conflict) throw new UnitLeaseError(conflict, 'overlaps_previous_tenant');
       result = await ensureLeaseInTx(client, room, {
         roomId: room.id,
         startDate: moveIn,
@@ -524,7 +581,7 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
     client.release();
   }
 
-  invalidateDashboardCache();
+  invalidateOccupancyCaches();
 
   // The draft lease agreement is a convenience: it must never fail or undo the move-in.
   let leaseDocumentId: string | null = null;
@@ -612,7 +669,7 @@ async function openPeriodsForLease(params: {
 
 export interface MoveOutParams {
   roomId: string;
-  /** Last day in the unit. Defaults to today (Manila). */
+  /** Last day in the unit. Defaults to today (Manila). Cannot be in the future. */
   endDate?: string | null;
   actorUserId?: string | null;
   /**
@@ -620,6 +677,13 @@ export interface MoveOutParams {
    * some, keep (forfeit) some. Absent means the deposit is left untouched.
    */
   settlement?: MoveOutSettlementInput | null;
+  /**
+   * The move-out note: how the deposit was applied (auto-generated or typed). Stored on the lease,
+   * in the history entry and on the deposit ledger rows the settlement writes.
+   */
+  note?: string | null;
+  /** Clock for tests. */
+  now?: Date;
 }
 
 export interface MoveOutResult {
@@ -627,34 +691,138 @@ export interface MoveOutResult {
   tenantId: string;
   endDate: string;
   cancelledInvoices: number;
+  /** The unit's status once the tenant left: 'vacant', or 'reserved' when someone is holding it. */
+  roomStatus: 'vacant' | 'reserved';
+  /** The note that was stored, or null when none was given. */
+  note: string | null;
   /** Present only when a settlement was requested. */
   settlement?: MoveOutSettlementSummary;
 }
 
+/**
+ * Says why a last day cannot be used, or null when it can. A last day in the future would end the
+ * lease and empty the unit today while the tenant is still living there; one before the lease
+ * started would give a lease that ended before it began.
+ */
+export function moveOutDateProblem(params: {
+  endDate: string;
+  leaseStart?: string | null;
+  today: string;
+}): { code: 'future_move_out' | 'before_lease_start'; message: string } | null {
+  if (params.endDate > params.today) {
+    return {
+      code: 'future_move_out',
+      message:
+        `The last day (${params.endDate}) is after today (${params.today}). ` +
+        'Moving out now would empty the unit while the tenant is still there. ' +
+        'Pick today or an earlier day, or come back on the last day.',
+    };
+  }
+  const start = String(params.leaseStart || '').slice(0, 10);
+  if (ISO_DATE.test(start) && params.endDate < start) {
+    return {
+      code: 'before_lease_start',
+      message: `The last day (${params.endDate}) is before the lease started on ${start}. Pick a day on or after ${start}.`,
+    };
+  }
+  return null;
+}
+
+/**
+ * After a tenant leaves, a unit someone has already claimed stays reserved instead of going back
+ * on the market: an active reservation that has not expired, or an open onboarding card whose
+ * move-in payment is confirmed. Runs inside the move-out transaction behind a savepoint, so a
+ * missing optional table can never undo the move-out; in that case the unit is just vacant.
+ */
+async function vacantOrReserved(client: PoolClient, roomId: string): Promise<'vacant' | 'reserved'> {
+  await client.query('SAVEPOINT move_out_reservation');
+  try {
+    const held = await client.query(
+      `SELECT 1
+       FROM reservations rv
+       WHERE rv.room_id = $1::uuid
+         AND rv.reservation_status = 'active'
+         AND rv.expiry_date >= CURRENT_DATE
+       UNION ALL
+       SELECT 1
+       FROM pipeline_cards c
+       JOIN pipeline_boards pb ON pb.id = c.board_id AND pb.slug = 'onboarding'
+       WHERE c.room_id = $1::uuid
+         AND c.card_status = 'open'
+         AND c.move_in_payment_status = 'paid'
+       LIMIT 1`,
+      [roomId]
+    );
+    await client.query('RELEASE SAVEPOINT move_out_reservation');
+    if (!held.rows[0]) return 'vacant';
+    await client.query(
+      `UPDATE rooms SET room_status = 'reserved', updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1::uuid AND room_status = 'vacant'`,
+      [roomId]
+    );
+    return 'reserved';
+  } catch (error) {
+    await client.query('ROLLBACK TO SAVEPOINT move_out_reservation');
+    await client.query('RELEASE SAVEPOINT move_out_reservation');
+    console.warn('[unit-lease] could not check reservations after move-out', error);
+    return 'vacant';
+  }
+}
+
 export async function moveOutUnit(params: MoveOutParams): Promise<MoveOutResult> {
-  const endDate = params.endDate ? assertIsoDate(params.endDate, 'Move-out date') : manilaToday();
+  await loadBillingCycleMode();
+  const today = manilaToday(params.now);
+  const endDate = params.endDate ? assertIsoDate(params.endDate, 'Move-out date') : today;
+  const futureProblem = moveOutDateProblem({ endDate, today });
+  if (futureProblem) throw new UnitLeaseError(futureProblem.message, futureProblem.code);
+  const note = sanitizeMoveOutNote(params.note ?? params.settlement?.note);
+
   const client = await pool.connect();
   let assignmentId = '';
   let tenantId = '';
   let cancelledInvoices = 0;
+  let roomStatus: 'vacant' | 'reserved' = 'vacant';
   let settlement: MoveOutSettlementSummary | undefined;
   try {
     await client.query('BEGIN');
+    // The room row lock makes a second click (or a second admin) wait here; once the first
+    // move-out commits, the lease is gone and the second one stops below.
     const room = await lockRoom(client, params.roomId);
     const lease = await findActiveLease(client, room.id);
     if (!lease) {
-      throw new UnitLeaseError('This unit has no active tenant to move out.', 'no_active_lease');
+      throw new UnitLeaseError(
+        'This unit has no active tenant to move out. It may already have been moved out.',
+        'no_active_lease'
+      );
     }
+    const dateProblem = moveOutDateProblem({ endDate, leaseStart: lease.start_date, today });
+    if (dateProblem) throw new UnitLeaseError(dateProblem.message, dateProblem.code);
     tenantId = String(lease.tenant_id);
     const ended = await endTenancyAndVacate(client, {
       roomId: room.id,
       tenantId,
       endDate,
       assignmentId: String(lease.assignment_id),
-      notes: 'Moved out from Apartment records',
     });
-    if (!ended) throw new UnitLeaseError('This unit has no active tenant to move out.', 'no_active_lease');
+    if (!ended) {
+      throw new UnitLeaseError(
+        'This unit has no active tenant to move out. It may already have been moved out.',
+        'no_active_lease'
+      );
+    }
     assignmentId = ended.assignmentId;
+    roomStatus = await vacantOrReserved(client, room.id);
+    // The lease keeps its earlier notes: the move-out is added as a new line, never overwritten.
+    await client.query(
+      `UPDATE tenant_room_assignments
+       SET notes = CASE
+             WHEN COALESCE(BTRIM(notes), '') = '' THEN $2::text
+             ELSE notes || E'\\n' || $2::text
+           END,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1::uuid`,
+      [assignmentId, `Moved out ${endDate} from Apartment records.${note ? ` Note: ${note}` : ''}`]
+    );
     // Rent invoices for a period that starts after the last day are not owed. Anything already
     // paid or part-paid is left alone.
     const cancelled = await client.query(
@@ -675,7 +843,7 @@ export async function moveOutUnit(params: MoveOutParams): Promise<MoveOutResult>
           tenantId,
           endDate,
           actorUserId: params.actorUserId || null,
-          settlement: params.settlement as MoveOutSettlementInput,
+          settlement: { ...(params.settlement as MoveOutSettlementInput), note: note ?? undefined },
         });
       } catch (error) {
         if (error instanceof MoveOutSettlementError) {
@@ -692,10 +860,27 @@ export async function moveOutUnit(params: MoveOutParams): Promise<MoveOutResult>
     client.release();
   }
 
-  invalidateDashboardCache();
+  invalidateOccupancyCaches();
   const describe = await describeRoom(params.roomId);
   const period = periodForDate(endDate);
   if (period) {
+    // The history line states the facts of the settlement; the note is added unless it is just
+    // the auto-generated sentence saying the same thing.
+    const autoNote = settlement
+      ? buildMoveOutDepositNote({
+          depositBalance: settlement.depositBalanceBefore,
+          appliedTotal: settlement.appliedTotal,
+          refundAmount: settlement.refundAmount,
+          forfeitAmount: settlement.forfeitAmount,
+        })
+      : '';
+    const summaryParts = [`Moved out on ${endDate}.`];
+    if (note && note === autoNote) {
+      summaryParts.push(truncateNote(note, 300));
+    } else {
+      if (settlement) summaryParts.push(describeSettlement(settlement));
+      if (note) summaryParts.push(`Note: ${truncateNote(note, 240)}`);
+    }
     logApartmentActivity({
       actorUserId: params.actorUserId || null,
       actionType: 'tenant.unassigned',
@@ -707,15 +892,26 @@ export async function moveOutUnit(params: MoveOutParams): Promise<MoveOutResult>
       endDate: period.endDate,
       roomId: params.roomId,
       buildingId: describe?.buildingId,
-      summary: settlement
-        ? `Moved out on ${endDate}. ${describeSettlement(settlement)}`
-        : `Moved out on ${endDate}`,
-      extra: { tenantId, via: 'move-out', cancelledInvoices, ...(settlement ? { settlement } : {}) },
+      summary: summaryParts.join(' '),
+      extra: {
+        tenantId,
+        via: 'move-out',
+        cancelledInvoices,
+        roomStatus,
+        ...(note ? { moveOutNote: note } : {}),
+        ...(settlement ? { settlement } : {}),
+      },
     });
   }
-  return settlement
-    ? { assignmentId, tenantId, endDate, cancelledInvoices, settlement }
-    : { assignmentId, tenantId, endDate, cancelledInvoices };
+  return {
+    assignmentId,
+    tenantId,
+    endDate,
+    cancelledInvoices,
+    roomStatus,
+    note,
+    ...(settlement ? { settlement } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -740,6 +936,7 @@ export interface HealLeasesResult {
  * period. Safe to run any number of times.
  */
 export async function healApartmentLeases(): Promise<HealLeasesResult> {
+  await loadBillingCycleMode();
   const current = currentCycle();
 
   // 1. Units still at ₱0 take the property's default rent (owner and non-revenue units stay at 0).

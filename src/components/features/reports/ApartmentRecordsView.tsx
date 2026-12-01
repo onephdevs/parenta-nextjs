@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/Button';
 import { ApartmentHistoryAllLink, ApartmentHistoryList } from './ApartmentHistory';
 import { UtilityReconciliationCard } from './UtilityReconciliationCard';
 import { RunningCollectionCard } from './RunningCollectionCard';
+import { ApartmentRecordsExportMenu } from './ApartmentRecordsExportMenu';
 import { OpeningBalanceDialog } from './OpeningBalanceDialog';
 import { MoveOutDialog, SetOccupantDialog } from './UnitOccupantDialogs';
 import { OccupantDetailsNotice, type OccupantDetailsItem } from './OccupantDetailsNotice';
@@ -1624,6 +1625,11 @@ export default function ApartmentRecordsView({
                 All reports
               </Button>
             </Link>
+            <ApartmentRecordsExportMenu
+              monthKey={data.monthKey}
+              periodLabel={data.periodShortLabel}
+              buildingId={selectedBuilding === 'ALL' ? null : selectedBuilding}
+            />
             <Button variant="outline" size="sm" onClick={() => window.print()}>
               <Printer className="mr-2 h-4 w-4" />
               Print

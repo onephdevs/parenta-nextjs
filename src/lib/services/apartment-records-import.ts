@@ -113,7 +113,9 @@ function splitCsvLine(line: string): string[] {
 }
 
 function parseCsv(text: string): ParsedApartmentImportRow[] {
+  // Excel writes a byte order mark at the start of a UTF-8 CSV. Left in, it spoils the first header.
   const lines = text
+    .replace(/^\uFEFF/, '')
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.length > 0 && !line.startsWith('#'));

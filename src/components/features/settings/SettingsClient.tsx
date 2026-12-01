@@ -70,6 +70,7 @@ export default function SettingsClient({ session: _session }: SettingsClientProp
   });
   const [tenantPortalEnabled, setTenantPortalEnabled] = useState(false);
   const [lateFeesEnabled, setLateFeesEnabled] = useState(false);
+  const [billingCycle, setBillingCycle] = useState<'cycle_16_15' | 'calendar'>('cycle_16_15');
   const [nearbyRefreshDays, setNearbyRefreshDays] = useState(7);
   const [isRefreshingNearby, setIsRefreshingNearby] = useState(false);
 
@@ -81,6 +82,7 @@ export default function SettingsClient({ session: _session }: SettingsClientProp
   useEffect(() => {
     void loadSettings();
     void loadPaymentInstructions();
+    void loadBillingCycle();
   }, []);
 
   const loadSettings = async () => {
@@ -120,6 +122,16 @@ export default function SettingsClient({ session: _session }: SettingsClientProp
       }
     } catch (error) {
       console.error('Error loading settings:', error);
+    }
+  };
+
+  const loadBillingCycle = async () => {
+    try {
+      const response = await fetch('/api/settings/billing-cycle', { credentials: 'include' });
+      const data = await response.json();
+      if (data.success && data.data?.mode) setBillingCycle(data.data.mode);
+    } catch (error) {
+      console.error('Error loading billing period:', error);
     }
   };
 
@@ -196,12 +208,23 @@ export default function SettingsClient({ session: _session }: SettingsClientProp
           throw new Error(data.error || 'Failed to save settings');
         }
 
+        const cycleResponse = await fetch('/api/settings/billing-cycle', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ mode: billingCycle }),
+        });
+        const cycleData = await cycleResponse.json();
+        if (!cycleData.success) {
+          throw new Error(cycleData.error || 'Failed to save the billing period');
+        }
+
         setSaveMessage('Settings saved successfully!');
         setSaveMessageVariant('success');
         showNotification({
           type: 'success',
           title: 'Settings saved',
-          message: 'Access, nearby map, and billing policy settings updated.',
+          message: 'Access, billing period, nearby map, and billing policy settings updated.',
         });
       } else {
         const response = await fetch('/api/settings/bulk', {
@@ -675,6 +698,45 @@ export default function SettingsClient({ session: _session }: SettingsClientProp
                       </span>
                     </span>
                   </label>
+                </div>
+
+                <div>
+                  <h3 className="mb-2 text-lg font-medium text-gray-900">Billing period</h3>
+                  <p className="mb-4 text-sm text-gray-600">
+                    The period Apartment records and the dashboard work in. One setting for all
+                    properties. A period is named by the month it ends in.
+                  </p>
+                  <div role="radiogroup" aria-label="Billing period" className="grid gap-3 sm:grid-cols-2">
+                    {[
+                      { value: 'cycle_16_15' as const, label: '16th to 15th', example: 'December = Nov 16 to Dec 15' },
+                      { value: 'calendar' as const, label: 'Calendar month', example: 'December = Dec 1 to Dec 31' },
+                    ].map((option) => (
+                      <label
+                        key={option.value}
+                        className={`flex cursor-pointer items-start gap-3 rounded-lg border px-4 py-3 ${
+                          billingCycle === option.value
+                            ? 'border-gray-900 bg-gray-50'
+                            : 'border-gray-200 bg-white'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="billing-cycle"
+                          className="mt-1"
+                          checked={billingCycle === option.value}
+                          onChange={() => setBillingCycle(option.value)}
+                        />
+                        <span className="text-sm text-gray-800">
+                          <span className="font-medium text-gray-900">{option.label}</span>
+                          <span className="mt-1 block text-gray-600">{option.example}</span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-sm text-amber-700">
+                    Changing this moves the dates of every period. Invoices already created keep their
+                    dates. Pick it before the first period you want to follow it.
+                  </p>
                 </div>
 
                 <div>

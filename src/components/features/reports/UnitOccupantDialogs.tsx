@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Dialog, FormField, Input } from '@/components/ui';
+import { Dialog, FormField, Input, Textarea } from '@/components/ui';
 import { formatCurrency } from '@/lib/utils/formatCurrency';
 import { useNotifications } from '@/hooks/useNotifications';
+import { MOVE_OUT_NOTE_MAX, buildMoveOutDepositNote } from '@/lib/move-out-note';
 
 export interface OccupantUnit {
   roomId: string;
@@ -394,10 +395,16 @@ export function MoveOutDialog({
   const [applyOn, setApplyOn] = useState(false);
   const [refund, setRefund] = useState('');
   const [forfeit, setForfeit] = useState('');
+  // The note follows the suggested sentence until the office types their own.
+  const [note, setNote] = useState('');
+  const [noteEdited, setNoteEdited] = useState(false);
+  const submitting = useRef(false);
 
   useEffect(() => {
     if (!isOpen) return;
     setEndDate(todayIso());
+    setNote('');
+    setNoteEdited(false);
     setError(null);
     setPreview(null);
     setPreviewError(null);
@@ -451,12 +458,37 @@ export function MoveOutDialog({
   const overDeposit = canSettle && !amountsInvalid && remaining < -0.005;
   const settlementBlocked = canSettle && (amountsInvalid || overDeposit);
 
+  // The last day must be a day that has come, and not before the lease started.
+  const today = todayIso();
+  const leaseStartDay = isoDay(unit.leaseStart);
+  const dateProblem = !endDate
+    ? null
+    : endDate > today
+      ? 'The last day cannot be in the future. Pick today or an earlier day, or come back on the last day.'
+      : leaseStartDay && endDate < leaseStartDay
+        ? `The last day is before the lease started on ${leaseStartDay}.`
+        : null;
+
+  const suggestedNote =
+    canSettle && !amountsInvalid && !overDeposit
+      ? buildMoveOutDepositNote({
+          depositBalance: deposit,
+          appliedTotal: appliedAmount,
+          refundAmount: refundValue,
+          forfeitAmount: forfeitValue,
+        })
+      : '';
+  const noteValue = noteEdited ? note : suggestedNote;
+
   const save = async () => {
-    if (saving || !endDate || previewLoading || settlementBlocked) return;
+    // A ref, not just `saving`: a quick double click runs twice before the state has updated.
+    if (submitting.current || saving || !endDate || previewLoading || settlementBlocked || dateProblem) return;
+    submitting.current = true;
     setSaving(true);
     setError(null);
     try {
       const body: Record<string, unknown> = { roomId: unit.roomId, endDate };
+      if (noteValue.trim()) body.note = noteValue.trim().slice(0, MOVE_OUT_NOTE_MAX);
       if (canSettle) {
         body.settlement = {
           applyToUnpaid: applyOn && unpaid > 0,
@@ -464,7 +496,7 @@ export function MoveOutDialog({
           forfeitAmount: forfeitValue,
         };
       }
-      await postJson('/api/reports/apartment-records/move-out', body);
+      const result = await postJson('/api/reports/apartment-records/move-out', body);
       const done: string[] = [];
       if (canSettle && appliedAmount > 0) done.push(`${formatCurrency(appliedAmount)} of the deposit went to unpaid invoices`);
       if (canSettle && refundValue > 0) done.push(`${formatCurrency(refundValue)} refunded`);
@@ -472,7 +504,9 @@ export function MoveOutDialog({
       showNotification({
         type: 'success',
         title: 'Moved out',
-        message: `${unitLabel(unit.unit)} is vacant.${done.length ? ` ${done.join(', ')}.` : ''}`,
+        message: `${unitLabel(unit.unit)} is ${result.data.roomStatus === 'reserved' ? 'reserved for the next tenant' : 'vacant'}.${
+          done.length ? ` ${done.join(', ')}.` : ''
+        }`,
       });
       onSaved();
       onClose();
@@ -481,6 +515,7 @@ export function MoveOutDialog({
       setError(message);
       showNotification({ type: 'error', title: 'Could not move out', message });
     } finally {
+      submitting.current = false;
       setSaving(false);
     }
   };
@@ -503,7 +538,7 @@ export function MoveOutDialog({
             variant="danger"
             onClick={() => void save()}
             isLoading={saving}
-            disabled={!endDate || previewLoading || settlementBlocked}
+            disabled={!endDate || previewLoading || settlementBlocked || Boolean(dateProblem)}
           >
             Move out
           </Button>
@@ -511,11 +546,17 @@ export function MoveOutDialog({
       }
     >
       <div className="space-y-4">
-        <FormField label="Last day in the unit" htmlFor="move-out-date">
+        <FormField
+          label="Last day in the unit"
+          htmlFor="move-out-date"
+          error={dateProblem ?? undefined}
+        >
           <Input
             id="move-out-date"
             type="date"
             value={endDate}
+            max={today}
+            min={leaseStartDay || undefined}
             onChange={(event) => setEndDate(event.target.value)}
           />
         </FormField>
@@ -602,6 +643,46 @@ export function MoveOutDialog({
             )}
           </div>
         ) : null}
+        <FormField
+          label="Note (optional)"
+          htmlFor="move-out-note"
+          hint={
+            suggestedNote && !noteEdited
+              ? 'Written from the deposit settlement above. It updates as you change the amounts; edit it to write your own.'
+              : 'Saved on the lease and in this unit’s history.'
+          }
+        >
+          <Textarea
+            id="move-out-note"
+            rows={3}
+            maxLength={MOVE_OUT_NOTE_MAX}
+            value={noteValue}
+            onChange={(event) => {
+              setNote(event.target.value);
+              setNoteEdited(true);
+            }}
+            placeholder="e.g., Deposit used for the last month’s rent; the rest was refunded."
+          />
+          <div className="mt-1 flex items-center justify-between text-xs text-gray-500">
+            <span>
+              {noteEdited && suggestedNote && note !== suggestedNote ? (
+                <button
+                  type="button"
+                  className="font-medium text-purple-700 hover:underline"
+                  onClick={() => {
+                    setNote('');
+                    setNoteEdited(false);
+                  }}
+                >
+                  Use the suggested note
+                </button>
+              ) : null}
+            </span>
+            <span>
+              {noteValue.length}/{MOVE_OUT_NOTE_MAX}
+            </span>
+          </div>
+        </FormField>
         {error ? (
           <p role="alert" className="text-sm text-rose-600">
             {error}

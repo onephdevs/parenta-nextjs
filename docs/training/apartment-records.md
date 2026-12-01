@@ -147,3 +147,11 @@ https://youtu.be/UnoXLo2l17U
 - **Set occupant (vacant unit):** you can enter the security deposit, advance rent and utility deposit received at move-in, and the date they were paid. They are recorded as payments and in the deposit ledger. A draft lease agreement is prepared when a real name is entered.
 - **Move out:** if the tenant holds a deposit or has unpaid invoices, the dialog shows them. Choose how much of the deposit to apply to unpaid invoices (oldest first), how much to refund, and how much to keep. Anything unissued after the last day is cancelled.
 - **Occupant details needed:** a notice on the page lists occupied units that still have a stand-in name (Tenant Unit N) or no phone or email. Click a unit to open Set occupant.
+
+## Export, status report, billing period and move-out notes
+
+- **Export:** the Export menu on Apartment records downloads the period as CSV or PDF, and the status report as CSV or PDF. The records CSV can be imported again with Import CSV.
+- **Status report:** open it from the Status report button, or go to `/admin/reports/apartment-records/status`. Units are grouped as overdue, unpaid, part paid, paid and vacant, with what is owed and the monthly rent lost to vacant units.
+- **Billing period:** Settings → System → Billing period. Choose "16th to 15th" (December = Nov 16 to Dec 15) or "Calendar month" (December = Dec 1 to Dec 31). One setting for all properties. After the 16th, "today's period" moves to the next one.
+- **Move-out note:** the Move out dialog writes a note about how the security deposit was applied, refunded or kept. You can edit it. It is saved on the lease and in the unit's history. A last day in the future is not accepted.
+- **Dashboard:** the money block uses the same numbers as Apartment records: total collection, electricity, water and other expenses, net income (collections − expenses), and the grand total.

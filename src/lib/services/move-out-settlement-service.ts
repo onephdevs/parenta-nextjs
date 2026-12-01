@@ -307,7 +307,11 @@ export async function executeMoveOutSettlement(
 ): Promise<MoveOutSettlementSummary> {
   const { tenantId, endDate, settlement } = params;
   const actor = params.actorUserId || null;
-  const note = typeof settlement.note === 'string' && settlement.note.trim() ? settlement.note.trim().slice(0, 500) : null;
+  // One line in the ledger: the note's line breaks become spaces.
+  const note =
+    typeof settlement.note === 'string' && settlement.note.trim()
+      ? settlement.note.replace(/\s+/g, ' ').trim().slice(0, 500)
+      : null;
 
   // Cheap input checks first so a bad request never takes the lock.
   if (!validAmount(settlement.refundAmount) || !validAmount(settlement.forfeitAmount)) {
