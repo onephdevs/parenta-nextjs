@@ -25,8 +25,9 @@ const PHONE = '09179990000';
 const RENT = 4800;
 const DEPOSIT = 9600; // two months
 const UTILITY_DEPOSIT = 1000;
-const ELECTRIC = 350;
-const WATER = 180;
+// Odd amounts on purpose: they cannot match a reading already on the unit, and cleanUp finds them.
+const ELECTRIC = 413;
+const WATER = 227;
 const EXPENSE = 5000;
 const EXPENSE_NOTE = `Whole building painting ${Date.now().toString().slice(-5)}`;
 const PAGE = '/admin/reports/apartment-records';
@@ -79,6 +80,11 @@ async function cleanUp(tenantName: string, roomId: string | null) {
     await pool.query(`DELETE FROM expenses WHERE description = $1 OR notes = $1`, [EXPENSE_NOTE]).catch(() => undefined);
     await pool.query(`DELETE FROM expenses WHERE description LIKE 'Whole building painting %' AND created_at > NOW() - INTERVAL '1 day'`).catch(() => undefined);
     if (roomId) {
+      // The meter readings the journey saved for the unit stay behind when the tenant is purged.
+      await pool.query(
+        `DELETE FROM utility_bills WHERE room_id = $1::uuid AND amount IN ($2, $3) AND created_at > NOW() - INTERVAL '1 day'`,
+        [roomId, ELECTRIC, WATER]
+      );
       await pool.query(
         `UPDATE rooms r SET room_status = 'vacant'
          WHERE r.id = $1::uuid
@@ -126,7 +132,12 @@ test.describe('Meeting journeys (Dec 1 demo)', () => {
 
       await test.step('Move in with agreed rent, 2-month deposit and utility deposit', async () => {
         await openRecords(page);
-        await page.locator(`.apt-row-${roomId}`).click();
+        await expect(async () => {
+          if (!(await page.getByRole('dialog').filter({ hasText: 'Changes to this unit in this cycle' }).isVisible())) {
+            await page.locator(`.apt-row-${roomId}`).click({ position: { x: 60, y: 14 } });
+          }
+          await expect(page.getByRole('dialog').filter({ hasText: 'Changes to this unit in this cycle' })).toBeVisible({ timeout: 3000 });
+        }).toPass({ timeout: 30_000 });
         await page.getByRole('button', { name: /Set occupant/i }).first().click();
         const dialog = page.getByRole('dialog', { name: /Set occupant/ });
         await dialog.locator('#occupant-name').fill(TENANT);
@@ -206,7 +217,12 @@ test.describe('Meeting journeys (Dec 1 demo)', () => {
 
       await test.step('Move out: deposit applied to unpaid rent, rest refunded, with a note', async () => {
         await openRecords(page);
-        await page.locator(`.apt-row-${roomId}`).click();
+        await expect(async () => {
+          if (!(await page.getByRole('dialog').filter({ hasText: 'Changes to this unit in this cycle' }).isVisible())) {
+            await page.locator(`.apt-row-${roomId}`).click({ position: { x: 60, y: 14 } });
+          }
+          await expect(page.getByRole('dialog').filter({ hasText: 'Changes to this unit in this cycle' })).toBeVisible({ timeout: 3000 });
+        }).toPass({ timeout: 30_000 });
         await page.getByRole('button', { name: 'Move out' }).first().click();
         const dialog = page.getByRole('dialog', { name: /Move out/ });
         await expect(dialog).toContainText(`Deposit held ${'₱10,600.00'}`);

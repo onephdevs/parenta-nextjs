@@ -98,19 +98,26 @@ export function SetOccupantDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Fill the form once, when the dialog opens. The unit object is rebuilt on every render of the
+  // page behind (and again when the records refresh), so depending on it would wipe what the
+  // office has already typed.
+  const unitRef = useRef(unit);
+  unitRef.current = unit;
   useEffect(() => {
     if (!isOpen) return;
-    setName(isStandInName(unit.tenantName) ? '' : unit.tenantName || '');
-    setPhone(unit.phone || '');
-    setEmail(unit.email || '');
-    setMoveIn(occupied ? isoDay(unit.leaseStart) : todayIso());
+    const current = unitRef.current;
+    const hasTenant = Boolean(current.tenantId);
+    setName(isStandInName(current.tenantName) ? '' : current.tenantName || '');
+    setPhone(current.phone || '');
+    setEmail(current.email || '');
+    setMoveIn(hasTenant ? isoDay(current.leaseStart) : todayIso());
     setAgreedRent('');
     setSecurityDeposit('');
     setAdvanceRent('');
     setUtilityDeposit('');
     setPaidOn('');
     setError(null);
-  }, [isOpen, unit, occupied]);
+  }, [isOpen, unit.roomId]);
 
   const rentValue = agreedRent.trim() === '' ? null : Number(agreedRent);
   const rentInvalid = rentValue != null && (!Number.isFinite(rentValue) || rentValue <= 0);

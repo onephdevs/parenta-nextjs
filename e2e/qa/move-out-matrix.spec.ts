@@ -571,7 +571,12 @@ test.describe('Move-out matrix', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(PAGE);
     await expect(page.getByText('Period summary')).toBeVisible({ timeout: 90_000 });
-    await page.locator(`.apt-row-${roomId}`).click();
+    await expect(async () => {
+          if (!(await page.getByRole('dialog').filter({ hasText: 'Changes to this unit in this cycle' }).isVisible())) {
+            await page.locator(`.apt-row-${roomId}`).click({ position: { x: 60, y: 14 } });
+          }
+          await expect(page.getByRole('dialog').filter({ hasText: 'Changes to this unit in this cycle' })).toBeVisible({ timeout: 3000 });
+        }).toPass({ timeout: 30_000 });
     await page.getByRole('button', { name: 'Move out' }).first().click();
     const dialog = page.getByRole('dialog', { name: /Move out/ });
     await expect(dialog).toBeVisible();
