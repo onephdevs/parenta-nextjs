@@ -470,7 +470,8 @@ export async function updateRoom(id: string, roomData: Partial<CreateRoomData>):
 /**
  * The unit's rent is the price list. Active leases that follow it (same rate as before, or no
  * rate yet) move to the new rent from now on; a lease with an agreed exception keeps its own rent.
- * Invoices already issued are not changed.
+ * Rent invoices that have not been sent yet (drafts, nothing paid) follow too. Invoices already
+ * sent are not changed.
  */
 export async function propagateUnitRateToLeases(
   roomId: string,
@@ -478,7 +479,7 @@ export async function propagateUnitRateToLeases(
   newRate: number
 ): Promise<number> {
   if (!Number.isFinite(newRate) || newRate <= 0) return 0;
-  const res = await pool.query(
+  const res = await pool.query<{ tenant_id: string }>(
     `UPDATE tenant_room_assignments
      SET monthly_rate = $2, updated_at = CURRENT_TIMESTAMP
      WHERE room_id = $1
@@ -488,9 +489,35 @@ export async function propagateUnitRateToLeases(
          OR monthly_rate = 0
          OR ($3::numeric IS NOT NULL AND monthly_rate = $3::numeric)
        )
-       AND monthly_rate IS DISTINCT FROM $2::numeric`,
+       AND monthly_rate IS DISTINCT FROM $2::numeric
+     RETURNING tenant_id`,
     [roomId, newRate, previousRate]
   );
+
+  const tenantIds = res.rows.map((row) => String(row.tenant_id));
+  if (tenantIds.length > 0 && previousRate && previousRate > 0) {
+    await pool.query(
+      `WITH target AS (
+         SELECT i.id
+         FROM invoices i
+         WHERE i.tenant_id = ANY($1::uuid[])
+           AND i.invoice_status = 'draft'
+           AND COALESCE(i.amount_paid, 0) = 0
+           AND i.subtotal = $2::numeric
+           AND i.total_amount = $2::numeric
+           AND (SELECT COUNT(*) FROM invoice_line_items l WHERE l.invoice_id = i.id) = 1
+           AND EXISTS (SELECT 1 FROM invoice_line_items l WHERE l.invoice_id = i.id AND l.item_type = 'rent')
+       ), lines AS (
+         UPDATE invoice_line_items SET unit_price = $3::numeric
+         WHERE invoice_id IN (SELECT id FROM target)
+         RETURNING invoice_id
+       )
+       UPDATE invoices
+       SET subtotal = $3::numeric, total_amount = $3::numeric, updated_at = CURRENT_TIMESTAMP
+       WHERE id IN (SELECT id FROM target)`,
+      [tenantIds, previousRate, newRate]
+    );
+  }
   return res.rowCount ?? 0;
 }
 

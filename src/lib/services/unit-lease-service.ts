@@ -7,13 +7,15 @@
  *   - `setUnitOccupant`     names the person in a unit (new move-in or correcting the record).
  *   - `moveOutUnit`         ends the tenancy and vacates the unit.
  *   - `healApartmentLeases` repairs the gaps the page used to work around, and opens the current
- *                           billing period so rent invoices exist without anyone clicking.
+ *                           billing period so rent invoices exist without anyone clicking, sends
+ *                           invoices when they fall due and marks late ones overdue.
  *
  * Rent has one source: the unit's `monthly_rate` (which starts from the property's default).
  * A lease inherits it. A different rent on a lease is an explicit exception.
  */
 
 import type { PoolClient } from 'pg';
+import { releaseDueInvoices } from '@/lib/services/invoice-issue-timing';
 import pool from '@/lib/db';
 import { invalidateDashboardCache } from '@/lib/cache/memory-cache';
 import { endTenancyAndVacate } from '@/lib/services/tenant-lifecycle';
@@ -532,11 +534,12 @@ export interface MoveOutParams {
 
 export async function moveOutUnit(
   params: MoveOutParams
-): Promise<{ assignmentId: string; tenantId: string; endDate: string }> {
+): Promise<{ assignmentId: string; tenantId: string; endDate: string; cancelledInvoices: number }> {
   const endDate = params.endDate ? assertIsoDate(params.endDate, 'Move-out date') : manilaToday();
   const client = await pool.connect();
   let assignmentId = '';
   let tenantId = '';
+  let cancelledInvoices = 0;
   try {
     await client.query('BEGIN');
     const room = await lockRoom(client, params.roomId);
@@ -554,6 +557,18 @@ export async function moveOutUnit(
     });
     if (!ended) throw new UnitLeaseError('This unit has no active tenant to move out.', 'no_active_lease');
     assignmentId = ended.assignmentId;
+    // Rent invoices for a period that starts after the last day are not owed. Anything already
+    // paid or part-paid is left alone.
+    const cancelled = await client.query(
+      `UPDATE invoices
+       SET invoice_status = 'cancelled', updated_at = CURRENT_TIMESTAMP
+       WHERE tenant_id = $1::uuid
+         AND invoice_status IN ('draft', 'sent')
+         AND COALESCE(amount_paid, 0) = 0
+         AND issue_date > $2::date`,
+      [tenantId, endDate]
+    );
+    cancelledInvoices = cancelled.rowCount ?? 0;
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
@@ -578,10 +593,10 @@ export async function moveOutUnit(
       roomId: params.roomId,
       buildingId: describe?.buildingId,
       summary: `Moved out on ${endDate}`,
-      extra: { tenantId, via: 'move-out' },
+      extra: { tenantId, via: 'move-out', cancelledInvoices },
     });
   }
-  return { assignmentId, tenantId, endDate };
+  return { assignmentId, tenantId, endDate, cancelledInvoices };
 }
 
 // ---------------------------------------------------------------------------
@@ -595,6 +610,9 @@ export interface HealLeasesResult {
   leasesCreated: number;
   periodKey: string;
   invoicesCreated: number;
+  paymentsLinked: number;
+  invoicesReleased: number;
+  invoicesMarkedOverdue: number;
   ranAt: string;
 }
 
@@ -688,6 +706,44 @@ export async function healApartmentLeases(): Promise<HealLeasesResult> {
     console.error('[unit-lease] could not open current period', error);
   }
 
+  // 6. A payment recorded without its unit or lease is tied to the tenant's lease (the one that
+  //    covered the payment date, else the latest), so it shows on the unit and in its totals.
+  const linked = await pool.query(
+    `UPDATE payments p
+     SET room_id = COALESCE(p.room_id, x.room_id),
+         assignment_id = COALESCE(p.assignment_id, x.assignment_id),
+         updated_at = CURRENT_TIMESTAMP
+     FROM (
+       SELECT DISTINCT ON (p2.id) p2.id AS payment_id, a.id AS assignment_id, a.room_id
+       FROM payments p2
+       JOIN tenant_room_assignments a ON a.tenant_id = p2.tenant_id
+       WHERE p2.room_id IS NULL OR p2.assignment_id IS NULL
+       ORDER BY p2.id,
+                (a.start_date <= p2.payment_date AND (a.end_date IS NULL OR a.end_date >= p2.payment_date)) DESC,
+                a.start_date DESC
+     ) x
+     WHERE p.id = x.payment_id`
+  );
+
+  // 7. Invoices whose issue date has arrived are sent, so tenants see them and they can be paid.
+  let invoicesReleased = 0;
+  try {
+    const released = await releaseDueInvoices();
+    invoicesReleased = released.releasedCount;
+  } catch (error) {
+    console.error('[unit-lease] could not release due invoices', error);
+  }
+
+  // 8. Unpaid or part-paid invoices past their due date are marked overdue.
+  const overdue = await pool.query(
+    `UPDATE invoices
+     SET invoice_status = 'overdue', updated_at = CURRENT_TIMESTAMP
+     WHERE invoice_status IN ('sent', 'partial')
+       AND balance_due > 0
+       AND COALESCE(negotiated_due_date, due_date) < $1::date`,
+    [manilaToday()]
+  );
+
   invalidateDashboardCache();
   return {
     unitRatesFromPropertyDefault: fromDefault.rowCount ?? 0,
@@ -696,6 +752,9 @@ export async function healApartmentLeases(): Promise<HealLeasesResult> {
     leasesCreated,
     periodKey: current.monthKey,
     invoicesCreated,
+    paymentsLinked: linked.rowCount ?? 0,
+    invoicesReleased,
+    invoicesMarkedOverdue: overdue.rowCount ?? 0,
     ranAt: new Date().toISOString(),
   };
 }

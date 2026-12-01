@@ -112,6 +112,23 @@ describe('unit rent flows to the lease', () => {
     expect(params).toEqual(['r1', 5200, 4800]);
   });
 
+  it('moves unsent rent invoices to the new rent, but never ones already paid or sent', async () => {
+    mockPool.query
+      .mockResolvedValueOnce({ rowCount: 1, rows: [{ tenant_id: 't1' }] })
+      .mockResolvedValueOnce({ rowCount: 1, rows: [] });
+    await propagateUnitRateToLeases('r1', 4800, 5200);
+    const [sql, params] = mockPool.query.mock.calls[1];
+    expect(sql).toMatch(/invoice_status = 'draft'/);
+    expect(sql).toMatch(/COALESCE\(i\.amount_paid, 0\) = 0/);
+    expect(params).toEqual([['t1'], 4800, 5200]);
+  });
+
+  it('leaves invoices alone when no lease followed the unit', async () => {
+    mockPool.query.mockResolvedValueOnce({ rowCount: 0, rows: [] });
+    await propagateUnitRateToLeases('r1', 4800, 5200);
+    expect(mockPool.query).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores a rent that is not positive', async () => {
     expect(await propagateUnitRateToLeases('r1', 4800, 0)).toBe(0);
     expect(mockPool.query).not.toHaveBeenCalled();

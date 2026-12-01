@@ -34,6 +34,9 @@ vi.mock('@/lib/services/apartment-records-service', () => ({
   maxOpenApartmentMonthKey: () => '2099-12',
 }));
 
+const releaseDueInvoices = vi.fn(async () => ({ releasedCount: 0, demotedCount: 0, releasedIds: [], tenantIds: [] }));
+vi.mock('@/lib/services/invoice-issue-timing', () => ({ releaseDueInvoices }));
+
 const endTenancyAndVacate = vi.fn();
 vi.mock('@/lib/services/tenant-lifecycle', () => ({ endTenancyAndVacate }));
 
@@ -298,10 +301,15 @@ describe('moveOutUnit', () => {
         /FROM tenant_room_assignments tra/i,
         [{ assignment_id: 'a1', tenant_id: 't1', start_date: '2026-06-16', monthly_rate: '4800.00' }],
       ],
+      [/UPDATE invoices/i, [{}, {}]],
     ]);
     endTenancyAndVacate.mockResolvedValueOnce({ assignmentId: 'a1' });
     const result = await moveOutUnit({ roomId: ROOM, endDate: '2026-11-30' });
-    expect(result).toEqual({ assignmentId: 'a1', tenantId: 't1', endDate: '2026-11-30' });
+    expect(result).toEqual({ assignmentId: 'a1', tenantId: 't1', endDate: '2026-11-30', cancelledInvoices: 2 });
+    const cancel = mockClient.query.mock.calls.find(([sql]) => /UPDATE invoices/i.test(String(sql)))!;
+    expect(String(cancel[0])).toMatch(/COALESCE\(amount_paid, 0\) = 0/);
+    expect(String(cancel[0])).toMatch(/issue_date > \$2::date/);
+    expect(cancel[1]).toEqual(['t1', '2026-11-30']);
     expect(endTenancyAndVacate).toHaveBeenCalledWith(
       mockClient,
       expect.objectContaining({ roomId: ROOM, tenantId: 't1', endDate: '2026-11-30', assignmentId: 'a1' })
@@ -328,7 +336,10 @@ describe('healApartmentLeases', () => {
       .mockResolvedValueOnce({ rowCount: 4, rows: [] }) // unit rate from property default
       .mockResolvedValueOnce({ rowCount: 1, rows: [] }) // unit rate from lease
       .mockResolvedValueOnce({ rowCount: 2, rows: [] }) // lease rate from unit
-      .mockResolvedValueOnce({ rows: [{ id: ROOM, first_pay: null }] }); // orphan units
+      .mockResolvedValueOnce({ rows: [{ id: ROOM, first_pay: null }] }) // orphan units
+      .mockResolvedValueOnce({ rowCount: 3, rows: [] }) // payments tied to a lease
+      .mockResolvedValueOnce({ rowCount: 5, rows: [] }); // invoices marked overdue
+    releaseDueInvoices.mockResolvedValueOnce({ releasedCount: 34, demotedCount: 0, releasedIds: [], tenantIds: [] });
     routeClient([
       [/FROM rooms r\s+JOIN buildings/i, [roomRow({ room_status: 'occupied' })]],
       [/INSERT INTO tenants/i, [{ id: 't' }]],
@@ -343,6 +354,9 @@ describe('healApartmentLeases', () => {
       leaseRatesFromUnit: 2,
       leasesCreated: 1,
       invoicesCreated: 7,
+      paymentsLinked: 3,
+      invoicesReleased: 34,
+      invoicesMarkedOverdue: 5,
     });
     expect(openApartmentBillingPeriod).toHaveBeenCalledWith({
       monthKey: result.periodKey,
@@ -355,7 +369,9 @@ describe('healApartmentLeases', () => {
       .mockResolvedValueOnce({ rowCount: 0, rows: [] })
       .mockResolvedValueOnce({ rowCount: 0, rows: [] })
       .mockResolvedValueOnce({ rowCount: 0, rows: [] })
-      .mockResolvedValueOnce({ rows: [{ id: ROOM, first_pay: null }] });
+      .mockResolvedValueOnce({ rows: [{ id: ROOM, first_pay: null }] })
+      .mockResolvedValueOnce({ rowCount: 0, rows: [] })
+      .mockResolvedValueOnce({ rowCount: 0, rows: [] });
     routeClient([
       [/FROM rooms r\s+JOIN buildings/i, [roomRow({ monthly_rate: '0.00', default_monthly_rate: null })]],
     ]);

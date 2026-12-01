@@ -116,7 +116,7 @@ Use this table for the video walkthrough and for day-to-day.
 - **Agreed rent** is only for an exception. Leave it empty and the lease follows the unit's rent. If you type a different amount, the dialog tells you the lease will charge that instead.
 - **Move out** (bottom of the unit panel) asks for the last day in the unit, ends the tenancy, keeps the lease as history and marks the unit vacant.
 - A unit marked occupied that has no lease gets one the first time you click **Mark paid**.
-- Every night the system also fixes drift for you: units still at ₱0 take the property's default rent, and the current cycle's rent invoices are created. To run it now, an admin can open `/api/cron/apartment-leases`.
+- Every night the system also fixes drift for you: units still at ₱0 take the property's default rent, the current cycle's rent invoices are created, invoices whose issue date has arrived are sent, late ones are marked overdue, and a payment saved without its unit is tied to the tenant's lease. Move out also cancels unpaid invoices that were never issued before the last day, and a change to a unit's rent updates its unsent rent invoices. To run it now, an admin can open `/api/cron/apartment-leases`.
 
 **Rent is set in one place**
 - Set the **default monthly rent** when you add a property (**Rent & deposits**). New units start with it, and units still at ₱0 take it when you save it.
