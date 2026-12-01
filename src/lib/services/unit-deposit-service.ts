@@ -196,6 +196,16 @@ export async function recordMoveInPayments(
       depositLedgerEntries += 1;
     }
 
+    if (entry.kind === 'advance' && paymentId) {
+      // The advance is prepaid rent: keep it as the tenant's advance (credit) so it is applied to
+      // the rent invoices as they open, the same way every other advance works.
+      await client.query(
+        `INSERT INTO tenant_credits (tenant_id, amount, source, payment_id, description, status)
+         VALUES ($1::uuid,$2,'excess_payment',$3::uuid,$4,'available')`,
+        [params.tenantId, amount, paymentId, `Advance rent at move-in ${moveInTag('advance')}`]
+      );
+    }
+
     recorded[entry.field] = amount;
     columnTotals[entry.column] = amount;
   }

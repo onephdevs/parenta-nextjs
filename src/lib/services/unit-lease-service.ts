@@ -546,6 +546,16 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
     monthKey: params.monthKey,
   });
 
+  // An advance taken at move-in pays the rent invoices that just opened (oldest first).
+  if (moveInPayments && moveInPayments.advance > 0) {
+    try {
+      const { autoApplyAdvanceToUnpaidRentInvoices } = await import('@/lib/services/payment-allocator');
+      await autoApplyAdvanceToUnpaidRentInvoices(result.tenantId);
+    } catch (error) {
+      console.error('[unit-lease] could not apply the move-in advance', error);
+    }
+  }
+
   const describe = await describeRoom(params.roomId);
   const period = periodForDate(result.startDate) || periodForDate(manilaToday());
   if (period) {
