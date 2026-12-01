@@ -20,6 +20,21 @@ import pool from '@/lib/db';
 import { invalidateDashboardCache } from '@/lib/cache/memory-cache';
 import { endTenancyAndVacate } from '@/lib/services/tenant-lifecycle';
 import {
+  executeMoveOutSettlement,
+  describeSettlement,
+  hasSettlementRequest,
+  MoveOutSettlementError,
+  type MoveOutSettlementInput,
+  type MoveOutSettlementSummary,
+} from '@/lib/services/move-out-settlement-service';
+import {
+  MoveInAmountError,
+  normalizeMoveInAmounts,
+  recordMoveInPayments,
+  totalMoveInAmount,
+  type MoveInAmounts,
+} from '@/lib/services/unit-deposit-service';
+import {
   describeRoom,
   logApartmentActivity,
   periodForDate,
@@ -34,7 +49,9 @@ export type UnitLeaseErrorCode =
   | 'no_rent'
   | 'name_required'
   | 'no_active_lease'
-  | 'invalid_date';
+  | 'invalid_date'
+  | 'invalid_amount'
+  | 'invalid_settlement';
 
 export class UnitLeaseError extends Error {
   constructor(
@@ -366,11 +383,24 @@ export interface SetOccupantParams {
   /** The billing period on screen, so its rent invoice exists right after saving. */
   monthKey?: string | null;
   actorUserId?: string | null;
+  /**
+   * Money taken at move-in. Only used when this call creates the lease (a vacant unit); for a
+   * unit that already has a tenant these are ignored.
+   */
+  deposit?: number | string | null;
+  advance?: number | string | null;
+  utilityDeposit?: number | string | null;
+  /** Day that money was received. Defaults to the move-in date. */
+  paidOn?: string | null;
 }
 
 export interface SetOccupantResult extends UnitLeaseResult {
   invoicesCreated: number;
   updated: boolean;
+  /** What was written as move-in payments (all 0 when nothing was entered). */
+  moveInPayments: MoveInAmounts;
+  /** The draft lease agreement made for the tenant, or null when none was made. */
+  leaseDocumentId: string | null;
 }
 
 export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOccupantResult> {
@@ -379,11 +409,21 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
     throw new UnitLeaseError('Enter the tenant’s name', 'name_required');
   }
   const moveIn = params.moveInDate ? assertIsoDate(params.moveInDate, 'Move-in date') : null;
+  const paidOn = params.paidOn ? assertIsoDate(params.paidOn, 'Paid-on date') : null;
+  let amounts: MoveInAmounts;
+  try {
+    amounts = normalizeMoveInAmounts(params);
+  } catch (error) {
+    if (error instanceof MoveInAmountError) throw new UnitLeaseError(error.message, 'invalid_amount');
+    throw error;
+  }
 
   const client = await pool.connect();
   let result: UnitLeaseResult;
   let updated = false;
+  let wasStandIn = false;
   let buildingId = '';
+  let moveInPayments: MoveInAmounts = { deposit: 0, advance: 0, utilityDeposit: 0 };
   try {
     await client.query('BEGIN');
     const room = await lockRoom(client, params.roomId);
@@ -393,6 +433,12 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
     if (existing) {
       updated = true;
       const tenantId = String(existing.tenant_id);
+      // A stand-in ("Tenant Unit 5") becoming a real name is a move-in on paper: it gets its draft lease.
+      const before = await client.query<{ first_name: string | null }>(
+        'SELECT first_name FROM tenants WHERE id = $1',
+        [tenantId]
+      );
+      wasStandIn = isPlaceholderTenantName(before.rows[0]?.first_name);
       await client.query(
         `UPDATE tenants
          SET first_name = $2, last_name = $3,
@@ -454,6 +500,20 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
         monthlyRate: params.monthlyRate,
         person: { name: params.name, phone: params.phone, email: params.email },
       });
+      // New move-in only: record the deposit, advance and utility deposit in the same transaction.
+      if (result.created && totalMoveInAmount(amounts) > 0) {
+        const written = await recordMoveInPayments(client, {
+          tenantId: result.tenantId,
+          assignmentId: result.assignmentId,
+          roomId: room.id,
+          buildingId: room.building_id,
+          moveInDate: result.startDate,
+          paidOn,
+          ...amounts,
+          actorUserId: params.actorUserId || null,
+        });
+        moveInPayments = written.recorded;
+      }
     }
 
     await client.query('COMMIT');
@@ -465,6 +525,21 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
   }
 
   invalidateDashboardCache();
+
+  // The draft lease agreement is a convenience: it must never fail or undo the move-in.
+  let leaseDocumentId: string | null = null;
+  if (result.created || wasStandIn) {
+    try {
+      const { generateLeaseAgreementForTenant } = await import('@/lib/services/lease-agreement-document');
+      const doc = await generateLeaseAgreementForTenant(result.tenantId, {
+        userId: params.actorUserId || null,
+      });
+      leaseDocumentId = doc?.documentId ?? null;
+    } catch (error) {
+      console.error('[unit-lease] could not generate the lease agreement draft', result.tenantId, error);
+    }
+  }
+
   const invoicesCreated = await openPeriodsForLease({
     buildingId,
     startDate: result.startDate,
@@ -492,7 +567,7 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
     });
   }
 
-  return { ...result, invoicesCreated, updated };
+  return { ...result, invoicesCreated, updated, moveInPayments, leaseDocumentId };
 }
 
 /** Opens the rent invoice for the period on screen and the one the move-in date falls in. */
@@ -530,16 +605,29 @@ export interface MoveOutParams {
   /** Last day in the unit. Defaults to today (Manila). */
   endDate?: string | null;
   actorUserId?: string | null;
+  /**
+   * What happens to the deposit the tenant holds: apply it to unpaid invoices (oldest first), refund
+   * some, keep (forfeit) some. Absent means the deposit is left untouched.
+   */
+  settlement?: MoveOutSettlementInput | null;
 }
 
-export async function moveOutUnit(
-  params: MoveOutParams
-): Promise<{ assignmentId: string; tenantId: string; endDate: string; cancelledInvoices: number }> {
+export interface MoveOutResult {
+  assignmentId: string;
+  tenantId: string;
+  endDate: string;
+  cancelledInvoices: number;
+  /** Present only when a settlement was requested. */
+  settlement?: MoveOutSettlementSummary;
+}
+
+export async function moveOutUnit(params: MoveOutParams): Promise<MoveOutResult> {
   const endDate = params.endDate ? assertIsoDate(params.endDate, 'Move-out date') : manilaToday();
   const client = await pool.connect();
   let assignmentId = '';
   let tenantId = '';
   let cancelledInvoices = 0;
+  let settlement: MoveOutSettlementSummary | undefined;
   try {
     await client.query('BEGIN');
     const room = await lockRoom(client, params.roomId);
@@ -569,6 +657,23 @@ export async function moveOutUnit(
       [tenantId, endDate]
     );
     cancelledInvoices = cancelled.rowCount ?? 0;
+    // The deposit is settled last, in the same transaction, so what is owed no longer includes the
+    // invoices cancelled above and a failure here undoes the whole move-out.
+    if (hasSettlementRequest(params.settlement)) {
+      try {
+        settlement = await executeMoveOutSettlement(client, {
+          tenantId,
+          endDate,
+          actorUserId: params.actorUserId || null,
+          settlement: params.settlement as MoveOutSettlementInput,
+        });
+      } catch (error) {
+        if (error instanceof MoveOutSettlementError) {
+          throw new UnitLeaseError(error.message, 'invalid_settlement');
+        }
+        throw error;
+      }
+    }
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
@@ -592,11 +697,15 @@ export async function moveOutUnit(
       endDate: period.endDate,
       roomId: params.roomId,
       buildingId: describe?.buildingId,
-      summary: `Moved out on ${endDate}`,
-      extra: { tenantId, via: 'move-out', cancelledInvoices },
+      summary: settlement
+        ? `Moved out on ${endDate}. ${describeSettlement(settlement)}`
+        : `Moved out on ${endDate}`,
+      extra: { tenantId, via: 'move-out', cancelledInvoices, ...(settlement ? { settlement } : {}) },
     });
   }
-  return { assignmentId, tenantId, endDate, cancelledInvoices };
+  return settlement
+    ? { assignmentId, tenantId, endDate, cancelledInvoices, settlement }
+    : { assignmentId, tenantId, endDate, cancelledInvoices };
 }
 
 // ---------------------------------------------------------------------------

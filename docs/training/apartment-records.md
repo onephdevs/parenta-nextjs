@@ -141,3 +141,9 @@ Use **Mark paid** on the unit panel to settle an unpaid line, or **Payment** / *
 
 ## Video
 https://youtu.be/UnoXLo2l17U
+
+## Move in, move out and occupant details
+
+- **Set occupant (vacant unit):** you can enter the security deposit, advance rent and utility deposit received at move-in, and the date they were paid. They are recorded as payments and in the deposit ledger. A draft lease agreement is prepared when a real name is entered.
+- **Move out:** if the tenant holds a deposit or has unpaid invoices, the dialog shows them. Choose how much of the deposit to apply to unpaid invoices (oldest first), how much to refund, and how much to keep. Anything unissued after the last day is cancelled.
+- **Occupant details needed:** a notice on the page lists occupied units that still have a stand-in name (Tenant Unit N) or no phone or email. Click a unit to open Set occupant.

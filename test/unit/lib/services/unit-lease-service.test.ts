@@ -40,6 +40,9 @@ vi.mock('@/lib/services/invoice-issue-timing', () => ({ releaseDueInvoices }));
 const endTenancyAndVacate = vi.fn();
 vi.mock('@/lib/services/tenant-lifecycle', () => ({ endTenancyAndVacate }));
 
+const generateLeaseAgreementForTenant = vi.fn(async () => ({ documentId: 'doc-1', action: 'created' }));
+vi.mock('@/lib/services/lease-agreement-document', () => ({ generateLeaseAgreementForTenant }));
+
 const {
   splitPersonName,
   placeholderTenantName,
@@ -89,6 +92,7 @@ function routeClient(handlers: Array<[RegExp, unknown[] | (() => unknown[])]>) {
 beforeEach(() => {
   vi.clearAllMocks();
   mockPool.connect.mockImplementation(async () => mockClient);
+  generateLeaseAgreementForTenant.mockImplementation(async () => ({ documentId: 'doc-1', action: 'created' }));
 });
 
 describe('pure helpers', () => {
@@ -256,6 +260,99 @@ describe('setUnitOccupant', () => {
     expect(logApartmentActivity).toHaveBeenCalledWith(
       expect.objectContaining({ actionType: 'tenant.assigned', roomId: ROOM })
     );
+    // New lease with a real name: the draft lease agreement is made, after the commit.
+    expect(generateLeaseAgreementForTenant).toHaveBeenCalledWith('t', { userId: null });
+    expect(result.leaseDocumentId).toBe('doc-1');
+    expect(result.moveInPayments).toEqual({ deposit: 0, advance: 0, utilityDeposit: 0 });
+    const order = mockClient.query.mock.calls.map(([sql]) => String(sql).trim());
+    expect(order.some((s) => /INSERT INTO payments/i.test(s))).toBe(false);
+  });
+
+  it('records the deposit, advance and utility deposit inside the move-in transaction', async () => {
+    const seen = routeClient([
+      [/FROM rooms r\s+JOIN buildings/i, [roomRow()]],
+      [/INSERT INTO tenants/i, [{ id: 't' }]],
+      [/INSERT INTO tenant_room_assignments/i, [{ id: 'l' }]],
+      [/INSERT INTO payments/i, [{ id: 'pay' }]],
+    ]);
+    const result = await setUnitOccupant({
+      roomId: ROOM,
+      name: 'Maria Dela Cruz',
+      moveInDate: '2026-11-20',
+      deposit: 9600,
+      advance: '4800',
+      utilityDeposit: 0,
+      paidOn: '2026-11-19',
+      actorUserId: 'admin-1',
+    });
+    expect(result.moveInPayments).toEqual({ deposit: 9600, advance: 4800, utilityDeposit: 0 });
+    expect(seen.filter((s) => /INSERT INTO payments/i.test(s))).toHaveLength(2);
+    expect(seen.filter((s) => /INSERT INTO deposit_ledger/i.test(s))).toHaveLength(1);
+    const paymentCall = mockClient.query.mock.calls.find(([sql]) => /INSERT INTO payments/i.test(String(sql)));
+    expect(paymentCall?.[1]).toEqual(
+      expect.arrayContaining(['t', 'l', ROOM, 9600, 'deposit', '2026-11-19', '2026-11-20'])
+    );
+    // all of it happens before the commit
+    const commitAt = seen.findIndex((s) => /^COMMIT/.test(s));
+    const lastPaymentAt = seen.map((s) => /INSERT INTO (payments|deposit_ledger)/i.test(s)).lastIndexOf(true);
+    expect(lastPaymentAt).toBeGreaterThan(-1);
+    expect(lastPaymentAt).toBeLessThan(commitAt);
+    // the lease draft is generated after the money is on the lease
+    expect(generateLeaseAgreementForTenant).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a bad move-in amount before touching the database', async () => {
+    await expect(
+      setUnitOccupant({ roomId: ROOM, name: 'Maria Dela Cruz', deposit: -1 })
+    ).rejects.toMatchObject({ name: 'UnitLeaseError', code: 'invalid_amount' });
+    await expect(
+      setUnitOccupant({ roomId: ROOM, name: 'Maria Dela Cruz', advance: 'lots' })
+    ).rejects.toMatchObject({ code: 'invalid_amount' });
+    expect(mockPool.connect).not.toHaveBeenCalled();
+  });
+
+  it('still moves them in when the lease draft cannot be made', async () => {
+    routeClient([
+      [/FROM rooms r\s+JOIN buildings/i, [roomRow()]],
+      [/INSERT INTO tenants/i, [{ id: 't' }]],
+      [/INSERT INTO tenant_room_assignments/i, [{ id: 'l' }]],
+    ]);
+    generateLeaseAgreementForTenant.mockRejectedValueOnce(new Error('storage down'));
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const result = await setUnitOccupant({ roomId: ROOM, name: 'Maria Dela Cruz' });
+    spy.mockRestore();
+    expect(result).toMatchObject({ created: true, leaseDocumentId: null, invoicesCreated: 1 });
+  });
+
+  it('ignores move-in money for a unit that already has a tenant', async () => {
+    const seen = routeClient([
+      [/FROM rooms r\s+JOIN buildings/i, [roomRow({ room_status: 'occupied' })]],
+      [
+        /FROM tenant_room_assignments tra/i,
+        [{ assignment_id: 'a1', tenant_id: 't1', start_date: '2026-06-16', monthly_rate: '4800.00' }],
+      ],
+      [/SELECT first_name FROM tenants/i, [{ first_name: 'Maria' }]],
+    ]);
+    const result = await setUnitOccupant({ roomId: ROOM, name: 'Maria Dela Cruz', deposit: 9600 });
+    expect(seen.some((s) => /INSERT INTO payments/i.test(s))).toBe(false);
+    expect(result.moveInPayments).toEqual({ deposit: 0, advance: 0, utilityDeposit: 0 });
+    // already a real name: correcting a record does not make a new lease draft
+    expect(generateLeaseAgreementForTenant).not.toHaveBeenCalled();
+    expect(result.leaseDocumentId).toBeNull();
+  });
+
+  it('makes the lease draft when a stand-in tenant is renamed to a real name', async () => {
+    routeClient([
+      [/FROM rooms r\s+JOIN buildings/i, [roomRow({ room_status: 'occupied' })]],
+      [
+        /FROM tenant_room_assignments tra/i,
+        [{ assignment_id: 'a1', tenant_id: 't1', start_date: '2026-06-16', monthly_rate: '4800.00' }],
+      ],
+      [/SELECT first_name FROM tenants/i, [{ first_name: 'Tenant' }]],
+    ]);
+    const result = await setUnitOccupant({ roomId: ROOM, name: 'Allan Gundran', actorUserId: 'admin-1' });
+    expect(result).toMatchObject({ created: false, updated: true, leaseDocumentId: 'doc-1' });
+    expect(generateLeaseAgreementForTenant).toHaveBeenCalledWith('t1', { userId: 'admin-1' });
   });
 
   it('corrects the occupant of an occupied unit without a second lease', async () => {
@@ -314,6 +411,79 @@ describe('moveOutUnit', () => {
       mockClient,
       expect.objectContaining({ roomId: ROOM, tenantId: 't1', endDate: '2026-11-30', assignmentId: 'a1' })
     );
+  });
+
+  const moveOutHandlers = (balance: string): Array<[RegExp, unknown[]]> => [
+    [/FROM rooms r\s+JOIN buildings/i, [roomRow({ room_status: 'occupied' })]],
+    [
+      /FROM tenant_room_assignments tra/i,
+      [{ assignment_id: 'a1', tenant_id: 't1', start_date: '2026-06-16', monthly_rate: '4800.00' }],
+    ],
+    [/get_tenant_deposit_balance/i, [{ balance }]],
+    [
+      /FROM invoices i/i,
+      [
+        {
+          id: 'inv1',
+          invoice_number: 'INV-1',
+          total_amount: '3000',
+          amount_paid: '0',
+          balance_due: '3000',
+          invoice_status: 'sent',
+          due_date: '2026-06-15',
+          negotiated_due_date: null,
+          issue_date: '2026-06-01',
+        },
+      ],
+    ],
+  ];
+
+  it('settles the deposit inside the move-out transaction and reports it', async () => {
+    const seen = routeClient(moveOutHandlers('5000'));
+    endTenancyAndVacate.mockResolvedValueOnce({ assignmentId: 'a1' });
+    const result = await moveOutUnit({
+      roomId: ROOM,
+      endDate: '2026-11-30',
+      actorUserId: 'u1',
+      settlement: { applyToUnpaid: true, refundAmount: 2000 },
+    });
+    expect(result.settlement).toMatchObject({
+      depositBalanceBefore: 5000,
+      appliedTotal: 3000,
+      refundAmount: 2000,
+      forfeitAmount: 0,
+      remainingBalance: 0,
+    });
+    const commitAt = seen.findIndex((s) => /^COMMIT/.test(s));
+    const lastLedger = seen.map((s, i) => (/INSERT INTO deposit_ledger/.test(s) ? i : -1)).filter((i) => i >= 0);
+    expect(lastLedger).toHaveLength(2);
+    expect(Math.max(...lastLedger)).toBeLessThan(commitAt);
+    // The unissued invoices are cancelled before the deposit is settled.
+    const cancelAt = seen.findIndex((s) => /SET invoice_status = 'cancelled'/.test(s));
+    const lockAt = seen.findIndex((s) => /pg_advisory_xact_lock/.test(s));
+    expect(cancelAt).toBeGreaterThan(-1);
+    expect(lockAt).toBeGreaterThan(cancelAt);
+    const logged = logApartmentActivity.mock.calls[0][0];
+    expect(logged.extra.settlement).toMatchObject({ appliedTotal: 3000, refundAmount: 2000 });
+  });
+
+  it('undoes the whole move-out when the settlement is more than the deposit', async () => {
+    const seen = routeClient(moveOutHandlers('1000'));
+    endTenancyAndVacate.mockResolvedValueOnce({ assignmentId: 'a1' });
+    await expect(
+      moveOutUnit({ roomId: ROOM, endDate: '2026-11-30', settlement: { refundAmount: 5000 } })
+    ).rejects.toMatchObject({ code: 'invalid_settlement' });
+    expect(seen.some((s) => /^ROLLBACK/.test(s))).toBe(true);
+    expect(seen.some((s) => /^COMMIT/.test(s))).toBe(false);
+    expect(seen.some((s) => /INSERT INTO deposit_ledger/.test(s))).toBe(false);
+  });
+
+  it('leaves the deposit alone when the settlement asks for nothing', async () => {
+    const seen = routeClient(moveOutHandlers('5000'));
+    endTenancyAndVacate.mockResolvedValueOnce({ assignmentId: 'a1' });
+    const result = await moveOutUnit({ roomId: ROOM, endDate: '2026-11-30', settlement: {} });
+    expect(result.settlement).toBeUndefined();
+    expect(seen.some((s) => /pg_advisory_xact_lock|deposit_ledger/.test(s))).toBe(false);
   });
 
   it('refuses a unit with nobody to move out', async () => {

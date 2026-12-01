@@ -1,3 +1,7 @@
+import type { OccupantGap, OccupantsNeedingDetails } from './apartment-occupant-gaps';
+
+export type { OccupantGap, OccupantsNeedingDetails };
+
 export type ApartmentPayStatus =
   | 'paid'
   | 'partial'
@@ -67,6 +71,11 @@ export interface ApartmentUnitBlock {
   payStatus: ApartmentPayStatus;
   monthlyRate: number;
   dueDate: string | null;
+  /**
+   * What the office still has to fill in for the occupant: `name` only for a stand-in name
+   * ("Tenant Unit 5"), `phone` and `email` when empty. Empty for vacant units.
+   */
+  occupantGaps?: OccupantGap[];
   lines: ApartmentLedgerLine[];
   /** The tenant moved out during this cycle. `refund` is the deposit handed back, when recorded. */
   movedOut?: { date: string | null; refund: number | null };
@@ -136,6 +145,8 @@ export interface ApartmentRecordsSummary {
   newTenantUnits: number;
   occupiedUnits: number;
   totalUnits: number;
+  /** Occupied units still missing a real name, phone or email. */
+  occupantsNeedingDetails?: OccupantsNeedingDetails;
 }
 
 /**

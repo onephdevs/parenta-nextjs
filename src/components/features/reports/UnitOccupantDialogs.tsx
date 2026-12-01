@@ -44,6 +44,13 @@ function isStandInName(name: string | null | undefined): boolean {
   return /^tenant\b/i.test(String(name || '').trim());
 }
 
+/** An optional money box: empty is 0; anything that is not 0 to 10,000,000 is invalid (null). */
+function parseMoney(text: string): number | null {
+  if (text.trim() === '') return 0;
+  const value = Number(text);
+  return Number.isFinite(value) && value >= 0 && value <= 10_000_000 ? value : null;
+}
+
 async function postJson(url: string, body: Record<string, unknown>) {
   const response = await fetch(url, {
     method: 'POST',
@@ -83,6 +90,10 @@ export function SetOccupantDialog({
   const [email, setEmail] = useState('');
   const [moveIn, setMoveIn] = useState('');
   const [agreedRent, setAgreedRent] = useState('');
+  const [securityDeposit, setSecurityDeposit] = useState('');
+  const [advanceRent, setAdvanceRent] = useState('');
+  const [utilityDeposit, setUtilityDeposit] = useState('');
+  const [paidOn, setPaidOn] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -93,13 +104,27 @@ export function SetOccupantDialog({
     setEmail(unit.email || '');
     setMoveIn(occupied ? isoDay(unit.leaseStart) : todayIso());
     setAgreedRent('');
+    setSecurityDeposit('');
+    setAdvanceRent('');
+    setUtilityDeposit('');
+    setPaidOn('');
     setError(null);
   }, [isOpen, unit, occupied]);
 
   const rentValue = agreedRent.trim() === '' ? null : Number(agreedRent);
   const rentInvalid = rentValue != null && (!Number.isFinite(rentValue) || rentValue <= 0);
   const rentDiffers = rentValue != null && !rentInvalid && rentValue !== unit.monthlyRate;
-  const canSave = name.trim().length > 0 && !rentInvalid && !saving;
+  const depositValue = parseMoney(securityDeposit);
+  const advanceValue = parseMoney(advanceRent);
+  const utilityValue = parseMoney(utilityDeposit);
+  const depositInvalid = depositValue == null;
+  const advanceInvalid = advanceValue == null;
+  const utilityInvalid = utilityValue == null;
+  const moneyInvalid = !occupied && (depositInvalid || advanceInvalid || utilityInvalid);
+  const moveInTotal = occupied
+    ? 0
+    : (depositValue ?? 0) + (advanceValue ?? 0) + (utilityValue ?? 0);
+  const canSave = name.trim().length > 0 && !rentInvalid && !moneyInvalid && !saving;
 
   const save = async () => {
     if (!canSave) return;
@@ -114,7 +139,23 @@ export function SetOccupantDialog({
         moveInDate: moveIn || null,
         monthlyRate: rentValue,
         monthKey,
+        ...(occupied
+          ? {}
+          : {
+              deposit: depositValue ?? 0,
+              advance: advanceValue ?? 0,
+              utilityDeposit: utilityValue ?? 0,
+              paidOn: moveInTotal > 0 ? paidOn || moveIn || null : null,
+            }),
       });
+      const recorded = (result.data.moveInPayments || {}) as Record<string, unknown>;
+      const recordedParts = [
+        ['security deposit', recorded.deposit],
+        ['advance rent', recorded.advance],
+        ['utility deposit', recorded.utilityDeposit],
+      ]
+        .filter(([, amount]) => Number(amount) > 0)
+        .map(([label, amount]) => `${formatCurrency(Number(amount))} ${label}`);
       showNotification({
         type: 'success',
         title: occupied ? 'Occupant updated' : 'Moved in',
@@ -122,7 +163,9 @@ export function SetOccupantDialog({
           ? `${unitLabel(unit.unit)} now shows ${name.trim()}.`
           : `${name.trim()} is in ${unitLabel(unit.unit)}. Rent is ${formatCurrency(
               Number(result.data.monthlyRate) || unit.monthlyRate
-            )} a month.`,
+            )} a month.${recordedParts.length ? ` Recorded ${recordedParts.join(', ')}.` : ''}${
+              result.data.leaseDocumentId ? ' A draft lease agreement was prepared.' : ''
+            }`,
       });
       onSaved();
       onClose();
@@ -145,7 +188,7 @@ export function SetOccupantDialog({
       description={
         occupied
           ? 'Correct who is in this unit. The lease and rent stay as they are.'
-          : 'Moving someone in creates their lease automatically at the unit’s rent.'
+          : 'Moving someone in creates their lease and a draft lease agreement automatically, at the unit’s rent.'
       }
       size="md"
       footer={
@@ -233,6 +276,77 @@ export function SetOccupantDialog({
             ({formatCurrency(unit.monthlyRate)}).
           </p>
         ) : null}
+        {!occupied ? (
+          <fieldset className="space-y-4 rounded-md border border-gray-200 p-4">
+            <legend className="px-1 text-sm font-medium text-gray-700">
+              Money received at move-in (optional)
+            </legend>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <FormField
+                label="Security deposit"
+                htmlFor="occupant-deposit"
+                hint="Kept for the tenant and returned when they move out."
+                error={depositInvalid ? 'Enter 0 or more' : undefined}
+              >
+                <Input
+                  id="occupant-deposit"
+                  type="number"
+                  min={0}
+                  step={0.01}
+                  value={securityDeposit}
+                  onChange={(event) => setSecurityDeposit(event.target.value)}
+                  placeholder="0"
+                />
+              </FormField>
+              <FormField
+                label="Advance rent"
+                htmlFor="occupant-advance"
+                hint="Rent paid ahead of time."
+                error={advanceInvalid ? 'Enter 0 or more' : undefined}
+              >
+                <Input
+                  id="occupant-advance"
+                  type="number"
+                  min={0}
+                  step={0.01}
+                  value={advanceRent}
+                  onChange={(event) => setAdvanceRent(event.target.value)}
+                  placeholder="0"
+                />
+              </FormField>
+              <FormField
+                label="Utility deposit"
+                htmlFor="occupant-utility-deposit"
+                hint="Held for water and electricity."
+                error={utilityInvalid ? 'Enter 0 or more' : undefined}
+              >
+                <Input
+                  id="occupant-utility-deposit"
+                  type="number"
+                  min={0}
+                  step={0.01}
+                  value={utilityDeposit}
+                  onChange={(event) => setUtilityDeposit(event.target.value)}
+                  placeholder="0"
+                />
+              </FormField>
+            </div>
+            {moveInTotal > 0 ? (
+              <FormField
+                label="Paid on"
+                htmlFor="occupant-paid-on"
+                hint="The day the money was received. Leave as is to use the move-in date."
+              >
+                <Input
+                  id="occupant-paid-on"
+                  type="date"
+                  value={paidOn || moveIn}
+                  onChange={(event) => setPaidOn(event.target.value)}
+                />
+              </FormField>
+            ) : null}
+          </fieldset>
+        ) : null}
         {error ? (
           <p role="alert" className="text-sm text-rose-600">
             {error}
@@ -244,7 +358,20 @@ export function SetOccupantDialog({
   );
 }
 
-/** Ends the tenancy and marks the unit vacant. The lease stays on file as history. */
+interface MoveOutPreview {
+  tenantId: string;
+  tenantName: string;
+  depositBalance: number;
+  unpaidInvoices: Array<{ id: string; invoiceNumber: string; balanceDue: number; dueDate: string | null; status: string }>;
+  unpaidTotal: number;
+  suggestedApply: number;
+  suggestedRefund: number;
+}
+
+/**
+ * Ends the tenancy and marks the unit vacant. The lease stays on file as history. If the tenant
+ * holds a deposit, the office settles it here: apply to unpaid invoices, refund, keep.
+ */
 export function MoveOutDialog({
   isOpen,
   onClose,
@@ -260,26 +387,92 @@ export function MoveOutDialog({
   const [endDate, setEndDate] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<MoveOutPreview | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewTry, setPreviewTry] = useState(0);
+  const [applyOn, setApplyOn] = useState(false);
+  const [refund, setRefund] = useState('');
+  const [forfeit, setForfeit] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
     setEndDate(todayIso());
     setError(null);
+    setPreview(null);
+    setPreviewError(null);
   }, [isOpen]);
 
+  // What the tenant holds and owes depends on the last day, so it reloads when the date changes.
+  useEffect(() => {
+    if (!isOpen || !endDate) return;
+    let cancelled = false;
+    setPreviewLoading(true);
+    setPreviewError(null);
+    const query = new URLSearchParams({ roomId: unit.roomId, endDate });
+    fetch(`/api/reports/apartment-records/move-out?${query.toString()}`, { credentials: 'include' })
+      .then(async (response) => {
+        const json = await response.json().catch(() => ({}));
+        if (!response.ok || !json.success) {
+          throw new Error(json.error || 'Could not load the deposit and unpaid invoices.');
+        }
+        return json.data as MoveOutPreview;
+      })
+      .then((data) => {
+        if (cancelled) return;
+        setPreview(data);
+        setApplyOn(data.depositBalance > 0 && data.unpaidTotal > 0);
+        setRefund(data.suggestedRefund > 0 ? String(data.suggestedRefund) : '');
+        setForfeit('');
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setPreview(null);
+        setPreviewError(err instanceof Error ? err.message : 'Could not load the deposit and unpaid invoices.');
+      })
+      .finally(() => {
+        if (!cancelled) setPreviewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, endDate, unit.roomId, previewTry]);
+
+  const deposit = preview?.depositBalance ?? 0;
+  const unpaid = preview?.unpaidTotal ?? 0;
+  // Settling only matters when there is a deposit to settle with.
+  const canSettle = deposit > 0;
+  const appliedAmount = canSettle && applyOn ? Math.min(deposit, unpaid) : 0;
+  const refundValue = refund.trim() === '' ? 0 : Number(refund);
+  const forfeitValue = forfeit.trim() === '' ? 0 : Number(forfeit);
+  const amountsInvalid =
+    !Number.isFinite(refundValue) || refundValue < 0 || !Number.isFinite(forfeitValue) || forfeitValue < 0;
+  const remaining = Math.round((deposit - appliedAmount - (amountsInvalid ? 0 : refundValue + forfeitValue)) * 100) / 100;
+  const overDeposit = canSettle && !amountsInvalid && remaining < -0.005;
+  const settlementBlocked = canSettle && (amountsInvalid || overDeposit);
+
   const save = async () => {
-    if (saving || !endDate) return;
+    if (saving || !endDate || previewLoading || settlementBlocked) return;
     setSaving(true);
     setError(null);
     try {
-      await postJson('/api/reports/apartment-records/move-out', {
-        roomId: unit.roomId,
-        endDate,
-      });
+      const body: Record<string, unknown> = { roomId: unit.roomId, endDate };
+      if (canSettle) {
+        body.settlement = {
+          applyToUnpaid: applyOn && unpaid > 0,
+          refundAmount: refundValue,
+          forfeitAmount: forfeitValue,
+        };
+      }
+      await postJson('/api/reports/apartment-records/move-out', body);
+      const done: string[] = [];
+      if (canSettle && appliedAmount > 0) done.push(`${formatCurrency(appliedAmount)} of the deposit went to unpaid invoices`);
+      if (canSettle && refundValue > 0) done.push(`${formatCurrency(refundValue)} refunded`);
+      if (canSettle && forfeitValue > 0) done.push(`${formatCurrency(forfeitValue)} kept`);
       showNotification({
         type: 'success',
         title: 'Moved out',
-        message: `${unitLabel(unit.unit)} is vacant.`,
+        message: `${unitLabel(unit.unit)} is vacant.${done.length ? ` ${done.join(', ')}.` : ''}`,
       });
       onSaved();
       onClose();
@@ -306,7 +499,12 @@ export function MoveOutDialog({
           <Button variant="outline" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
-          <Button variant="danger" onClick={() => void save()} isLoading={saving} disabled={!endDate}>
+          <Button
+            variant="danger"
+            onClick={() => void save()}
+            isLoading={saving}
+            disabled={!endDate || previewLoading || settlementBlocked}
+          >
             Move out
           </Button>
         </>
@@ -321,6 +519,89 @@ export function MoveOutDialog({
             onChange={(event) => setEndDate(event.target.value)}
           />
         </FormField>
+        {previewLoading ? (
+          <p className="text-sm text-gray-500" role="status">
+            Checking the deposit and unpaid invoices…
+          </p>
+        ) : previewError ? (
+          <div role="alert" className="space-y-2 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-700">
+            <p>{previewError}</p>
+            <p>You can still move out, but the deposit will be left as it is.</p>
+            <Button variant="outline" size="sm" onClick={() => setPreviewTry((n) => n + 1)}>
+              Try again
+            </Button>
+          </div>
+        ) : preview && (deposit > 0 || unpaid > 0) ? (
+          <div className="space-y-3 rounded-md border border-gray-200 bg-gray-50 p-3">
+            <p className="text-sm font-medium text-gray-900">
+              Deposit held {formatCurrency(deposit)}. Unpaid {formatCurrency(unpaid)}.
+            </p>
+            {canSettle ? (
+              <>
+                {unpaid > 0 ? (
+                  <label className="flex items-start gap-2 text-sm text-gray-700">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-4 w-4 rounded border-gray-300"
+                      checked={applyOn}
+                      onChange={(event) => setApplyOn(event.target.checked)}
+                    />
+                    <span>
+                      Apply to unpaid invoices
+                      <span className="block text-xs text-gray-500">
+                        Oldest first. Takes {formatCurrency(Math.min(deposit, unpaid))} of the deposit.
+                      </span>
+                    </span>
+                  </label>
+                ) : null}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <FormField label="Refund" htmlFor="move-out-refund">
+                    <Input
+                      id="move-out-refund"
+                      type="number"
+                      min={0}
+                      step={0.01}
+                      value={refund}
+                      onChange={(event) => setRefund(event.target.value)}
+                      placeholder="0.00"
+                    />
+                  </FormField>
+                  <FormField label="Keep (forfeit)" htmlFor="move-out-forfeit">
+                    <Input
+                      id="move-out-forfeit"
+                      type="number"
+                      min={0}
+                      step={0.01}
+                      value={forfeit}
+                      onChange={(event) => setForfeit(event.target.value)}
+                      placeholder="0.00"
+                    />
+                  </FormField>
+                </div>
+                {amountsInvalid ? (
+                  <p role="alert" className="text-sm text-rose-600">
+                    Enter amounts of zero or more.
+                  </p>
+                ) : overDeposit ? (
+                  <p role="alert" className="text-sm text-rose-600">
+                    That is {formatCurrency(Math.abs(remaining))} more than the deposit has left. Lower the refund or
+                    the amount kept.
+                  </p>
+                ) : (
+                  <p className="text-sm text-gray-600">
+                    {remaining > 0.005
+                      ? `${formatCurrency(remaining)} of the deposit stays on the ledger.`
+                      : 'The deposit is fully settled.'}
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="text-sm text-gray-600">
+                There is no deposit to apply, so the unpaid amount stays on the account.
+              </p>
+            )}
+          </div>
+        ) : null}
         {error ? (
           <p role="alert" className="text-sm text-rose-600">
             {error}

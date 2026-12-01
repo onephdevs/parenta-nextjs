@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/api-auth';
 import { setUnitOccupant, UnitLeaseError } from '@/lib/services/unit-lease-service';
+import { MoveInAmountError, normalizeMoveInAmounts } from '@/lib/services/unit-deposit-service';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,7 +16,9 @@ function text(value: unknown, max = 200): string | null {
 
 /**
  * POST /api/reports/apartment-records/occupant
- * Body: { roomId, name, phone?, email?, moveInDate?, monthlyRate?, monthKey? }
+ * Body: { roomId, name, phone?, email?, moveInDate?, monthlyRate?, monthKey?,
+ *         deposit?, advance?, utilityDeposit?, paidOn? }
+ * `deposit`, `advance` and `utilityDeposit` (0 to 10,000,000) are recorded only for a new move-in.
  * Names the person in a unit. A unit with no tenant gets its lease created here; a unit that
  * already has one has the occupant record corrected. Rent follows the unit unless `monthlyRate`
  * is an agreed exception.
@@ -43,6 +46,30 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    let amounts;
+    try {
+      amounts = normalizeMoveInAmounts({
+        deposit: body.deposit,
+        advance: body.advance,
+        utilityDeposit: body.utilityDeposit,
+      });
+    } catch (amountError) {
+      if (amountError instanceof MoveInAmountError) {
+        return NextResponse.json(
+          { success: false, error: amountError.message, code: 'invalid_amount' },
+          { status: 400 }
+        );
+      }
+      throw amountError;
+    }
+    const paidOn = text(body.paidOn, 10);
+    if (paidOn && !/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) {
+      return NextResponse.json(
+        { success: false, error: 'Paid-on date must be a valid date' },
+        { status: 400 }
+      );
+    }
+
     const result = await setUnitOccupant({
       roomId,
       name,
@@ -52,6 +79,8 @@ export async function POST(request: NextRequest) {
       monthlyRate,
       monthKey: text(body.monthKey, 7),
       actorUserId: session?.user?.id || null,
+      ...amounts,
+      paidOn,
     });
 
     return NextResponse.json({

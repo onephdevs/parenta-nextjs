@@ -38,6 +38,7 @@ import type {
   ApartmentRecordsData,
   ApartmentUnitBlock,
 } from '@/lib/apartment-records-types';
+import { occupantGapsForUnit, summarizeOccupantGaps } from '@/lib/apartment-occupant-gaps';
 
 const EXPENSE_LIVE = expenseLiveSql('e');
 const UTILITY_BILL_LIVE = utilityBillLiveSql('ub');
@@ -539,6 +540,12 @@ function buildUnit(params: {
     payStatus,
     monthlyRate,
     dueDate: vacant ? null : dueDate,
+    occupantGaps: occupantGapsForUnit({
+      tenantName,
+      phone: room.tenant_phone,
+      email: room.tenant_email,
+      vacant,
+    }),
     ...(assignment === 'terminated'
       ? { movedOut: { date: excelDay(room.end_date), refund: params.refund ?? null } }
       : {}),
@@ -565,7 +572,7 @@ export async function getApartmentRecords(params: {
   const startDate = range.startDate;
   const endDate = range.endDate;
   const buildingId = params.buildingId || null;
-  const recordsCacheKey = `dashboard:apartment-records:v6:${startDate}:${endDate}:${buildingId || 'all'}`;
+  const recordsCacheKey = `dashboard:apartment-records:v7:${startDate}:${endDate}:${buildingId || 'all'}`;
   const cachedRecords = cacheGet<ApartmentRecordsData>(recordsCacheKey);
   if (cachedRecords) return cachedRecords;
   const base = [startDate, endDate, buildingId] as unknown[];
@@ -1172,6 +1179,7 @@ export async function getApartmentRecords(params: {
       newTenantUnits,
       occupiedUnits,
       totalUnits,
+      occupantsNeedingDetails: summarizeOccupantGaps(sheets.flatMap((sheet) => sheet.units)),
     },
     sheets,
   };
