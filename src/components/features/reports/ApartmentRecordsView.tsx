@@ -1177,6 +1177,106 @@ export default function ApartmentRecordsView({
     exitBulkMode();
   };
 
+  // Keep unsaved edits across a page reload. Drafts live in localStorage, keyed by billing
+  // period, and are dropped as soon as the edit is saved or discarded.
+  const bulkDraftKey = `apartment-records:bulk-draft:${data.startDate}:${data.endDate}`;
+  const expenseDraftKey = `apartment-records:expense-draft:${data.startDate}:${data.endDate}`;
+  const [draftsRestoredFor, setDraftsRestoredFor] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const rawBulk = window.localStorage.getItem(bulkDraftKey);
+      if (rawBulk) {
+        const saved = JSON.parse(rawBulk) as {
+          drafts?: Record<string, UtilityDraft>;
+          selectedIds?: string[];
+          billStatus?: 'pending' | 'paid';
+        };
+        if (saved.drafts && Object.keys(saved.drafts).length > 0) {
+          setBulkMode(true);
+          setOpenRoomId(null);
+          setDrafts(saved.drafts);
+          setSelectedIds(saved.selectedIds ?? Object.keys(saved.drafts));
+          setBillStatus(saved.billStatus === 'paid' ? 'paid' : 'pending');
+          showNotification({
+            type: 'info',
+            title: 'Unsaved changes restored',
+            message: 'Your electric and water edits were kept. Save them or press Done to discard.',
+          });
+        }
+      }
+      const rawExpense = window.localStorage.getItem(expenseDraftKey);
+      if (rawExpense) {
+        const saved = JSON.parse(rawExpense) as Record<string, string>;
+        setExpenseAmount(saved.amount ?? '');
+        setExpenseDescription(saved.description ?? '');
+        if (saved.category) setExpenseCategory(saved.category as ExpenseCategory);
+        setExpenseGroup(saved.group === 'monthly' ? 'monthly' : 'other');
+        if (saved.date) setExpenseDate(saved.date);
+        if (saved.buildingId) setExpenseBuildingId(saved.buildingId);
+        setExpenseRoomId(saved.roomId ?? '');
+        setExpenseOpen(true);
+      }
+    } catch {
+      // Corrupt or unavailable storage: start clean.
+    }
+    setDraftsRestoredFor(bulkDraftKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bulkDraftKey]);
+
+  useEffect(() => {
+    if (draftsRestoredFor !== bulkDraftKey) return;
+    try {
+      if (bulkMode && Object.keys(drafts).length > 0) {
+        window.localStorage.setItem(
+          bulkDraftKey,
+          JSON.stringify({ drafts, selectedIds, billStatus })
+        );
+      } else {
+        window.localStorage.removeItem(bulkDraftKey);
+      }
+    } catch {
+      // Storage full or blocked: editing still works, it just won't survive a reload.
+    }
+  }, [bulkMode, drafts, selectedIds, billStatus, bulkDraftKey, draftsRestoredFor]);
+
+  useEffect(() => {
+    if (draftsRestoredFor !== bulkDraftKey) return;
+    try {
+      const hasContent = expenseAmount.trim() !== '' || expenseDescription.trim() !== '';
+      if (expenseOpen && hasContent) {
+        window.localStorage.setItem(
+          expenseDraftKey,
+          JSON.stringify({
+            amount: expenseAmount,
+            description: expenseDescription,
+            category: expenseCategory,
+            group: expenseGroup,
+            date: expenseDate,
+            buildingId: expenseBuildingId,
+            roomId: expenseRoomId,
+          })
+        );
+      } else if (!expenseOpen) {
+        window.localStorage.removeItem(expenseDraftKey);
+      }
+    } catch {
+      // See above.
+    }
+  }, [
+    expenseOpen,
+    expenseAmount,
+    expenseDescription,
+    expenseCategory,
+    expenseGroup,
+    expenseDate,
+    expenseBuildingId,
+    expenseRoomId,
+    expenseDraftKey,
+    bulkDraftKey,
+    draftsRestoredFor,
+  ]);
+
   const saveBulk = async () => {
     // Only send units and fields that actually changed — avoids rewriting untouched units.
     const updates = dirtyIds
