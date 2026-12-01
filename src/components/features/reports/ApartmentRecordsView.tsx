@@ -2642,8 +2642,10 @@ function UnitNoteFields({
   return (
     <div
       className={layout === 'row' ? 'flex min-w-0 items-center gap-1' : 'mt-3'}
-      onClick={stop}
-      onPointerDown={stop}
+      // In the list a click on the note area opens the unit like the rest of the row. Only the
+      // field being edited keeps its clicks to itself.
+      onClick={layout === 'row' && !editing ? undefined : stop}
+      onPointerDown={layout === 'row' && !editing ? undefined : stop}
     >
       {editing ? (
         layout === 'stack' ? (
@@ -2698,7 +2700,10 @@ function UnitNoteFields({
               event.preventDefault();
               event.stopPropagation();
             }}
-            onClick={() => setEditing(true)}
+            onClick={(event) => {
+              event.stopPropagation();
+              setEditing(true);
+            }}
             className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-900"
           >
             <Pencil className="h-3.5 w-3.5" />
