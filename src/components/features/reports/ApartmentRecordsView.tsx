@@ -23,10 +23,7 @@ import {
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Button } from '@/components/ui/Button';
 import { ApartmentHistoryAllLink, ApartmentHistoryList } from './ApartmentHistory';
-import { UtilityReconciliationCard } from './UtilityReconciliationCard';
-import { RunningCollectionCard } from './RunningCollectionCard';
 import { ApartmentRecordsExportMenu } from './ApartmentRecordsExportMenu';
-import { OpeningBalanceDialog } from './OpeningBalanceDialog';
 import { MoveOutDialog, SetOccupantDialog } from './UnitOccupantDialogs';
 import { OccupantDetailsNotice, type OccupantDetailsItem } from './OccupantDetailsNotice';
 import {
@@ -729,7 +726,6 @@ export default function ApartmentRecordsView({
   const [expenseRoomId, setExpenseRoomId] = useState('');
   const [openRoomId, setOpenRoomId] = useState<string | null>(null);
   const [markingKey, setMarkingKey] = useState<string | null>(null);
-  const [openingOpen, setOpeningOpen] = useState(false);
   const [occupantDialog, setOccupantDialog] = useState<'set' | 'moveout' | null>(null);
 
   useEffect(() => {
@@ -1959,15 +1955,6 @@ export default function ApartmentRecordsView({
               title="Still held for tenants at the end of this cycle."
             />
           </TableCard>
-          <RunningCollectionCard
-            sheets={orderedSheets}
-            runningTotals={data.runningTotals}
-            scopedToBuilding={Boolean(activeBuildingId || records.buildingId)}
-            collection={s.collection}
-            currentMonthKey={data.monthKey}
-            onSetOpening={() => setOpeningOpen(true)}
-          />
-          <UtilityReconciliationCard sheets={orderedSheets} expenses={data.expenses} />
           <TableCard
             title="History"
             description={`Changes made on this page · ${data.periodShortLabel}`}
@@ -2297,17 +2284,6 @@ export default function ApartmentRecordsView({
           />
         </>
       ) : null}
-      <OpeningBalanceDialog
-        isOpen={openingOpen}
-        onClose={() => setOpeningOpen(false)}
-        startDate={data.startDate}
-        endDate={data.endDate}
-        apartments={data.buildings.map((building) => ({ id: building.id, name: building.name }))}
-        onSaved={() => {
-          clearCachedJson();
-          refreshInBackground();
-        }}
-      />
       {dialog}
     </div>
   );
