@@ -3,16 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  Building2,
   Wallet,
-  Home,
   Zap,
   Droplet,
-  AlertTriangle,
   CheckCircle2,
-  Users,
   Receipt,
-  Flame,
   ChevronRight,
   ChevronDown,
   ChevronUp,
@@ -22,7 +17,6 @@ import {
 } from 'lucide-react';
 import type {
   DashboardMoney,
-  ExpenseCategoryRow,
   LedgerBuilding,
   PortfolioLedgerData,
   PropertyCardData,
@@ -94,16 +88,6 @@ const STATUS_STYLE: Record<
   atRisk: { label: 'At risk', bg: 'bg-rose-100', text: 'text-rose-800', ring: 'ring-rose-300' },
   moveOut: { label: 'Moved out', bg: 'bg-slate-100', text: 'text-slate-500', ring: 'ring-slate-200' },
 };
-
-function expenseIcon(key: string): LucideIcon {
-  if (key === 'electricity') return Zap;
-  if (key === 'water') return Droplet;
-  if (key === 'staff_salary' || key === 'food_allowance') return Users;
-  if (key === 'maintenance' || key === 'repair' || key === 'cleaning' || key === 'upgrade') return Home;
-  if (key === 'gas') return Flame;
-  if (key === 'refund' || key === 'garbage_collection') return Receipt;
-  return Building2;
-}
 
 export default function PortfolioLedger() {
   const [scope, setScope] = useState('ALL');
@@ -177,7 +161,6 @@ export default function PortfolioLedger() {
   if (!view) return null;
 
   const money = view.money;
-  const expenseTotal = view.expenses.reduce((s, c) => s + c.value, 0) || 1;
   const propertyName =
     scope === 'ALL'
       ? 'All properties'
@@ -301,34 +284,7 @@ export default function PortfolioLedger() {
         <PropertyComparison properties={view.properties} selectedId={scope} />
       )}
 
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[1.5fr_1fr]">
-        <RentRollTable rows={view.rentRoll} />
-        <div className="flex h-fit flex-col gap-4">
-          <ExpenseBreakdown rows={view.expenses} total={expenseTotal} />
-          <UtilityRecovery rows={view.utilityRecovery} />
-          {view.alerts.length > 0 && (
-            <div className="rounded-xl p-5 ring-1 ring-rose-100" style={{ background: '#FDF4F3' }}>
-              <div className="mb-2 flex items-center gap-2">
-                <AlertTriangle size={15} className="text-rose-500" />
-                <div className="text-base font-semibold text-rose-900">Needs attention</div>
-              </div>
-              <ul className="space-y-1.5 text-xs text-rose-800">
-                {view.alerts.map((alert) => (
-                  <li key={alert.id}>
-                    {alert.href ? (
-                      <Link href={alert.href} className="hover:underline">
-                        • {alert.text}
-                      </Link>
-                    ) : (
-                      <>• {alert.text}</>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-      </div>
+      <RentRollTable rows={view.rentRoll} />
     </div>
   );
 }
@@ -754,15 +710,155 @@ function SortHead({
   );
 }
 
-function RentRollTable({ rows }: { rows: RentRollRow[] }) {
-  const needsScroll = rows.length > 12;
+function StatusFilter({
+  options,
+  selected,
+  onChange,
+}: {
+  options: RentRollStatus[];
+  selected: RentRollStatus[];
+  onChange: (next: RentRollStatus[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const active = selected.filter((key) => options.includes(key));
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: MouseEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
   return (
-    <div className="h-fit w-full self-start overflow-hidden rounded-xl bg-white pb-4 ring-1 ring-slate-200">
-      <div className="flex items-center justify-between px-5 pb-3 pt-4">
-        <div className="text-lg font-semibold text-slate-900">By unit</div>
-        <Link href="/admin/properties" className="flex items-center gap-0.5 text-xs text-slate-400 hover:text-slate-700">
-          View all units <ChevronRight size={13} />
-        </Link>
+    <div className="relative" ref={rootRef}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        onClick={() => setOpen((value) => !value)}
+        className={`inline-flex items-center gap-2 rounded-lg border bg-white px-3 py-1.5 text-sm shadow-sm ${
+          open || active.length > 0
+            ? 'border-slate-900 text-slate-900'
+            : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+        }`}
+      >
+        <span className={`h-2 w-2 rounded-full ${active.length > 0 ? 'bg-slate-900' : 'bg-slate-300'}`} />
+        Status
+        {active.length > 0 ? <span className="text-slate-500">{active.length}</span> : null}
+      </button>
+      {open && (
+        <div
+          role="dialog"
+          aria-label="Status"
+          className="absolute right-0 z-30 mt-2 w-72 rounded-xl bg-white p-3 shadow-lg ring-1 ring-slate-200"
+        >
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <div className="text-sm font-semibold text-slate-900">Status</div>
+            <button
+              type="button"
+              onClick={() => onChange([])}
+              disabled={active.length === 0}
+              className="text-xs font-medium text-slate-700 hover:text-slate-900 disabled:text-slate-300"
+            >
+              Clear
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {options.map((key) => {
+              const style = STATUS_STYLE[key];
+              const on = active.includes(key);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() =>
+                    onChange(on ? active.filter((item) => item !== key) : [...active, key])
+                  }
+                  className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ring-1 ${style.bg} ${style.text} ${
+                    on ? 'ring-2 ring-slate-900' : style.ring
+                  }`}
+                >
+                  {style.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RentRollTable({ rows }: { rows: RentRollRow[] }) {
+  const [query, setQuery] = useState('');
+  const [selectedStatuses, setSelectedStatuses] = useState<RentRollStatus[]>([]);
+
+  const statusOptions = useMemo(
+    () => (Object.keys(STATUS_STYLE) as RentRollStatus[]).filter((key) => rows.some((row) => row.status === key)),
+    [rows]
+  );
+  const activeStatuses = useMemo(
+    () => selectedStatuses.filter((key) => statusOptions.includes(key)),
+    [selectedStatuses, statusOptions]
+  );
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return rows.filter((row) => {
+      if (activeStatuses.length > 0 && !activeStatuses.includes(row.status)) return false;
+      if (!q) return true;
+      return (
+        row.unit.toLowerCase().includes(q) ||
+        row.shortName.toLowerCase().includes(q) ||
+        row.buildingName.toLowerCase().includes(q)
+      );
+    });
+  }, [activeStatuses, query, rows]);
+
+  const needsScroll = filtered.length > 12;
+  const filteredCount =
+    filtered.length === rows.length
+      ? `${rows.length} ${rows.length === 1 ? 'unit' : 'units'}`
+      : `${filtered.length} of ${rows.length} units`;
+
+  return (
+    <div className="relative h-fit w-full self-start rounded-xl bg-white pb-4 ring-1 ring-slate-200">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 pb-3 pt-4">
+        <div>
+          <div className="text-lg font-semibold text-slate-900">By unit</div>
+          <p className="text-xs text-slate-500">{filteredCount}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="relative">
+            <span className="sr-only">Search units</span>
+            <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search unit"
+              className="w-40 rounded-lg border border-slate-200 bg-white py-1.5 pl-7 pr-2.5 text-sm text-slate-800 shadow-sm placeholder:text-slate-400"
+            />
+          </label>
+          <StatusFilter options={statusOptions} selected={activeStatuses} onChange={setSelectedStatuses} />
+          <Link
+            href="/admin/properties"
+            className="flex items-center gap-0.5 text-xs text-slate-400 hover:text-slate-700"
+          >
+            View all units <ChevronRight size={13} />
+          </Link>
+        </div>
       </div>
       <div className={needsScroll ? 'max-h-[32rem] overflow-auto' : undefined}>
         <table className="w-full text-sm">
@@ -777,14 +873,14 @@ function RentRollTable({ rows }: { rows: RentRollRow[] }) {
             </tr>
           </thead>
           <tbody>
-            {rows.length === 0 ? (
+            {filtered.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-5 py-8 text-center text-sm text-slate-400">
-                  No units in this view
+                  {rows.length === 0 ? 'No units in this view' : 'No units match this filter'}
                 </td>
               </tr>
             ) : (
-              rows.map((r) => {
+              filtered.map((r) => {
                 const s = STATUS_STYLE[r.status];
                 return (
                   <tr key={r.roomId} className="border-b border-slate-50 last:border-0 hover:bg-slate-50/60">
@@ -835,69 +931,6 @@ function RentRollTable({ rows }: { rows: RentRollRow[] }) {
           </tbody>
         </table>
       </div>
-    </div>
-  );
-}
-
-function ExpenseBreakdown({ rows, total }: { rows: ExpenseCategoryRow[]; total: number }) {
-  return (
-    <div className="rounded-xl bg-white p-5 ring-1 ring-slate-200">
-      <div className="mb-3 text-lg font-semibold text-slate-900">Expense Breakdown</div>
-      {rows.length === 0 ? (
-        <p className="text-sm text-slate-400">No expenses this period</p>
-      ) : (
-        <div className="flex flex-col gap-2.5">
-          {rows.map((c) => {
-            const pct = Math.round((c.value / total) * 100);
-            const Icon = expenseIcon(c.key);
-            return (
-              <div key={c.key}>
-                <div className="mb-1 flex justify-between text-xs">
-                  <span className="flex items-center gap-1.5 text-slate-600">
-                    <Icon size={12} className="text-slate-400" /> {c.label}
-                  </span>
-                  <span className="font-mono text-slate-500">{peso(c.value)}</span>
-                </div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-slate-100">
-                  <div className="h-full rounded-full" style={{ width: `${pct}%`, background: NAVY }} />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function UtilityRecovery({ rows }: { rows: Array<PortfolioLedgerData['utilityRecovery'][number]> }) {
-  return (
-    <div className="rounded-xl bg-white p-5 ring-1 ring-slate-200">
-      <div className="mb-1 text-lg font-semibold text-slate-900">Utility Cost Recovery</div>
-      <div className="mb-3 text-xs text-slate-500">Sub-metered charges billed vs. the bulk bill received</div>
-      {rows.length === 0 ? (
-        <p className="text-sm text-slate-400">No utility bills this period</p>
-      ) : (
-        <div className="grid grid-cols-2 gap-2.5">
-          {rows.map((u) => {
-            const short = u.billed > 0 && u.pct < 90;
-            return (
-              <div key={`${u.buildingId}-${u.type}`} className="rounded-lg p-2.5 ring-1 ring-slate-100">
-                <div className="mb-1 flex items-center gap-1 text-[11px] text-slate-500">
-                  {u.type === 'Electric' ? <Zap size={11} /> : <Droplet size={11} />}
-                  {u.prop} · {u.type}
-                </div>
-                <div className={`font-mono text-base ${short ? 'text-rose-600' : 'text-emerald-700'}`}>
-                  {u.billed > 0 ? `${u.pct}%` : '—'}
-                </div>
-                <div className="font-mono text-[10px] text-slate-400">
-                  {peso(u.recovered)} of {peso(u.billed)}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
     </div>
   );
 }
