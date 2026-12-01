@@ -2709,6 +2709,11 @@ function UnitNoteFields({
   );
 }
 
+/** A class that lets the open unit panel find the row to keep lit above its dimmed backdrop. */
+function unitRowMarker(roomId: string): string {
+  return `apt-row-${roomId}`;
+}
+
 /** The dialogs treat any tenant on the unit as the current occupant, so a moved-out unit has none. */
 function currentOccupantUnit(unit: ApartmentUnitBlock): ApartmentUnitBlock {
   return unit.payStatus === 'vacant' && unit.tenantId
@@ -2917,13 +2922,13 @@ function UnitRecordRow({
         </>
       }
       dotTone={statusTone(unit.payStatus, dateOverdue)}
-      className={
+      className={`${unitRowMarker(unit.roomId)} ${
         active
-          ? 'bg-slate-100 shadow-[inset_3px_0_0_0_theme(colors.gray.900)] hover:bg-slate-100'
+          ? 'bg-white shadow-[inset_3px_0_0_0_theme(colors.gray.900)] hover:bg-white'
           : selected
             ? 'bg-sky-50/70 hover:bg-sky-50/80'
-            : undefined
-      }
+            : ''
+      }`}
     />
   );
 }
@@ -3507,6 +3512,9 @@ function UnitTenantPanel({
 }) {
   const [mounted, setMounted] = useState(false);
   const [slidIn, setSlidIn] = useState(false);
+  // Where the opened unit's row sits, so the dimmed backdrop leaves it lit (like the panel itself).
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const [lit, setLit] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   // A unit moved out this period still carries the last tenant for its history, but it has no one in it.
@@ -3540,17 +3548,65 @@ function UnitTenantPanel({
     };
   }, []);
 
+  useEffect(() => {
+    if (!mounted) return;
+    const measure = () => {
+      const row = document.querySelector<HTMLElement>(`.${unitRowMarker(unit.roomId)}`);
+      const backdrop = backdropRef.current;
+      if (!row || !backdrop) {
+        setLit(null);
+        return;
+      }
+      const r = row.getBoundingClientRect();
+      const b = backdrop.getBoundingClientRect();
+      const top = Math.max(0, r.top - b.top);
+      const bottom = Math.min(b.height, r.bottom - b.top);
+      const left = Math.max(0, r.left - b.left);
+      const right = Math.min(b.width, r.right - b.left);
+      setLit(
+        bottom > top && right > left
+          ? { top, left, width: right - left, height: bottom - top }
+          : null
+      );
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [mounted, unit.roomId]);
+
   if (!mounted || typeof document === 'undefined') return null;
+
+  // The backdrop with a window cut out where the unit's row is.
+  const backdropClip = lit
+    ? `polygon(0 0, 0 100%, ${lit.left}px 100%, ${lit.left}px ${lit.top}px, ${lit.left + lit.width}px ${lit.top}px, ${lit.left + lit.width}px ${lit.top + lit.height}px, ${lit.left}px ${lit.top + lit.height}px, ${lit.left}px 100%, 100% 100%, 100% 0)`
+    : undefined;
 
   return createPortal(
     <div className="fixed inset-0 z-[110] overflow-hidden">
       <div
+        ref={backdropRef}
         className={`absolute inset-0 bg-gray-900/50 transition-opacity duration-300 lg:left-64 ${
           slidIn ? 'opacity-100' : 'opacity-0'
         }`}
+        style={backdropClip ? { clipPath: backdropClip } : undefined}
         onClick={onClose}
         aria-hidden="true"
       />
+      {lit ? (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute transition-opacity duration-300 lg:ml-64 ${
+            slidIn ? 'opacity-100' : 'opacity-0'
+          }`}
+          style={{
+            top: lit.top,
+            left: lit.left,
+            width: lit.width,
+            height: lit.height,
+            boxShadow: '0 0 0 1px rgba(255,255,255,0.9), 0 6px 20px rgba(0,0,0,0.28)',
+          }}
+        />
+      ) : null}
       <div className="pointer-events-none absolute inset-y-0 left-0 right-0 flex justify-end lg:left-64">
         <div
           role="dialog"
