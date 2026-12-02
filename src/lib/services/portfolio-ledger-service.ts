@@ -527,6 +527,8 @@ export async function getPortfolioLedger(params: {
     cashAllowance: recordSummary.cashAllowance,
     cheque: recordSummary.cheque,
     previousCollection: records.runningTotals.previous,
+    depositCollected: recordSummary.depositCollected,
+    depositBalance: recordSummary.depositBalance,
   });
   const wfCollection = money.collection;
   const expensesTotal = money.totalExpenses;
@@ -629,6 +631,8 @@ export async function getPortfolioLedger(params: {
       electricityExpense: buckets.electricity,
       waterExpense: buckets.water,
       otherExpense: buckets.other,
+      depositCollected: sheet?.depositCollected || 0,
+      depositBalance: sheet?.depositBalance || 0,
       previousCollection: records.runningTotals.previousByBuilding[id] || 0,
       priorCollection: priorByBuilding.get(id) || 0,
       lateRate: late.trackable > 0 ? Math.round((late.late / late.trackable) * 100) : 0,

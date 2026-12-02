@@ -81,6 +81,8 @@ export function scopePortfolioLedger(
     cashAllowance,
     cheque,
     previousCollection: sumOf((row) => row.previousCollection),
+    depositCollected: sumOf((row) => row.depositCollected),
+    depositBalance: sumOf((row) => row.depositBalance),
   });
   const expenses = money.totalExpenses;
   const priorCollection = num(properties.reduce((sum, row) => sum + (row.priorCollection || 0), 0));

@@ -52,7 +52,7 @@ export function bucketExpenses(items: DashboardExpenseItem[]): DashboardExpenseB
 }
 
 export interface DashboardMoneyInput {
-  /** Rent + electric + water (and other cash) received in the period. Cheques are separate. */
+  /** Rent + electric + water + advance + deposits received in the period. Cheques are separate. */
   collection: number;
   electricityExpense: number;
   waterExpense: number;
@@ -61,6 +61,10 @@ export interface DashboardMoneyInput {
   cheque?: number;
   /** Collection before this period, from the running collection. */
   previousCollection?: number;
+  /** Security deposits received this cycle (already inside collection). */
+  depositCollected?: number;
+  /** Deposit still held for tenants at cycle end. */
+  depositBalance?: number;
 }
 
 export function buildDashboardMoney(input: DashboardMoneyInput): DashboardMoney {
@@ -71,6 +75,8 @@ export function buildDashboardMoney(input: DashboardMoneyInput): DashboardMoney 
   const cashAllowance = roundMoney(input.cashAllowance ?? 0);
   const cheque = roundMoney(input.cheque ?? 0);
   const previousCollection = roundMoney(input.previousCollection ?? 0);
+  const depositCollected = roundMoney(input.depositCollected ?? 0);
+  const depositBalance = roundMoney(input.depositBalance ?? 0);
 
   const totalExpenses = roundMoney(electricityExpense + waterExpense + otherExpense);
   const netIncome = roundMoney(collection - totalExpenses);
@@ -90,5 +96,7 @@ export function buildDashboardMoney(input: DashboardMoneyInput): DashboardMoney 
     grandTotal,
     previousCollection,
     overallCollection: roundMoney(previousCollection + collection),
+    depositCollected,
+    depositBalance,
   };
 }

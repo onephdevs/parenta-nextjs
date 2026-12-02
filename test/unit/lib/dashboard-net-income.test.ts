@@ -137,4 +137,18 @@ describe('buildDashboardMoney (Jun 16 – Jul 15 2026 sheet)', () => {
     expect(m.netIncome).toBe(-500);
     expect(m.grandTotal).toBe(-500);
   });
+
+  it('passes through deposit collected and balance without changing net income', () => {
+    const m = buildDashboardMoney({
+      collection: 10000,
+      electricityExpense: 0,
+      waterExpense: 0,
+      otherExpense: 1000,
+      depositCollected: 9600,
+      depositBalance: 205000,
+    });
+    expect(m.depositCollected).toBe(9600);
+    expect(m.depositBalance).toBe(205000);
+    expect(m.netIncome).toBe(9000);
+  });
 });

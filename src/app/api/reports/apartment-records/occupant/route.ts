@@ -17,12 +17,12 @@ function text(value: unknown, max = 200): string | null {
 
 /**
  * POST /api/reports/apartment-records/occupant
- * Body: { roomId, name, phone?, email?, moveInDate?, monthlyRate?, monthKey?,
+ * Body: { roomId, name?, phone?, email?, moveInDate?, monthlyRate?, monthKey?,
  *         deposit?, advance?, utilityDeposit?, paidOn? }
  * `deposit`, `advance` and `utilityDeposit` (0 to 10,000,000) are recorded only for a new move-in.
- * Names the person in a unit. A unit with no tenant gets its lease created here; a unit that
- * already has one has the occupant record corrected. Rent follows the unit unless `monthlyRate`
- * is an agreed exception.
+ * Name is optional: leave it blank and the unit gets a stand-in ("Tenant Unit N"). A unit with no
+ * tenant gets its lease created here; a unit that already has one has the occupant record
+ * corrected. Rent follows the unit unless `monthlyRate` is an agreed exception.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -35,10 +35,7 @@ export async function POST(request: NextRequest) {
     if (!UUID_RE.test(roomId)) {
       return NextResponse.json({ success: false, error: 'A valid unit is required' }, { status: 400 });
     }
-    const name = text(body.name);
-    if (!name) {
-      return NextResponse.json({ success: false, error: 'Enter the tenant’s name' }, { status: 400 });
-    }
+    const name = text(body.name) || '';
     const monthlyRate =
       body.monthlyRate == null || body.monthlyRate === '' ? null : Number(body.monthlyRate);
     if (monthlyRate != null && (!Number.isFinite(monthlyRate) || monthlyRate <= 0 || monthlyRate > 10_000_000)) {
@@ -88,7 +85,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       data: result,
-      message: result.updated ? 'Occupant updated' : `${name} moved in`,
+      message: result.updated
+        ? 'Occupant updated'
+        : `${name || 'Tenant'} moved in`,
     });
   } catch (err) {
     if (err instanceof UnitLeaseError) {

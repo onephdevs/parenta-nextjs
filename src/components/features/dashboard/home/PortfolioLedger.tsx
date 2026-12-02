@@ -8,6 +8,7 @@ import {
   Droplet,
   CheckCircle2,
   Receipt,
+  PiggyBank,
   ChevronRight,
   ChevronDown,
   ChevronUp,
@@ -49,6 +50,8 @@ function exportPeriodCsv(row: { property: string; period: string; money: Dashboa
       'Other expenses',
       'Total expenses',
       'Net income',
+      'Deposit collected',
+      'Deposit balance',
       'Cash allowance',
       'Cheque',
       'Grand total',
@@ -62,6 +65,8 @@ function exportPeriodCsv(row: { property: string; period: string; money: Dashboa
       m.otherExpense,
       m.totalExpenses,
       m.netIncome,
+      m.depositCollected,
+      m.depositBalance,
       m.cashAllowance,
       m.cheque,
       m.grandTotal,
@@ -240,12 +245,12 @@ export default function PortfolioLedger() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Kpi
           icon={Wallet}
           label="Total collection"
           value={peso(money.collection)}
-          sub="Rent + electric + water paid"
+          sub="Rent, utilities, advance, deposits"
           tone="ink"
         />
         <Kpi
@@ -275,6 +280,13 @@ export default function PortfolioLedger() {
           value={peso(money.netIncome)}
           sub="Collections − expenses"
           tone="emerald"
+        />
+        <Kpi
+          icon={PiggyBank}
+          label="Deposit collected"
+          value={peso(money.depositCollected)}
+          sub="Held for tenants this cycle"
+          tone="amber"
         />
       </div>
 
@@ -351,7 +363,7 @@ function MoneySummary({ money, periodLabel }: { money: DashboardMoney; periodLab
           <MoneyRow
             label="Total collection"
             value={money.collection}
-            hint="Rent + electric + water paid"
+            hint="Rent, electric, water, advance and deposits"
           />
           <MoneyRow label="Electricity expense" value={money.electricityExpense} sign="-" indent />
           <MoneyRow label="Water expense" value={money.waterExpense} sign="-" indent />
@@ -362,6 +374,16 @@ function MoneySummary({ money, periodLabel }: { money: DashboardMoney; periodLab
             value={money.netIncome}
             strong
             hint="Collections − expenses"
+          />
+          <MoneyRow
+            label="Deposit collected"
+            value={money.depositCollected}
+            hint="Already inside Total collection"
+          />
+          <MoneyRow
+            label="Deposit balance"
+            value={money.depositBalance}
+            hint="Still held for tenants at cycle end"
           />
         </div>
         <div className="rounded-lg p-4 text-white" style={{ background: NAVY }}>

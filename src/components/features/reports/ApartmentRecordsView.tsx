@@ -25,12 +25,6 @@ import { Button } from '@/components/ui/Button';
 import { ApartmentHistoryAllLink, ApartmentHistoryList } from './ApartmentHistory';
 import { ApartmentRecordsExportMenu } from './ApartmentRecordsExportMenu';
 import { MoveOutDialog, SetOccupantDialog } from './UnitOccupantDialogs';
-import { OccupantDetailsNotice, type OccupantDetailsItem } from './OccupantDetailsNotice';
-import {
-  isStandInTenantName,
-  occupantGapsForUnit,
-  summarizeOccupantGaps,
-} from '@/lib/apartment-occupant-gaps';
 import {
   Checkbox,
   Dialog,
@@ -1026,48 +1020,6 @@ export default function ApartmentRecordsView({
     [visibleUnits]
   );
 
-  // Occupied units still showing a stand-in name or no phone/email, for the notice above the list.
-  const occupantNotice = useMemo(() => {
-    const entries = orderedSheets.flatMap((sheet) =>
-      sheet.units.map((unit) => ({
-        unit: unit.unit,
-        occupantGaps:
-          unit.occupantGaps ??
-          occupantGapsForUnit({
-            tenantName: unit.tenantName,
-            phone: unit.phone,
-            email: unit.email,
-            vacant: unit.payStatus === 'vacant' || !unit.tenantId,
-          }),
-        roomId: unit.roomId,
-        buildingName: sheet.shortName || sheet.name,
-      }))
-    );
-    const items: OccupantDetailsItem[] = entries
-      .filter(
-        (entry) =>
-          entry.unit.trim().toLowerCase() !== 'admin' && entry.occupantGaps.length > 0
-      )
-      .map((entry) => ({
-        roomId: entry.roomId,
-        unitLabel: /^(unit\b|store$|admin$)/i.test(entry.unit.trim())
-          ? entry.unit
-          : `Unit ${entry.unit}`,
-        buildingName: entry.buildingName,
-        gaps: entry.occupantGaps,
-      }))
-      .sort(
-        (left, right) =>
-          Number(right.gaps.includes('name')) - Number(left.gaps.includes('name'))
-      );
-    return { items, summary: summarizeOccupantGaps(entries) };
-  }, [orderedSheets]);
-
-  const openOccupantFromNotice = (roomId: string) => {
-    setOpenRoomId(roomId);
-    setOccupantDialog('set');
-  };
-
   // Selected units whose typed readings differ from what is saved
   const dirtyIds = useMemo(
     () =>
@@ -1804,12 +1756,6 @@ export default function ApartmentRecordsView({
       {visibleUnits.length > 0 ? (
         <StatusLine counts={statusSummary.counts} rentDue={statusSummary.rentDue} />
       ) : null}
-
-      <OccupantDetailsNotice
-        summary={occupantNotice.summary}
-        items={occupantNotice.items}
-        onSelect={openOccupantFromNotice}
-      />
 
       {periodNeedsRecords ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 print:hidden">
@@ -3709,16 +3655,6 @@ function UnitTenantPanel({
               >
                 {rentStatusWord(unit)}
               </span>
-              {occupied && isStandInTenantName(unit.tenantName) ? (
-                <button
-                  type="button"
-                  onClick={onSetOccupant}
-                  aria-label="Name needed. Set the real occupant name"
-                  className="ml-2 mt-2 inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-inset ring-amber-200 hover:bg-amber-100"
-                >
-                  Name needed
-                </button>
-              ) : null}
             </div>
             <button
               type="button"

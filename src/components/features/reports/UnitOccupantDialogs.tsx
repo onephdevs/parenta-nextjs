@@ -132,7 +132,8 @@ export function SetOccupantDialog({
   const moveInTotal = occupied
     ? 0
     : (depositValue ?? 0) + (advanceValue ?? 0) + (utilityValue ?? 0);
-  const canSave = name.trim().length > 0 && !rentInvalid && !moneyInvalid && !saving;
+  const canSave = !rentInvalid && !moneyInvalid && !saving;
+  const label = unitLabel(unit.unit);
 
   const save = async () => {
     if (!canSave) return;
@@ -141,7 +142,7 @@ export function SetOccupantDialog({
     try {
       const result = await postJson('/api/reports/apartment-records/occupant', {
         roomId: unit.roomId,
-        name: name.trim(),
+        name: name.trim() || null,
         phone: phone.trim() || null,
         email: email.trim() || null,
         moveInDate: moveIn || null,
@@ -163,13 +164,16 @@ export function SetOccupantDialog({
         ['utility deposit', recorded.utilityDeposit],
       ]
         .filter(([, amount]) => Number(amount) > 0)
-        .map(([label, amount]) => `${formatCurrency(Number(amount))} ${label}`);
+        .map(([labelText, amount]) => `${formatCurrency(Number(amount))} ${labelText}`);
+      const who = name.trim();
       showNotification({
         type: 'success',
         title: occupied ? 'Occupant updated' : 'Moved in',
         message: occupied
-          ? `${unitLabel(unit.unit)} now shows ${name.trim()}.`
-          : `${name.trim()} is in ${unitLabel(unit.unit)}. Rent is ${formatCurrency(
+          ? who
+            ? `${label} now shows ${who}.`
+            : `${label} occupant saved.`
+          : `${who ? `${who} is in ${label}` : `${label} is occupied`}. Rent is ${formatCurrency(
               Number(result.data.monthlyRate) || unit.monthlyRate
             )} a month.${recordedParts.length ? ` Recorded ${recordedParts.join(', ')}.` : ''}${
               result.data.leaseDocumentId ? ' A draft lease agreement was prepared.' : ''
@@ -195,8 +199,8 @@ export function SetOccupantDialog({
       title={occupied ? `Edit occupant · ${unitLabel(unit.unit)}` : `Set occupant · ${unitLabel(unit.unit)}`}
       description={
         occupied
-          ? 'Correct who is in this unit. The lease and rent stay as they are.'
-          : 'Moving someone in creates their lease and a draft lease agreement automatically, at the unit’s rent.'
+          ? 'Correct who is in this unit. The lease and rent stay as they are. Name can be left blank.'
+          : 'Moving someone in creates their lease automatically, at the unit’s rent. Name is optional.'
       }
       size="md"
       footer={
@@ -217,12 +221,12 @@ export function SetOccupantDialog({
           void save();
         }}
       >
-        <FormField label="Full name" htmlFor="occupant-name" required>
+        <FormField label="Full name" htmlFor="occupant-name">
           <Input
             id="occupant-name"
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder="e.g., Maria Dela Cruz"
+            placeholder="Optional — e.g., Maria Dela Cruz"
             autoFocus
           />
         </FormField>

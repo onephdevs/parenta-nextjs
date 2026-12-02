@@ -46,9 +46,46 @@ async function signIn(page: Page) {
 }
 
 async function openRecords(page: Page) {
+  // Clear before the page mounts so a leftover bulk draft cannot restore a half-selected Edit bulk.
+  await page.addInitScript(() => {
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith('apartment-records:bulk-draft:')) localStorage.removeItem(key);
+      }
+    } catch {
+      // Private mode / blocked storage: editing still works.
+    }
+  });
   await page.goto(PAGE);
   await expect(page.getByRole('heading', { name: 'Apartment records' })).toBeVisible({ timeout: 90_000 });
   await expect(page.getByText('Period summary')).toBeVisible();
+}
+
+async function fillUnitUtilities(page: Page, roomId: string, unitName: string, electric: number, water: number) {
+  const row = page.locator(`.apt-row-${roomId}`);
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  await row.scrollIntoViewIfNeeded();
+
+  const editBulk = page.getByRole('button', { name: 'Edit bulk' });
+  if (await editBulk.isVisible().catch(() => false)) {
+    await editBulk.click();
+  } else {
+    // Already in bulk from a restore — leave and re-enter so every unit is selected.
+    const leave = page.getByRole('button', { name: /^(Done|Discard changes)$/ });
+    if (await leave.isVisible().catch(() => false)) {
+      await leave.click();
+      const discard = page.getByRole('button', { name: 'Discard', exact: true });
+      if (await discard.isVisible().catch(() => false)) await discard.click();
+    }
+    await page.getByRole('button', { name: 'Edit bulk' }).click();
+  }
+
+  const electricInput = page.getByRole('spinbutton', { name: `Electric for ${unitName}` });
+  await expect(electricInput).toBeVisible({ timeout: 30_000 });
+  await expect(electricInput).toBeEditable();
+  await electricInput.scrollIntoViewIfNeeded();
+  await electricInput.fill(String(electric));
+  await page.getByRole('spinbutton', { name: `Water for ${unitName}` }).fill(String(water));
 }
 
 async function totals(page: Page, month: string): Promise<Record<string, number>> {
@@ -162,9 +199,7 @@ test.describe('Meeting journeys (Dec 1 demo)', () => {
       });
 
       await test.step('Enter electric and water for the unit (single unit save)', async () => {
-        await page.getByRole('button', { name: 'Edit bulk' }).click();
-        await page.locator(`input[aria-label="Electric for ${unitName.replace(/^unit /i, '')}"], input[aria-label="Electric for ${unitName}"]`).first().fill(String(ELECTRIC));
-        await page.locator(`input[aria-label="Water for ${unitName.replace(/^unit /i, '')}"], input[aria-label="Water for ${unitName}"]`).first().fill(String(WATER));
+        await fillUnitUtilities(page, roomId, unitName, ELECTRIC, WATER);
         const posted = page.waitForResponse(
           (res) => res.url().includes('/api/reports/apartment-records/utilities') && res.request().method() === 'POST',
           { timeout: 90_000 }

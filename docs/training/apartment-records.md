@@ -111,7 +111,7 @@ Use this table for the video walkthrough and for day-to-day.
 - A unit whose tenant left in the cycle shows **Moved out {date}** and, when a refund expense is recorded for that unit, **refund ₱X**. The unit panel shows the same line.
 
 **Who is in a unit (you never create a lease by hand)**
-- Open a **vacant** unit and click **Set occupant**. Type the name (phone, email and move-in date are optional) and click **Move in**. The system creates the tenant and the lease at the **unit's rent**, marks the unit occupied, and creates the rent invoice for the cycle on screen, so **Mark paid** works straight away.
+- Open a **vacant** unit and click **Set occupant**. Name, phone, email and move-in date are optional. Click **Move in**. The system creates the tenant and the lease at the **unit's rent**, marks the unit occupied, and creates the rent invoice for the cycle on screen, so **Mark paid** works straight away. A blank name keeps the stand-in "Tenant Unit N".
 - Open an occupied unit and click **Edit occupant** to correct the name, phone, email or move-in date. This is how the stand-in names ("Tenant Unit 5") become real names. The lease and rent stay as they are.
 - **Agreed rent** is only for an exception. Leave it empty and the lease follows the unit's rent. If you type a different amount, the dialog tells you the lease will charge that instead.
 - **Move out** (bottom of the unit panel) asks for the last day in the unit, ends the tenancy, keeps the lease as history and marks the unit vacant.
@@ -144,9 +144,8 @@ https://youtu.be/UnoXLo2l17U
 
 ## Move in, move out and occupant details
 
-- **Set occupant (vacant unit):** you can enter the security deposit, advance rent and utility deposit received at move-in, and the date they were paid. They are recorded as payments and in the deposit ledger. A draft lease agreement is prepared when a real name is entered.
+- **Set occupant (vacant unit):** name is optional. You can enter the security deposit, advance rent and utility deposit received at move-in, and the date they were paid. They are recorded as payments and in the deposit ledger. A draft lease agreement is prepared when a real name is entered; a blank name keeps the stand-in "Tenant Unit N".
 - **Move out:** if the tenant holds a deposit or has unpaid invoices, the dialog shows them. Choose how much of the deposit to apply to unpaid invoices (oldest first), how much to refund, and how much to keep. Anything unissued after the last day is cancelled.
-- **Occupant details needed:** a notice on the page lists occupied units that still have a stand-in name (Tenant Unit N) or no phone or email. Click a unit to open Set occupant.
 
 ## Export, status report, billing period and move-out notes
 
@@ -154,4 +153,4 @@ https://youtu.be/UnoXLo2l17U
 - **Status report:** open it from the Status report button, or go to `/admin/reports/apartment-records/status`. Units are grouped as overdue, unpaid, part paid, paid and vacant, with what is owed and the monthly rent lost to vacant units.
 - **Billing period:** Settings → System → Billing period. Choose "Half-month (16th to 15th)" (December = Nov 16 to Dec 15) or "Per month (calendar month)" (December = Dec 1 to Dec 31). One setting for all properties. After the 16th, "today's period" moves to the next one.
 - **Move-out note:** the Move out dialog writes a note about how the security deposit was applied, refunded or kept. You can edit it. It is saved on the lease and in the unit's history. A last day in the future is not accepted.
-- **Dashboard:** the money block uses the same numbers as Apartment records: total collection, electricity, water and other expenses, net income (collections − expenses), and the grand total.
+- **Dashboard:** the money block uses the same numbers as Apartment records: total collection (rent, utilities, advance and deposits), electricity, water and other expenses, net income (collections − expenses), deposit collected, deposit balance, and the grand total.

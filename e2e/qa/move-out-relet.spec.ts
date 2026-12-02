@@ -133,7 +133,6 @@ test.describe('Move-out then re-let', () => {
     await expect(panel).toContainText('Vacant');
     await expect(panel.getByRole('button', { name: /Set occupant/i }).first()).toBeVisible();
     await expect(panel.getByRole('button', { name: 'Move out' })).toHaveCount(0);
-    await expect(panel.getByRole('button', { name: 'Name needed. Set the real occupant name' })).toHaveCount(0);
     await expect(page.locator(`.apt-row-${roomId}`)).toContainText(/Moved out|Vacant/);
 
     // Set the next tenant straight away. Nothing of the last one is carried over.
@@ -296,7 +295,7 @@ test.describe('Move-out then re-let', () => {
     await apiMoveInOk(page, roomId, { name: standIn, phone: phoneA });
 
     let panel = await openUnit(page);
-    await expect(panel.getByRole('button', { name: 'Name needed. Set the real occupant name' })).toBeVisible();
+    await expect(panel).toContainText(standIn);
     await panel.getByRole('button', { name: 'Move out' }).first().click();
     const dialog = page.getByRole('dialog', { name: /Move out/ });
     await expect(dialog).toContainText('There is no deposit to apply');
@@ -305,7 +304,6 @@ test.describe('Move-out then re-let', () => {
 
     panel = await openUnit(page);
     await expect(panel).toContainText('Vacant');
-    await expect(panel.getByRole('button', { name: 'Name needed. Set the real occupant name' })).toHaveCount(0);
     await expect(panel.getByRole('button', { name: 'Move out' })).toHaveCount(0);
     await panel.getByRole('button', { name: /Set occupant/i }).first().click();
     const next = page.getByRole('dialog', { name: /Set occupant/ });
@@ -316,7 +314,6 @@ test.describe('Move-out then re-let', () => {
     await expect(page.getByText(/Moved in/).first()).toBeVisible({ timeout: 30_000 });
     panel = await openUnit(page);
     await expect(panel).toContainText('ZZ Relet Real');
-    await expect(panel.getByRole('button', { name: 'Name needed. Set the real occupant name' })).toHaveCount(0);
   });
 
   test('H. the new tenant pays the unit rent, not the last tenant’s agreed rent', async ({ page }) => {

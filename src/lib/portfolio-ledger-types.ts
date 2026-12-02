@@ -30,7 +30,7 @@ export interface LedgerKpis {
  * Period summary: net income = collection − expenses; grand total = net − allowance + cheque.
  */
 export interface DashboardMoney {
-  /** Rent + electric + water paid (cash and transfers; cheques are separate). */
+  /** Rent + electric + water + advance + deposits paid (cash and transfers; cheques are separate). */
   collection: number;
   electricityExpense: number;
   waterExpense: number;
@@ -48,6 +48,10 @@ export interface DashboardMoney {
   previousCollection: number;
   /** previousCollection + collection */
   overallCollection: number;
+  /** Security deposits received this cycle (already inside collection). */
+  depositCollected: number;
+  /** Deposit still held for tenants at the end of this cycle. */
+  depositBalance: number;
 }
 
 export interface WaterfallStep {
@@ -72,6 +76,8 @@ export interface PropertyCardData {
   electricityExpense: number;
   waterExpense: number;
   otherExpense: number;
+  depositCollected: number;
+  depositBalance: number;
   /** Running collection before this period for this property. */
   previousCollection: number;
   priorCollection: number;

@@ -13,7 +13,7 @@
 3. Open an inquiry status card or a **Recents** item to finish that task. Optional: **Manage widgets** to show/hide **Inquiry status**, **Portfolio ledger**, **Recents**, **Your stickies**.
 
 ## Also on this page
-- **Portfolio ledger** — property (including **All properties**), **Billing period**, **Export**. Cards: **Rent payment**, **Electricity**, **Water**, **Expenses**, **Net income** (collection − expenses, the last line of the apartment records period summary).
+- **Portfolio ledger** — property (including **All properties**), **Billing period**, **Export**. Cards: **Total collection**, **Electricity**, **Water**, **Other expenses**, **Net income**, **Deposit collected**. Money summary also shows **Deposit balance**. Collection includes rent, utilities, advance and deposits (same as Apartment records).
 - **Your stickies** — personal notes on the home screen.
 - **Recents** — last records you opened.
 - Header **Search** (properties, tenants, rooms, assets, invoices, documents, leases, payments, expenses). Notification bell. Gear → Settings. **Sign Out**.

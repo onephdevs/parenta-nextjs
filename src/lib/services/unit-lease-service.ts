@@ -53,7 +53,6 @@ import {
 export type UnitLeaseErrorCode =
   | 'unit_not_found'
   | 'no_rent'
-  | 'name_required'
   | 'no_active_lease'
   | 'invalid_date'
   | 'future_move_out'
@@ -414,6 +413,7 @@ export async function ensureLeaseForOccupiedUnit(params: {
 
 export interface SetOccupantParams {
   roomId: string;
+  /** Optional. Blank keeps or creates the stand-in "Tenant Unit N". */
   name: string;
   phone?: string | null;
   email?: string | null;
@@ -446,9 +446,7 @@ export interface SetOccupantResult extends UnitLeaseResult {
 export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOccupantResult> {
   await loadBillingCycleMode();
   const named = splitPersonName(params.name);
-  if (!named.firstName) {
-    throw new UnitLeaseError('Enter the tenant’s name', 'name_required');
-  }
+  const hasRealName = Boolean(named.firstName);
   const moveIn = params.moveInDate ? assertIsoDate(params.moveInDate, 'Move-in date') : null;
   const paidOn = params.paidOn ? assertIsoDate(params.paidOn, 'Paid-on date') : null;
   let amounts: MoveInAmounts;
@@ -462,14 +460,17 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
   const client = await pool.connect();
   let result: UnitLeaseResult;
   let updated = false;
-  let wasStandIn = false;
+  let becameNamed = false;
   let buildingId = '';
+  let displayName = params.name.trim();
   let moveInPayments: MoveInAmounts = { deposit: 0, advance: 0, utilityDeposit: 0 };
   try {
     await client.query('BEGIN');
     const room = await lockRoom(client, params.roomId);
     buildingId = room.building_id;
     const existing = await findActiveLease(client, room.id);
+    const person = hasRealName ? named : placeholderTenantName(room.room_number);
+    displayName = `${person.firstName} ${person.lastName}`.trim();
 
     if (existing) {
       updated = true;
@@ -479,7 +480,7 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
         'SELECT first_name FROM tenants WHERE id = $1',
         [tenantId]
       );
-      wasStandIn = isPlaceholderTenantName(before.rows[0]?.first_name);
+      becameNamed = isPlaceholderTenantName(before.rows[0]?.first_name) && hasRealName;
       await client.query(
         `UPDATE tenants
          SET first_name = $2, last_name = $3,
@@ -491,8 +492,8 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
          WHERE id = $1`,
         [
           tenantId,
-          named.firstName,
-          named.lastName,
+          person.firstName,
+          person.lastName,
           params.phone?.trim() || null,
           params.email?.trim() || null,
           moveIn,
@@ -518,7 +519,7 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
          WHERE id = $1`,
         [
           existing.assignment_id,
-          `${named.firstName} ${named.lastName}`.trim(),
+          displayName,
           params.phone?.trim() || null,
           params.email?.trim() || null,
           moveIn,
@@ -532,7 +533,7 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
         roomId: room.id,
         startDate: moveIn || existing.start_date,
         monthlyRate: rent.source === 'requested' ? rent.rate : Number(existing.monthly_rate) || rent.rate,
-        placeholder: false,
+        placeholder: !hasRealName,
       };
     } else {
       const previous = await client.query<{ end_date: string | null }>(
@@ -584,8 +585,9 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
   invalidateOccupancyCaches();
 
   // The draft lease agreement is a convenience: it must never fail or undo the move-in.
+  // Only write one when there is a real name (new move-in or stand-in renamed).
   let leaseDocumentId: string | null = null;
-  if (result.created || wasStandIn) {
+  if ((result.created && !result.placeholder) || becameNamed) {
     try {
       const { generateLeaseAgreementForTenant } = await import('@/lib/services/lease-agreement-document');
       const doc = await generateLeaseAgreementForTenant(result.tenantId, {
@@ -622,14 +624,14 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
       category: 'leases',
       entityType: 'lease',
       entityId: result.assignmentId,
-      label: `${describe ? `${describe.label} · ` : ''}${params.name.trim()}`,
+      label: `${describe ? `${describe.label} · ` : ''}${displayName}`,
       startDate: period.startDate,
       endDate: period.endDate,
       roomId: params.roomId,
       buildingId: describe?.buildingId,
       summary: updated
-        ? `Occupant updated to ${params.name.trim()}`
-        : `${params.name.trim()} moved in${result.startDate ? ` on ${result.startDate}` : ''}`,
+        ? `Occupant updated to ${displayName}`
+        : `${displayName} moved in${result.startDate ? ` on ${result.startDate}` : ''}`,
       extra: { tenantId: result.tenantId, via: 'set-occupant' },
     });
   }

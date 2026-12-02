@@ -241,9 +241,24 @@ describe('ensureLeaseForOccupiedUnit', () => {
 });
 
 describe('setUnitOccupant', () => {
-  it('requires a name', async () => {
-    await expect(setUnitOccupant({ roomId: ROOM, name: '   ' })).rejects.toBeInstanceOf(UnitLeaseError);
-    expect(mockPool.connect).not.toHaveBeenCalled();
+  it('allows a blank name and uses the stand-in Tenant Unit N', async () => {
+    routeClient([
+      [/FROM rooms r\s+JOIN buildings/i, [roomRow({ room_number: 'Unit 9' })]],
+      [/INSERT INTO tenants/i, [{ id: 't' }]],
+      [/INSERT INTO tenant_room_assignments/i, [{ id: 'l' }]],
+    ]);
+    const result = await setUnitOccupant({
+      roomId: ROOM,
+      name: '   ',
+      moveInDate: '2026-11-20',
+      monthKey: '2026-12',
+    });
+    expect(result).toMatchObject({ created: true, updated: false, placeholder: true, invoicesCreated: 1 });
+    const tenantCall = mockClient.query.mock.calls.find(([sql]) => /INSERT INTO tenants/i.test(sql));
+    expect(tenantCall?.[1]?.slice(0, 2)).toEqual(['Tenant', 'Unit 9']);
+    // No real name yet: skip the draft lease agreement.
+    expect(generateLeaseAgreementForTenant).not.toHaveBeenCalled();
+    expect(result.leaseDocumentId).toBeNull();
   });
 
   it('moves someone into a vacant unit and opens the rent invoice', async () => {
