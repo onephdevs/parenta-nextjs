@@ -4,7 +4,9 @@
  */
 
 import pool from '@/lib/db';
-import { cycleBounds, monthKeyForDate } from '@/lib/billing-cycle';
+import { manilaMonthRange, rangeFromMonthKey } from '@/lib/billing-period-range';
+
+export { manilaMonthRange, rangeFromMonthKey };
 import { loadBillingCycleMode } from '@/lib/billing-cycle-settings';
 import { cacheGet, cacheSet } from '@/lib/cache/memory-cache';
 import { scopePortfolioLedger } from '@/lib/portfolio-ledger-scope';
@@ -85,71 +87,6 @@ function unitLabel(roomNumber: string): string {
   return `Unit ${n}`;
 }
 
-function monthKey(year: number, month1: number): string {
-  return `${year}-${String(month1).padStart(2, '0')}`;
-}
-
-function rangeFromYearMonth(year: number, month1: number) {
-  /**
-   * The billing period named by (year, month). With the 16th-15th setting, July 2026 is
-   * 2026-06-16 ... 2026-07-15; with the calendar-month setting it is 2026-07-01 ... 2026-07-31.
-   * See src/lib/billing-cycle.ts.
-   */
-  const { start, end, priorStart, priorEnd } = cycleBounds(year, month1);
-  const iso = (d: Date) => d.toISOString().slice(0, 10);
-  const startLabel = start.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'UTC',
-  });
-  const endLabel = end.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'UTC',
-  });
-  const cycleMonth = end.toLocaleDateString('en-US', {
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'UTC',
-  });
-  return {
-    startDate: iso(start),
-    endDate: iso(end),
-    periodLabel: `${cycleMonth} (${startLabel} – ${endLabel})`,
-    monthKey: monthKey(year, month1),
-    priorStart: iso(priorStart),
-    priorEnd: iso(priorEnd),
-  };
-}
-
-export function manilaMonthRange(anchor = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Manila',
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-  }).formatToParts(anchor);
-  const year = Number(parts.find((p) => p.type === 'year')?.value);
-  const month = Number(parts.find((p) => p.type === 'month')?.value);
-  const day = Number(parts.find((p) => p.type === 'day')?.value);
-  // The period today falls in: on Dec 20 the 16th-15th period is January's.
-  const key = monthKeyForDate(
-    `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
-  );
-  if (key) return rangeFromYearMonth(Number(key.slice(0, 4)), Number(key.slice(5, 7)));
-  return rangeFromYearMonth(year, month);
-}
-
-export function rangeFromMonthKey(key: string) {
-  const match = /^(\d{4})-(\d{2})$/.exec(key.trim());
-  if (!match) return manilaMonthRange();
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  if (month < 1 || month > 12) return manilaMonthRange();
-  return rangeFromYearMonth(year, month);
-}
-
 function monthOptions(fromIso: string | null, toKey: string): { value: string; label: string }[] {
   const end = rangeFromMonthKey(toKey);
   const [endY, endM] = [Number(end.monthKey.slice(0, 4)), Number(end.monthKey.slice(5, 7))];
@@ -167,7 +104,7 @@ function monthOptions(fromIso: string | null, toKey: string): { value: string; l
   let m = endM;
   let guard = 0;
   while (guard < 36 && (y > startY || (y === startY && m >= startM))) {
-    const range = rangeFromYearMonth(y, m);
+    const range = rangeFromMonthKey(`${y}-${String(m).padStart(2, '0')}`);
     options.push({ value: range.monthKey, label: range.periodLabel });
     m -= 1;
     if (m < 1) {

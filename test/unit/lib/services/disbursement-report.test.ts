@@ -1,4 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  cashAllowanceExpenseSql,
+  expenseLiveSql,
+  operatingExpenseSql,
+} from '@/lib/services/period-money-rules';
 
 const mockQuery = vi.fn();
 
@@ -21,10 +26,13 @@ function routeQueries() {
     if (/FROM expenses e/.test(text) && /GROUP BY/.test(text)) {
       return { rows: [{ category: 'salary', amount: '15000', count: 1 }] };
     }
-    if (/FROM expenses e/.test(text) && /NOT \(COALESCE\(e\.category/.test(text)) {
+    if (/FROM expenses e/.test(text) && text.includes(operatingExpenseSql('e'))) {
       return { rows: [{ total: '110353' }] };
     }
-    if (/FROM expenses e/.test(text)) return { rows: [{ total: '20000' }] };
+    if (/FROM expenses e/.test(text) && text.includes(cashAllowanceExpenseSql('e'))) {
+      return { rows: [{ total: '20000' }] };
+    }
+    if (/FROM expenses e/.test(text)) return { rows: [{ total: '0' }] };
     if (/p\.payment_type = 'deposit'/.test(text)) {
       return { rows: [{ id: 'd1', date: '2026-07-13', amount: '9600', tenant_name: 'A B' }] };
     }
@@ -60,6 +68,42 @@ describe('generateDisbursementReport', () => {
     expect(report.breakdown.cheques).toEqual([
       { id: 'c1', date: '2026-07-15', amount: 25000, tenantName: 'Store' },
     ]);
+  });
+
+  it('applies shared period-money-rules on expense totals', async () => {
+    const expenseSql: string[] = [];
+    mockQuery.mockImplementation(async (sql: string) => {
+      const text = sql.replace(/\s+/g, ' ');
+      if (/FROM expenses e/.test(text) && !/GROUP BY/.test(text)) expenseSql.push(sql);
+      if (/FROM expenses e/.test(text) && /GROUP BY/.test(text)) {
+        return { rows: [{ category: 'salary', amount: '0', count: 0 }] };
+      }
+      if (
+        /FROM expenses e/.test(text) &&
+        text.includes(operatingExpenseSql('e'))
+      ) {
+        return { rows: [{ total: '110353' }] };
+      }
+      if (
+        /FROM expenses e/.test(text) &&
+        text.includes(cashAllowanceExpenseSql('e'))
+      ) {
+        return { rows: [{ total: '20000' }] };
+      }
+      if (/p\.payment_type = 'deposit'/.test(text)) return { rows: [] };
+      if (/GROUP BY 1/.test(text)) return { rows: [] };
+      if (/LIMIT 100/.test(text)) return { rows: [] };
+      if (/NOT IN \('cheque', 'check'\)/.test(text)) return { rows: [{ total: '0' }] };
+      return { rows: [{ total: '0' }] };
+    });
+
+    await generateDisbursementReport({ startDate: '2026-06-16', endDate: '2026-07-15' });
+
+    const live = expenseLiveSql('e');
+    const operating = operatingExpenseSql('e');
+    const allowance = cashAllowanceExpenseSql('e');
+    expect(expenseSql.some((s) => s.includes(live) && s.includes(operating))).toBe(true);
+    expect(expenseSql.some((s) => s.includes(live) && s.includes(allowance))).toBe(true);
   });
 
   it('fires every read before waiting on any of them', async () => {

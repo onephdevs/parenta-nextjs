@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { FormField } from '@/components/forms/FormField';
 import type { PortfolioReportData } from '@/lib/services/portfolio-report';
+import { manilaMonthRange } from '@/lib/billing-period-range';
 
 function formatPhp(amount: number): string {
   return new Intl.NumberFormat('en-PH', {
@@ -45,11 +46,9 @@ export default function PortfolioReportPage() {
       redirect('/auth/signin');
     }
 
-    const today = new Date();
-    const lastMonth = new Date();
-    lastMonth.setMonth(today.getMonth() - 1);
-    setStartDate(lastMonth.toISOString().split('T')[0]);
-    setEndDate(today.toISOString().split('T')[0]);
+    const { startDate: periodStart, endDate: periodEnd } = manilaMonthRange();
+    setStartDate(periodStart);
+    setEndDate(periodEnd);
 
     fetch('/api/buildings?limit=100')
       .then((r) => r.json())

@@ -15,6 +15,11 @@ import {
   previewLifetimeCollection,
   type LifetimePreview,
 } from '@/lib/services/collection-lifetime';
+import {
+  cashAllowanceExpenseSql,
+  expenseLiveSql,
+  operatingExpenseSql,
+} from '@/lib/services/period-money-rules';
 
 export interface DisbursementWaterfall {
   totalCollection: number;
@@ -50,8 +55,9 @@ function num(v: unknown): number {
 
 const PAID_STATUS = `p.payment_status IN ('paid', 'completed', 'confirmed')`;
 const IS_CHEQUE = `LOWER(COALESCE(p.payment_method, '')) IN ('cheque', 'check')`;
-const NOT_CANCELLED = `COALESCE(e.expense_status, 'pending') IS DISTINCT FROM 'cancelled'`;
-const IS_OWNER_DRAW = `COALESCE(e.category, 'other') IN ('cash_allowance', 'owner_draw')`;
+const EXPENSE_LIVE = expenseLiveSql('e');
+const OPERATING_EXPENSE = operatingExpenseSql('e');
+const CASH_ALLOWANCE_EXPENSE = cashAllowanceExpenseSql('e');
 
 export async function generateDisbursementReport(params: {
   startDate: string;
@@ -102,8 +108,8 @@ export async function generateDisbursementReport(params: {
       SELECT COALESCE(SUM(e.amount), 0) AS total
       FROM expenses e
       WHERE e.expense_date BETWEEN $1 AND $2
-        AND ${NOT_CANCELLED}
-        AND NOT (${IS_OWNER_DRAW})
+        AND ${EXPENSE_LIVE}
+        AND ${OPERATING_EXPENSE}
         ${buildingFilterExpenses}
       `,
       values
@@ -113,8 +119,8 @@ export async function generateDisbursementReport(params: {
       SELECT COALESCE(SUM(e.amount), 0) AS total
       FROM expenses e
       WHERE e.expense_date BETWEEN $1 AND $2
-        AND ${NOT_CANCELLED}
-        AND ${IS_OWNER_DRAW}
+        AND ${EXPENSE_LIVE}
+        AND ${CASH_ALLOWANCE_EXPENSE}
         ${buildingFilterExpenses}
       `,
       values
@@ -155,7 +161,7 @@ export async function generateDisbursementReport(params: {
         COUNT(*)::int AS count
       FROM expenses e
       WHERE e.expense_date BETWEEN $1 AND $2
-        AND ${NOT_CANCELLED}
+        AND ${EXPENSE_LIVE}
         ${buildingFilterExpenses}
       GROUP BY 1
       ORDER BY amount DESC

@@ -36,6 +36,36 @@ function peso(value: number): RegExp {
   return new RegExp(`₱\\s?${value.toLocaleString('en-US')}(\\.00)?`);
 }
 
+/** Same formatting as PortfolioLedger `peso()` (en-PH, no decimals). */
+function pesoDashboard(value: number): string {
+  const n = Math.round(value);
+  return `${n < 0 ? '-₱' : '₱'}${Math.abs(n).toLocaleString('en-PH', { maximumFractionDigits: 0 })}`;
+}
+
+async function openAdminMoneySummary(page: Page, monthKey: string) {
+  await page.goto('/admin');
+  await expect(page.getByText('Portfolio overview')).toBeVisible({ timeout: 60_000 });
+  const periodSelect = page.locator('#ledger-month');
+  await expect(periodSelect).toBeVisible({ timeout: 30_000 });
+  if ((await periodSelect.inputValue()) !== monthKey) {
+    const refreshed = page.waitForResponse(
+      (res) => res.url().includes('/api/admin/dashboard/portfolio-ledger') && res.ok(),
+      { timeout: 90_000 }
+    );
+    await periodSelect.selectOption(monthKey);
+    await refreshed;
+  }
+  await expect(page.getByText('Money summary')).toBeVisible({ timeout: 60_000 });
+}
+
+async function expectMoneySummaryRow(page: Page, label: string, amount: number) {
+  const panel = page.locator('div.rounded-xl.bg-white').filter({ has: page.getByText('Money summary') });
+  const row = panel.locator('div.flex.items-baseline.justify-between').filter({
+    has: page.getByText(label, { exact: true }),
+  });
+  await expect(row.first()).toContainText(pesoDashboard(amount));
+}
+
 async function signIn(page: Page) {
   const { email, password } = adminCredentials();
   await page.goto('/auth/signin');
@@ -196,6 +226,20 @@ test.describe('Meeting journeys (Dec 1 demo)', () => {
         expect(after['Units occupied']).toBe(before['Units occupied'] + 1);
         expect(after['Units vacant']).toBe(before['Units vacant'] - 1);
         expect(after['Deposits collected']).toBeCloseTo(before['Deposits collected'] + DEPOSIT + UTILITY_DEPOSIT, 2);
+      });
+
+      await test.step('Dashboard Money summary: deposit collected and balance match Apartment records', async () => {
+        const sheet = await totals(page, '2026-12');
+        expect(sheet['Deposits collected']).toBeCloseTo(
+          before['Deposits collected'] + DEPOSIT + UTILITY_DEPOSIT,
+          2
+        );
+        await openAdminMoneySummary(page, '2026-12');
+        await expectMoneySummaryRow(page, 'Deposit collected', sheet['Deposits collected']);
+        await expect(page.getByText('Deposit balance', { exact: true }).first()).toBeVisible();
+        await expectMoneySummaryRow(page, 'Deposit balance', sheet['Deposits held']);
+        await expect(page.getByText(pesoDashboard(sheet['Deposits collected'])).first()).toBeVisible();
+        await openRecords(page);
       });
 
       await test.step('Enter electric and water for the unit (single unit save)', async () => {

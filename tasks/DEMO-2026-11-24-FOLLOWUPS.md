@@ -63,12 +63,13 @@ Apartment records is its own item. It is no longer under Payments. Inquiry repla
   `src/lib/apartment-records-types.ts` and `src/lib/services/apartment-records-service.ts`
 
 ### TASK-D03: Portfolio report defaults to the 16th–15th cycle
-- Priority: 🟢 Low · Effort: 1–2 h · Status: [ ] Backlog
+- Priority: 🟢 Low · Effort: 1–2 h · Status: [x] Done
 - Why: Client reviewed Oct 16 – Nov 15. `/admin/reports/portfolio` defaults to last month → today.
 - Acceptance criteria:
-  - [ ] Page opens on the current billing cycle (Manila time) with matching start/end dates.
-  - [ ] Dates stay editable.
-- Files: `src/app/admin/reports/portfolio/page.tsx`
+  - [x] Page opens on the current billing cycle (Manila time) with matching start/end dates.
+  - [x] Dates stay editable.
+- Files: `src/app/admin/reports/portfolio/page.tsx`, `src/lib/billing-period-range.ts`
+- Progress: Default range uses shared `manilaMonthRange()` (same as Apartment records / Admin Home ledger). Unit test in `test/unit/lib/billing-period-range.test.ts`.
 
 ---
 
@@ -79,8 +80,9 @@ Apartment records is its own item. It is no longer under Payments. Inquiry repla
 - Progress: on the apartment records page, the Expenses card and the Period summary now use the same server totals
   (commit `df85d89`).
 - Progress (uncommitted): shared rules live in `src/lib/services/period-money-rules.ts`. Apartment records, Admin Home
-  ledger, Bills & Expenses report and the expense report in `reports-service.ts` now exclude cancelled rows and cash
-  allowance / owner draws.
+  ledger, Bills & Expenses report, the expense report in `reports-service.ts`, and the disbursement waterfall now import
+  those helpers (`expenseLiveSql`, `operatingExpenseSql`, `cashAllowanceExpenseSql`) so operating expenses exclude
+  cancelled rows and cash allowance / owner draws; Ima cash allowance is summed on its own line.
 - Decided (uncommitted): unmetered building-level utility bills (not split to a unit) count in "Less expenses" on
   apartment records, the same as the Admin Home ledger. They appear in the Expenses card as read-only "Utility bill"
   rows (no edit or delete), so the rows add up to the total.
@@ -90,9 +92,13 @@ Apartment records is its own item. It is no longer under Payments. Inquiry repla
 - Decided (uncommitted): Bills & Expenses keeps counting every electric and water bill, including tenant-charged ones.
 - Not verified yet: the figures against real data (no database access here). Check the same month on Admin Home and
   on apartment records after deploy.
-- Finding: expense filters differ between screens.
-  - Apartment records, Admin Home ledger: exclude **cancelled** and exclude **cash allowance / owner draw**.
-  - Bills & Expenses report (`bills-expenses-report.ts`): includes both. Utility bills there also include every status.
+- Finding: expense filters still differ on some screens.
+  - Apartment records, Admin Home ledger, disbursement report: exclude **cancelled** and exclude **cash allowance /
+    owner draw** from operating expenses (disbursement still sums **expenses table only**; it does not yet add
+    unmetered or unit-rolled utility bills like apartment records "Less expenses").
+  - Bills & Expenses report (`bills-expenses-report.ts`): operating expense rows use the shared helpers, but the report
+    still lists every electric/water utility bill (including tenant-charged and any status) by design.
+  - `portfolio-report.ts` and the financial dashboard are not on `period-money-rules.ts` yet.
 - Acceptance criteria:
   - [ ] One shared definition of "operating expense", "cash allowance" and utility window, used by apartment records,
     Admin Home ledger, Bills & Expenses report, portfolio report and the financial dashboard.
