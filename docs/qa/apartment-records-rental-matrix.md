@@ -16,6 +16,7 @@ Throwaway phones use prefixes `091799*` / journey phones. Specs purge after each
 | `move-in-matrix` | [e2e/qa/move-in-matrix.spec.ts](../../e2e/qa/move-in-matrix.spec.ts) |
 | `mark-paid-matrix` | [e2e/qa/mark-paid-matrix.spec.ts](../../e2e/qa/mark-paid-matrix.spec.ts) |
 | `period-rent-matrix` | [e2e/qa/period-rent-matrix.spec.ts](../../e2e/qa/period-rent-matrix.spec.ts) |
+| `rent-gaps` | [e2e/qa/rent-gaps.spec.ts](../../e2e/qa/rent-gaps.spec.ts) |
 | `unit-lease unit` | [test/unit/lib/services/unit-lease-service.test.ts](../../test/unit/lib/services/unit-lease-service.test.ts) |
 | Checklist | Manual / concurrency — not automated in first pass |
 
@@ -60,7 +61,7 @@ Throwaway phones use prefixes `091799*` / journey phones. Specs purge after each
 | B10 | Mark paid vacant unit | Refused (no tenant) | mark-paid-matrix |
 | B11 | Mark unpaid when already unpaid | Refused | mark-paid-matrix |
 | B12 | Double-click Mark paid | One payment | mark-paid-matrix |
-| B13 | Partial rent via Payments then Mark paid remainder | Only remainder collected | Gap → Checklist (Payments hub) |
+| B13 | Partial rent via Payments then Mark paid remainder | Only remainder collected | rent-gaps |
 
 ---
 
@@ -73,14 +74,14 @@ Throwaway phones use prefixes `091799*` / journey phones. Specs purge after each
 | C3 | Open more than one period ahead | Refused | period-rent-matrix |
 | C4 | Mid-cycle move-in | New tenant; invoice for current cycle | period-rent-matrix |
 | C5 | Mid-cycle move-out | Moved out date; vacant counts | period-rent-matrix, move-out-matrix |
-| C6 | Overdue / partial / paid / vacant / new badges | Status line + unit badges | period-rent-matrix |
+| C6 | Overdue / partial / paid / vacant / new badges | Status line + unit badges | period-rent-matrix, rent-gaps |
 | C7 | Admin never unpaid/occupied totals | Admin excluded from unpaid/occupied | period-rent-matrix |
 | C8 | Store counted when occupied | Store in occupied / has rent | period-rent-matrix |
-| C9 | Pending for collection | Unpaid rent + utility balances | period-rent-matrix |
+| C9 | Pending for collection | Unpaid rent + utility balances | period-rent-matrix, rent-gaps |
 | C10 | Export CSV/PDF | Valid files for period | meeting-journeys, period-rent-matrix |
 | C11 | Status report buckets | Groups include vacant / unpaid / paid | meeting-journeys, period-rent-matrix |
-| C12 | Expense date outside cycle | Save refused | Gap → Checklist |
-| C13 | Import unmatched unit skipped | Only matched electric/water | Gap → Checklist |
+| C12 | Expense date outside cycle | Save refused on the sheet | rent-gaps |
+| C13 | Import unmatched unit skipped | Only matched electric/water; rent column ignored | rent-gaps |
 | C14 | Settings calendar vs half-month | Dates move together | Gap → Checklist (smoke) |
 
 ---
