@@ -14,8 +14,9 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * POST /api/reports/apartment-records/mark-paid
- * Body: { roomId, kind: 'rent' | 'electric' | 'water', startDate, endDate, amount? }
+ * Body: { roomId, kind: 'rent' | 'electric' | 'water', startDate, endDate, amount?, paidDate? }
  * `amount` records a part payment on an electric or water bill. Rent is always settled in full.
+ * `paidDate` is the day the office says it was received. It must fall inside the billing period.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -29,6 +30,19 @@ export async function POST(request: NextRequest) {
     const endDate = typeof body.endDate === 'string' ? body.endDate : '';
     const partAmount =
       body.amount == null || body.amount === '' ? null : Number(body.amount);
+    const paidDate =
+      body.paidDate == null || body.paidDate === ''
+        ? null
+        : typeof body.paidDate === 'string'
+          ? body.paidDate
+          : null;
+
+    if (body.paidDate != null && body.paidDate !== '' && (typeof body.paidDate !== 'string' || !DATE_RE.test(body.paidDate))) {
+      return NextResponse.json(
+        { success: false, error: 'Choose the date it was paid' },
+        { status: 400 }
+      );
+    }
 
     if (!UUID_RE.test(roomId)) {
       return NextResponse.json({ success: false, error: 'A valid unit is required' }, { status: 400 });
@@ -65,6 +79,7 @@ export async function POST(request: NextRequest) {
             roomId,
             startDate,
             endDate,
+            paidDate,
             actorUserId: session?.user?.id || null,
           })
         : await markApartmentUtilityPaid({
@@ -73,6 +88,7 @@ export async function POST(request: NextRequest) {
             startDate,
             endDate,
             amount: partAmount,
+            paidDate,
             actorUserId: session?.user?.id || null,
           });
 

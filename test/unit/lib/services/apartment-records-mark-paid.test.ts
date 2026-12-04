@@ -36,9 +36,8 @@ vi.mock('@/lib/services/unit-lease-service', () => ({ ensureLeaseForOccupiedUnit
 const bulkUpsertApartmentUtilities = vi.fn();
 vi.mock('@/lib/services/apartment-records-service', () => ({ bulkUpsertApartmentUtilities }));
 
-const { markApartmentRentPaid, markApartmentUtilityPaid, markApartmentUtilityUnpaid, MarkPaidError } = await import(
-  '@/lib/services/apartment-records-mark-paid'
-);
+const { markApartmentRentPaid, markApartmentUtilityPaid, markApartmentUtilityUnpaid, resolvePaidDate, MarkPaidError } =
+  await import('@/lib/services/apartment-records-mark-paid');
 
 const ROOM = '11111111-1111-4111-8111-111111111111';
 const START = '2026-10-16';
@@ -130,6 +129,51 @@ describe('markApartmentRentPaid', () => {
     );
     expect(mockClient.query).toHaveBeenCalledWith('COMMIT');
     expect(result).toMatchObject({ kind: 'rent', amount: 7500, paymentId: 'pay-1', invoiceId: 'inv-1' });
+  });
+
+  it('records the date the office picked', async () => {
+    queueClient(
+      [{ assignment_id: 'a1', tenant_id: 't1' }],
+      [],
+      [{ id: 'inv-1', balance: '4800.00' }]
+    );
+    createPayment.mockResolvedValue({ id: 'pay-2', amount: 4800, orNumber: 'OR-2' });
+    allocatePaymentToInvoices.mockResolvedValue({});
+
+    const result = await markApartmentRentPaid({
+      roomId: ROOM,
+      startDate: START,
+      endDate: END,
+      paidDate: '2026-11-01',
+    });
+
+    const paidAt = createPayment.mock.calls[0][0].paymentDate as Date;
+    expect(paidAt.toISOString().slice(0, 10)).toBe('2026-11-01');
+    expect(result.paidDate).toBe('2026-11-01');
+  });
+
+  it('refuses a paid date outside the billing period', async () => {
+    await expect(
+      markApartmentRentPaid({ roomId: ROOM, startDate: START, endDate: END, paidDate: '2026-09-01' })
+    ).rejects.toMatchObject({ code: 'invalid_date' });
+    expect(createPayment).not.toHaveBeenCalled();
+  });
+
+  it('refuses a paid date in the future', async () => {
+    await expect(
+      markApartmentRentPaid({ roomId: ROOM, startDate: START, endDate: END, paidDate: '2027-11-01' })
+    ).rejects.toMatchObject({ code: 'invalid_date' });
+  });
+});
+
+describe('resolvePaidDate', () => {
+  it('keeps a day inside the cycle', () => {
+    expect(resolvePaidDate(START, END, '2026-10-20')).toBe('2026-10-20');
+  });
+
+  it('falls back to a day inside the cycle when no date is chosen', () => {
+    const chosen = resolvePaidDate(START, END, null);
+    expect(chosen >= START && chosen <= END).toBe(true);
   });
 });
 

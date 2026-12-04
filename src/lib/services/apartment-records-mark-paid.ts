@@ -82,13 +82,35 @@ function paidDateWithin(startDate: string, endDate: string): string {
   return today;
 }
 
+/**
+ * The day the office says the money arrived. Empty means today (clamped to the cycle).
+ * A chosen day must sit inside the billing period and cannot be in the future.
+ */
+export function resolvePaidDate(startDate: string, endDate: string, requested?: string | null): string {
+  if (requested == null || requested === '') return paidDateWithin(startDate, endDate);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(requested)) {
+    throw new MarkPaidError('Choose the date it was paid.', 'invalid_date');
+  }
+  const today = manilaToday();
+  if (requested > today) {
+    throw new MarkPaidError('The paid date cannot be in the future.', 'invalid_date');
+  }
+  if (requested < startDate || requested > endDate) {
+    throw new MarkPaidError('Use a date inside this billing period.', 'invalid_date');
+  }
+  return requested;
+}
+
 export async function markApartmentRentPaid(params: {
   roomId: string;
   startDate: string;
   endDate: string;
+  /** Day the rent was received. Defaults to today inside the cycle. */
+  paidDate?: string | null;
   actorUserId?: string | null;
 }): Promise<MarkPaidResult> {
   const { roomId, startDate, endDate } = params;
+  const paidDate = resolvePaidDate(startDate, endDate, params.paidDate);
   // An occupied unit with no lease gets one here, so Mark paid works without a trip to Leasing.
   await ensureLeaseForOccupiedUnit({ roomId, startDate, endDate });
   const client = await pool.connect();
@@ -186,7 +208,6 @@ export async function markApartmentRentPaid(params: {
       throw new MarkPaidError('The rent invoice has nothing left to pay.', 'invalid_amount');
     }
 
-    const paidDate = paidDateWithin(startDate, endDate);
     const paidAt = new Date(`${paidDate}T00:00:00Z`);
 
     paymentRow = await createPayment(
@@ -318,9 +339,12 @@ export async function markApartmentUtilityPaid(params: {
   endDate: string;
   /** Part payment. Defaults to the whole balance. */
   amount?: number | null;
+  /** Day the bill was received. Defaults to today inside the cycle. */
+  paidDate?: string | null;
   actorUserId?: string | null;
 }): Promise<MarkPaidResult> {
   const { roomId, kind, startDate, endDate } = params;
+  const paidDate = resolvePaidDate(startDate, endDate, params.paidDate);
   const types = kind === 'electric' ? ['electric', 'electricity'] : ['water'];
 
   const billRes = await pool.query<{ amount: unknown; bill_status: string | null }>(
@@ -356,7 +380,6 @@ export async function markApartmentUtilityPaid(params: {
     throw new MarkPaidError('Enter an amount greater than zero.', 'invalid_amount');
   }
 
-  const paidDate = paidDateWithin(startDate, endDate);
   const billPaid = String(bill.bill_status || '').toLowerCase() === 'paid';
   if (billPaid && requested == null) {
     return { kind, roomId, amount: billAmount, paidDate, billAmount, balance: 0, alreadyPaid: true };

@@ -542,6 +542,25 @@ function applyUtilityPartToRecords(
 
 type MarkPaidKind = 'rent' | 'electric' | 'water';
 
+/** Today when it sits in the cycle; otherwise the nearest edge the calendar can offer. */
+function defaultPaidOn(startDate: string, endDate: string): string {
+  const today = manilaTodayIso();
+  if (today < startDate) return startDate;
+  if (today > endDate) return endDate;
+  return today;
+}
+
+function paidOnLabel(iso: string): string {
+  const [year, month, day] = iso.split('-').map(Number);
+  if (!year || !month || !day) return iso;
+  return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
 /** Patch one unit after the server confirmed Mark paid, so the row and totals move at once. */
 function applyMarkPaidToRecords(
   prev: ApartmentRecordsData,
@@ -720,6 +739,12 @@ export default function ApartmentRecordsView({
   const [expenseRoomId, setExpenseRoomId] = useState('');
   const [openRoomId, setOpenRoomId] = useState<string | null>(null);
   const [markingKey, setMarkingKey] = useState<string | null>(null);
+  const [paidPrompt, setPaidPrompt] = useState<{
+    unit: ApartmentUnitBlock;
+    kind: MarkPaidKind;
+    partAmount?: number;
+  } | null>(null);
+  const [paidOn, setPaidOn] = useState('');
   const [occupantDialog, setOccupantDialog] = useState<'set' | 'moveout' | null>(null);
 
   useEffect(() => {
@@ -806,10 +831,20 @@ export default function ApartmentRecordsView({
     });
   };
 
-  // One click settles the open balance (rent) or flips the existing bill (electric, water). The
-  // server response drives the row update, so there is no refetch before the panel changes.
-  const markLinePaid = async (unit: ApartmentUnitBlock, kind: MarkPaidKind, partAmount?: number) => {
-    if (markingKey) return;
+  const openPaidPrompt = (unit: ApartmentUnitBlock, kind: MarkPaidKind, partAmount?: number) => {
+    setPaidOn(defaultPaidOn(data.startDate, data.endDate));
+    setPaidPrompt({ unit, kind, partAmount });
+  };
+
+  // Settles the open balance (rent) or the existing bill (electric, water) on the date the office picked.
+  // The server response drives the row update, so there is no refetch before the panel changes.
+  const markLinePaid = async (
+    unit: ApartmentUnitBlock,
+    kind: MarkPaidKind,
+    partAmount: number | undefined,
+    paidDate: string
+  ): Promise<boolean> => {
+    if (markingKey) return false;
     const label = kind === 'rent' ? 'Rent' : kind === 'electric' ? 'Electric' : 'Water';
     setMarkingKey(`${unit.roomId}:${kind}`);
     try {
@@ -822,6 +857,7 @@ export default function ApartmentRecordsView({
           kind,
           startDate: data.startDate,
           endDate: data.endDate,
+          paidDate,
           ...(partAmount != null ? { amount: partAmount } : {}),
         }),
       });
@@ -850,22 +886,33 @@ export default function ApartmentRecordsView({
         type: 'success',
         title: stillOwed ? `${label} part payment recorded` : `${label} marked paid`,
         message: stillOwed
-          ? `${formatCurrency(paid.amount)} received for Unit ${unit.unit}. ${formatCurrency(paid.balance ?? 0)} is still owed.`
+          ? `${formatCurrency(paid.amount)} received on ${paidOnLabel(paid.paidDate)} for ${unit.unit}. ${formatCurrency(paid.balance ?? 0)} is still owed.`
           : kind === 'rent'
-            ? `${formatCurrency(paid.amount)} recorded as cash for Unit ${unit.unit}. Use Void on the receipt to undo.`
-            : `Unit ${unit.unit} ${label.toLowerCase()} bill is paid.`,
+            ? `${formatCurrency(paid.amount)} recorded as cash on ${paidOnLabel(paid.paidDate)} for ${unit.unit}. Use Void on the receipt to undo.`
+            : `${unit.unit} ${label.toLowerCase()} bill is paid on ${paidOnLabel(paid.paidDate)}.`,
       });
       if (!paid.alreadyPaid) refreshInBackground();
+      return true;
     } catch (err) {
       showNotification({
         type: 'error',
         title: `Could not mark ${label.toLowerCase()} paid`,
         message: err instanceof Error ? err.message : 'Try again or use Payments.',
       });
+      return false;
     } finally {
       setMarkingKey(null);
     }
   };
+
+  const confirmPaidOn = async () => {
+    if (!paidPrompt || !paidOn) return;
+    const ok = await markLinePaid(paidPrompt.unit, paidPrompt.kind, paidPrompt.partAmount, paidOn);
+    if (ok) setPaidPrompt(null);
+  };
+
+  const latestPaidOn = data.endDate < manilaTodayIso() ? data.endDate : manilaTodayIso();
+  const paidOnInRange = paidOn >= data.startDate && paidOn <= latestPaidOn;
 
   const markLineUnpaid = async (unit: ApartmentUnitBlock, kind: MarkPaidKind) => {
     if (markingKey) return;
@@ -1809,7 +1856,7 @@ export default function ApartmentRecordsView({
                 onDraftChange={setDraftValue}
                 onOpenUnit={setOpenRoomId}
                 markingKey={markingKey}
-                onMarkPaid={(unit, kind) => void markLinePaid(unit, kind)}
+                onMarkPaid={(unit, kind) => openPaidPrompt(unit, kind)}
                 onMarkUnpaid={(unit, kind) => void markLineUnpaid(unit, kind)}
                 startDate={data.startDate}
                 endDate={data.endDate}
@@ -2191,13 +2238,60 @@ export default function ApartmentRecordsView({
           </FormField>
         </div>
       </Dialog>
+      <Dialog
+        isOpen={paidPrompt != null}
+        onClose={() => {
+          if (markingKey) return;
+          setPaidPrompt(null);
+        }}
+        title="When was this paid?"
+        description={
+          paidPrompt
+            ? `${
+                paidPrompt.kind === 'rent' ? 'Rent' : paidPrompt.kind === 'electric' ? 'Electric' : 'Water'
+              }${
+                paidPrompt.partAmount != null
+                  ? ` part payment of ${formatCurrency(paidPrompt.partAmount)}`
+                  : ''
+              } for ${paidPrompt.unit.unit}. Choose a day in ${data.periodShortLabel}.`
+            : undefined
+        }
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setPaidPrompt(null)} disabled={markingKey != null}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => void confirmPaidOn()}
+              isLoading={markingKey != null}
+              disabled={!paidOnInRange}
+            >
+              Mark paid
+            </Button>
+          </>
+        }
+      >
+        <FormField label="Date paid" htmlFor="apartment-paid-on" required>
+          <Input
+            id="apartment-paid-on"
+            type="date"
+            min={data.startDate}
+            max={latestPaidOn}
+            value={paidOn}
+            onChange={(event) => setPaidOn(event.target.value)}
+          />
+        </FormField>
+        {latestPaidOn < data.startDate ? (
+          <p className="mt-3 text-sm text-gray-600">This billing period has not started yet.</p>
+        ) : null}
+      </Dialog>
       {openUnitPanel ? (
         <UnitTenantPanel
           unit={openUnitPanel.unit}
           buildingName={openUnitPanel.buildingName}
           periodLabel={data.periodShortLabel}
           markingKey={markingKey}
-          onMarkPaid={(kind, amount) => void markLinePaid(openUnitPanel.unit, kind, amount)}
+          onMarkPaid={(kind, amount) => openPaidPrompt(openUnitPanel.unit, kind, amount)}
           onMarkUnpaid={(kind) => void markLineUnpaid(openUnitPanel.unit, kind)}
           startDate={data.startDate}
           endDate={data.endDate}
@@ -2984,11 +3078,19 @@ interface MarkPaidAction {
 }
 
 
-function LedgerMarkPaidButton({ text, action }: { text: string; action: MarkPaidAction }) {
+function LedgerMarkPaidButton({
+  text,
+  action,
+  alwaysVisible = false,
+}: {
+  text: string;
+  action: MarkPaidAction;
+  alwaysVisible?: boolean;
+}) {
   return (
     <div
       className={
-        action.busy
+        action.busy || alwaysVisible
           ? ''
           : 'invisible h-0 overflow-hidden group-hover/row:visible group-hover/row:h-auto group-focus-within/row:visible group-focus-within/row:h-auto'
       }
@@ -3811,6 +3913,7 @@ function UnitTenantPanel({
                           {markKind ? (
                             <LedgerMarkPaidButton
                               text="Mark paid"
+                              alwaysVisible
                               action={{
                                 busy: markingPaid,
                                 disabled: markingKey != null,
@@ -3831,6 +3934,7 @@ function UnitTenantPanel({
                           {unmarkKind ? (
                             <LedgerMarkPaidButton
                               text="Mark unpaid"
+                              alwaysVisible
                               action={{
                                 busy: markingUnpaid,
                                 disabled: markingKey != null,
