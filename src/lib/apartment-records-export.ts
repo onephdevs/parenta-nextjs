@@ -29,9 +29,11 @@ import {
 import { buildStatusReport } from '@/lib/apartment-records-status';
 import {
   billedLines,
+  collectionDocumentLine,
   countLines,
   expenseSections,
   orderedSheets,
+  PROPERTY_NAME,
   statementLines,
 } from '@/lib/apartment-records-statement';
 
@@ -142,10 +144,7 @@ export function totalsRows(data: ApartmentRecordsData): Array<[string, number]> 
 }
 
 function periodHeading(data: ApartmentRecordsData): string {
-  const scope = data.buildingId
-    ? data.buildings.find((b) => b.id === data.buildingId)?.shortName ?? 'Apartment'
-    : 'All apartments';
-  return `# Apartment records - ${scope} - ${data.periodLabel}`;
+  return `# ${PROPERTY_NAME} - ${collectionDocumentLine(data)}`;
 }
 
 /** The selected billing period as one tidy CSV: one row per unit, then totals and expenses. */
@@ -223,7 +222,7 @@ export function buildStatusReportCsv(
 
   lines.push(
     '',
-    csvLine([`# Status report - ${report.buildingName} - ${data.periodLabel} - as of ${report.asOf}`]),
+    csvLine([`# ${PROPERTY_NAME} - Status report - ${report.buildingName} - ${data.periodLabel} - as of ${report.asOf}`]),
     csvLine(['# TOTALS: type, label, units, amount'])
   );
   for (const group of report.groups) {

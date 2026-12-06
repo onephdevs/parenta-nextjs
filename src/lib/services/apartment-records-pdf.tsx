@@ -20,10 +20,12 @@ import {
 } from '@/lib/apartment-records-figures';
 import {
   billedLines,
+  collectionDocumentLine,
   countLines,
   expenseSections,
   occupancyText,
   orderedSheets,
+  PROPERTY_NAME,
   statementLines,
   type StatementLine,
 } from '@/lib/apartment-records-statement';
@@ -250,9 +252,6 @@ function StatementTable({ lines }: { lines: StatementLine[] }) {
 }
 
 function RecordsDocument({ data }: { data: ApartmentRecordsData }) {
-  const scope = data.buildingId
-    ? data.buildings.find((b) => b.id === data.buildingId)?.shortName ?? 'Apartment'
-    : 'All apartments';
   const sheets = orderedSheets(data);
   const sections = expenseSections(data.expenses);
   const expenseRows = sections.flatMap((section) => [
@@ -272,7 +271,7 @@ function RecordsDocument({ data }: { data: ApartmentRecordsData }) {
   }
   const counts = countLines(data);
   return (
-    <Shell title="Apartment records" subtitle={`${scope} - ${data.periodLabel}`}>
+    <Shell title={PROPERTY_NAME} subtitle={collectionDocumentLine(data)}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
         <View style={{ width: '48%' }}>
           <Text style={styles.sectionTitle}>Period summary</Text>
@@ -331,8 +330,8 @@ function RecordsDocument({ data }: { data: ApartmentRecordsData }) {
 function StatusDocument({ report }: { report: StatusReport }) {
   return (
     <Shell
-      title="Status report"
-      subtitle={`${report.buildingName} - ${report.periodLabel} - as of ${report.asOf}`}
+      title={PROPERTY_NAME}
+      subtitle={`Status report - ${report.buildingName} - ${report.periodLabel} - as of ${report.asOf}`}
     >
       <Cards
         items={[

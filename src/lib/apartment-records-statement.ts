@@ -11,6 +11,11 @@ import type {
 } from '@/lib/apartment-records-types';
 import { round2 } from '@/lib/apartment-records-figures';
 
+/** Letterhead on the printed page and the Records export. The screen keeps the name Apartment records. */
+export const PROPERTY_NAME = 'Alfonso Properties';
+/** The document under that letterhead: the billing-cycle collection. */
+export const COLLECTION_PAGE_NAME = 'Collection';
+
 export type StatementKind = 'line' | 'indent' | 'deduct' | 'subtotal' | 'total' | 'rule';
 
 export interface StatementLine {
@@ -24,6 +29,16 @@ export function buildingOrder(name: string): number {
   if (upper.includes('BALIBAGO')) return 0;
   if (upper.includes('VILLASOL')) return 1;
   return 2;
+}
+
+export function recordsScope(data: ApartmentRecordsData): string {
+  if (!data.buildingId) return 'All apartments';
+  return data.buildings.find((building) => building.id === data.buildingId)?.shortName ?? 'Apartment';
+}
+
+/** One line for the CSV note and the PDF subtitle: Collection - All apartments - the period. */
+export function collectionDocumentLine(data: ApartmentRecordsData): string {
+  return `${COLLECTION_PAGE_NAME} - ${recordsScope(data)} - ${data.periodLabel}`;
 }
 
 export function orderedSheets(data: ApartmentRecordsData): ApartmentBuildingSheet[] {

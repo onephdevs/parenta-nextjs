@@ -5,7 +5,7 @@ import { getApartmentRecords } from '@/lib/services/apartment-records-service';
 import ApartmentRecordsView from '@/components/features/reports/ApartmentRecordsView';
 
 export const metadata = {
-  title: 'Apartment records | Parenta',
+  title: 'Alfonso Properties · Collection',
   description: 'Building ledger of paid and unpaid tenants, expenses, and period summary',
 };
 

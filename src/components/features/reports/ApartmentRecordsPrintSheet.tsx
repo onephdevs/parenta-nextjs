@@ -7,11 +7,14 @@ import { round2 } from '@/lib/apartment-records-figures';
 import { unitCsvRow, type CsvCell } from '@/lib/apartment-records-export';
 import {
   billedLines,
+  COLLECTION_PAGE_NAME,
+  countLines,
   expenseSections,
   occupancyText,
   orderedSheets,
+  PROPERTY_NAME,
+  recordsScope,
   statementLines,
-  countLines,
   type StatementLine,
 } from '@/lib/apartment-records-statement';
 
@@ -46,11 +49,6 @@ function ledgerDate(value: CsvCell): string {
   return `${match[3]}-${month}-${match[1].slice(2)}`;
 }
 
-function scopeName(data: ApartmentRecordsData): string {
-  if (!data.buildingId) return 'All apartments';
-  return data.buildings.find((building) => building.id === data.buildingId)?.shortName ?? 'Apartment';
-}
-
 function showAmount(line: StatementLine): string {
   if (line.kind === 'deduct') return `(${formatCurrency(Math.abs(line.amount))})`;
   return formatCurrency(line.amount);
@@ -75,11 +73,12 @@ export function ApartmentRecordsPrintSheet({ data }: { data: ApartmentRecordsDat
   const expenseTotal = round2(data.expenses.reduce((sum, item) => sum + item.amount, 0));
 
   return (
-    <section className="apartment-records-print hidden print:block" aria-label="Apartment records export">
+    <section className="apartment-records-print hidden print:block" aria-label={`${PROPERTY_NAME} ${COLLECTION_PAGE_NAME}`}>
       <header className="print-mast">
-        <h1>Apartment records</h1>
-        <p>
-          {scopeName(data)} · {data.periodLabel}
+        <h1>{PROPERTY_NAME}</h1>
+        <p className="doc-name">{COLLECTION_PAGE_NAME}</p>
+        <p className="doc-period">
+          {recordsScope(data)} · {data.periodLabel}
         </p>
       </header>
 

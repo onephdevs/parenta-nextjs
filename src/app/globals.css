@@ -135,13 +135,21 @@ body {
 
   .apartment-records-print .print-mast h1 {
     margin: 0;
-    font-size: 16px;
+    font-size: 18px;
     font-weight: 700;
+    letter-spacing: 0.02em;
     line-height: 1.2;
   }
 
-  .apartment-records-print .print-mast p {
-    margin: 2px 0 8px;
+  .apartment-records-print .print-mast .doc-name {
+    margin: 2px 0 0;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.2;
+  }
+
+  .apartment-records-print .print-mast .doc-period {
+    margin: 1px 0 8px;
     font-size: 10px;
   }
 

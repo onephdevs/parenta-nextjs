@@ -5,7 +5,7 @@ import { getApartmentRecords } from '@/lib/services/apartment-records-service';
 import ApartmentStatusReportView from '@/components/features/reports/ApartmentStatusReportView';
 
 export const metadata = {
-  title: 'Status report | Apartment records | Parenta',
+  title: 'Alfonso Properties · Status report',
   description: 'Units grouped by status: overdue, unpaid, part paid, paid and vacant',
 };
 
