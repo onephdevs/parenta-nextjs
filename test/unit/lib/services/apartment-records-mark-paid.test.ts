@@ -86,6 +86,37 @@ describe('markApartmentRentPaid', () => {
     expect(createPayment).not.toHaveBeenCalled();
   });
 
+  it('reopens a cancelled rent invoice for the period and pays that bill', async () => {
+    queueClient(
+      [{ assignment_id: 'a1', tenant_id: 't1' }],
+      [],
+      [],
+      [{ id: 'inv-closed', balance: '4800.00' }],
+      []
+    );
+    createPayment.mockResolvedValue({ id: 'pay-closed', amount: 1209, orNumber: 'OR-14' });
+    allocatePaymentToInvoices.mockResolvedValue({});
+
+    const result = await markApartmentRentPaid({
+      roomId: ROOM,
+      startDate: START,
+      endDate: END,
+      amount: 1209,
+      notes: 'next week balance',
+      paidDate: '2026-10-20',
+    });
+
+    const reopened = mockClient.query.mock.calls.find((call) =>
+      /invoice_status = 'cancelled'/.test(String(call[0]))
+    );
+    expect(reopened?.[1]).toEqual(['inv-closed']);
+    expect(allocatePaymentToInvoices).toHaveBeenCalledWith(
+      expect.objectContaining({ preferredInvoiceId: 'inv-closed', paymentAmount: 1209 }),
+      mockClient
+    );
+    expect(result).toMatchObject({ invoiceId: 'inv-closed', amount: 1209, balance: 3591 });
+  });
+
   it('pays the open invoice balance as cash and allocates to that invoice', async () => {
     queueClient(
       [{ assignment_id: 'a1', tenant_id: 't1' }],

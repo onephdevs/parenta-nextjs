@@ -171,8 +171,7 @@ export async function markApartmentRentPaid(params: {
       );
     }
 
-    const invoiceRes = await client.query<{ id: string; balance: unknown }>(
-      `
+    const rentInvoiceSql = `
       SELECT
         i.id,
         COALESCE(i.balance_due, i.total_amount - COALESCE(i.amount_paid, 0)) AS balance
@@ -185,7 +184,7 @@ export async function markApartmentRentPaid(params: {
         LIMIT 1
       ) li ON true
       WHERE i.tenant_id = $1
-        AND i.invoice_status IN ('draft', 'sent', 'issued', 'partial', 'overdue', 'due')
+        AND i.invoice_status = ANY($4::text[])
         AND COALESCE(i.balance_due, i.total_amount - COALESCE(i.amount_paid, 0)) > 0.009
         AND COALESCE(li.item_type, 'rent') NOT LIKE '%util%'
         AND COALESCE(li.item_type, 'rent') NOT IN ('electricity', 'water', 'deposit', 'late_fee', 'penalty')
@@ -198,10 +197,43 @@ export async function markApartmentRentPaid(params: {
         )
       ORDER BY COALESCE(i.negotiated_due_date, i.due_date) ASC NULLS LAST, i.created_at ASC
       LIMIT 1
-      `,
-      [tenantId, startDate, endDate]
-    );
-    const invoice = invoiceRes.rows[0];
+    `;
+    const openStatuses = ['draft', 'sent', 'issued', 'partial', 'overdue', 'due'];
+    const invoiceRes = await client.query<{ id: string; balance: unknown }>(rentInvoiceSql, [
+      tenantId,
+      startDate,
+      endDate,
+      openStatuses,
+    ]);
+    let invoice = invoiceRes.rows[0];
+    if (!invoice) {
+      // The Sep 16–Oct 15 bills were closed when the opening balance replaced that cycle.
+      // A payment recorded on this page reopens that unit's bill so the cash has an invoice.
+      const closedRes = await client.query<{ id: string; balance: unknown }>(rentInvoiceSql, [
+        tenantId,
+        startDate,
+        endDate,
+        ['cancelled'],
+      ]);
+      const closed = closedRes.rows[0];
+      if (closed) {
+        await client.query(
+          `
+          UPDATE invoices
+          SET invoice_status = CASE
+                WHEN COALESCE(negotiated_due_date, due_date) < CURRENT_DATE THEN 'overdue'
+                ELSE 'sent'
+              END,
+              notes = CONCAT_WS(E'\\n', NULLIF(notes, ''), 'Reopened to record a payment from Apartment records.'),
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = $1
+            AND invoice_status = 'cancelled'
+          `,
+          [closed.id]
+        );
+        invoice = closed;
+      }
+    }
     const balance = round2(Number(invoice?.balance));
     if (!invoice) {
       throw new MarkPaidError(
