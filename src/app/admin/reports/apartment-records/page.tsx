@@ -34,7 +34,7 @@ export default async function ApartmentRecordsPage({
   const data = await getApartmentRecords({ month, buildingId: null });
 
   return (
-    <div className="p-6">
+    <div className="p-6 print:p-0">
       <ApartmentRecordsView data={data} initialBuildingId={initialBuildingId} />
     </div>
   );

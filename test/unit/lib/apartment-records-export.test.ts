@@ -9,6 +9,7 @@ import {
   isExportFormat,
   totalsRows,
 } from '@/lib/apartment-records-export';
+import { statementLines } from '@/lib/apartment-records-statement';
 import { parseApartmentRecordsUpload } from '@/lib/services/apartment-records-import';
 import { makeRecordsFixture } from './apartment-records-fixture';
 
@@ -83,14 +84,34 @@ describe('buildApartmentRecordsCsv', () => {
         return [label, Number(amount)] as const;
       })
     );
-    expect(totals.get('Collection')).toBe(data.summary.collection);
-    expect(totals.get('Expenses')).toBe(data.summary.expenses);
+    expect(totals.get('Collection · Balibago')).toBe(8000);
+    expect(totals.get('Collection · Villasol')).toBe(6500);
+    expect(totals.get('Total collection')).toBe(data.summary.collection);
+    expect(totals.get('Less expenses')).toBe(data.summary.expenses);
     expect(totals.get('Net income')).toBe(data.summary.netIncome);
-    expect(totals.get('Grand total')).toBe(data.summary.grandTotal);
+    expect(totals.has('Grand total')).toBe(false);
     expect(totals.get('Electric billed')).toBe(data.summary.electricTotal);
     expect(totals.get('Water billed')).toBe(data.summary.waterTotal);
+    expect(totals.get('Deposit collected')).toBe(data.summary.depositCollected);
+    expect(totals.get('Deposit balance')).toBe(data.summary.depositBalance);
     expect(totals.get('Units total')).toBe(data.summary.totalUnits);
-    expect(totalsRows(data).length).toBeGreaterThanOrEqual(16);
+    expect(totalsRows(data).map(([label]) => label)).toEqual([
+      'Collection · Balibago',
+      'Collection · Villasol',
+      'Total collection',
+      'Less expenses',
+      'Net income',
+      'Electric billed',
+      'Water billed',
+      'Deposit collected',
+      'Deposit balance',
+      'Units paid',
+      'Units unpaid',
+      'Units vacant',
+      'Units new tenant',
+      'Units occupied',
+      'Units total',
+    ]);
   });
 
   it('lists every expense and a total that equals the summary', () => {
@@ -98,6 +119,7 @@ describe('buildApartmentRecordsCsv', () => {
     expect(expenseLines).toHaveLength(data.expenses.length);
     const total = lines.find((l) => l.startsWith('EXPENSE TOTAL,'))!;
     expect(Number(total.split(',')[6])).toBe(data.summary.expenses);
+    expect(lines.some((l) => l.startsWith('GROUP,') && l.includes('Monthly expenses'))).toBe(true);
     expect(expenseLines[0]).toContain('Cleaning');
   });
 
@@ -107,6 +129,29 @@ describe('buildApartmentRecordsCsv', () => {
       ['balibago', '1', 2734, 194, 'paid', 'paid'],
       ['balibago', '2', 1500, 300, 'pending', 'paid'],
       ['villasol', '1', 6009, 683, 'paid', 'paid'],
+    ]);
+  });
+
+  it('adds cash for deposit and the cheque when the period has them', () => {
+    const withCheque = makeRecordsFixture();
+    withCheque.summary = {
+      ...withCheque.summary,
+      cashAllowance: 20000,
+      cheque: 25000,
+      netIncome: 9066,
+      grandTotal: 14066,
+    };
+    const labels = statementLines(withCheque).map((line) => [line.label, line.amount]);
+    expect(labels).toEqual([
+      ['Collection · Balibago', 8000],
+      ['Collection · Villasol', 6500],
+      ['Total collection', 14500],
+      ['Less expenses', 5434],
+      ['Net income', 9066],
+      ['Less cash allowance', 20000],
+      ['Cash for deposit', 14500 - 5434 - 20000],
+      ['Plus cheque', 25000],
+      ['Grand total', 14066],
     ]);
   });
 });

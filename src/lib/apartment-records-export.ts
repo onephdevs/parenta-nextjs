@@ -27,6 +27,13 @@ import {
   unitUtilityUnpaid,
 } from '@/lib/apartment-records-figures';
 import { buildStatusReport } from '@/lib/apartment-records-status';
+import {
+  billedLines,
+  countLines,
+  expenseSections,
+  orderedSheets,
+  statementLines,
+} from '@/lib/apartment-records-statement';
 
 export const CSV_BOM = '\uFEFF';
 const CSV_EOL = '\r\n';
@@ -121,33 +128,17 @@ function expenseRow(item: ApartmentExpenseItem): CsvCell[] {
   ];
 }
 
-/** Everything the TOTAL section lists, as label and amount. Used by the CSV and its tests. */
+/**
+ * The TOTAL section, in the same order as the printed period summary:
+ * collection by building, less expenses, net, cash for deposit and cheque when
+ * they apply, then billed amounts and unit counts.
+ */
 export function totalsRows(data: ApartmentRecordsData): Array<[string, number]> {
-  const s = data.summary;
-  const rows: Array<[string, number]> = [
-    ['Collection', s.collection],
-    ['Expenses', s.expenses],
-    ['Cash allowance', s.cashAllowance],
-    ['Cheque', s.cheque],
-    ['Net income', s.netIncome],
-    ['Grand total', s.grandTotal],
-    ['Electric billed', s.electricTotal],
-    ['Water billed', s.waterTotal],
-    ['Deposits collected', s.depositCollected],
-    ['Deposits held', s.depositBalance],
-    ['Units paid', s.paidUnits],
-    ['Units unpaid', s.unpaidUnits],
-    ['Units vacant', s.vacantUnits],
-    ['Units new tenant', s.newTenantUnits],
-    ['Units occupied', s.occupiedUnits],
-    ['Units total', s.totalUnits],
+  return [
+    ...statementLines(data).map((line) => [line.label, line.amount] as [string, number]),
+    ...billedLines(data).map((line) => [line.label, line.amount] as [string, number]),
+    ...countLines(data),
   ];
-  if (data.sheets.length > 1) {
-    for (const sheet of data.sheets) {
-      rows.push([`Collection ${sheet.shortName}`, sheet.collection]);
-    }
-  }
-  return rows;
 }
 
 function periodHeading(data: ApartmentRecordsData): string {
@@ -160,7 +151,7 @@ function periodHeading(data: ApartmentRecordsData): string {
 /** The selected billing period as one tidy CSV: one row per unit, then totals and expenses. */
 export function buildApartmentRecordsCsv(data: ApartmentRecordsData): string {
   const lines: string[] = [csvLine([...UNIT_CSV_HEADERS])];
-  for (const sheet of data.sheets) {
+  for (const sheet of orderedSheets(data)) {
     for (const unit of sheet.units) {
       lines.push(csvLine(unitCsvRow(unit, sheet.shortName)));
     }
@@ -174,11 +165,14 @@ export function buildApartmentRecordsCsv(data: ApartmentRecordsData): string {
 
   lines.push('', csvLine(['# EXPENSES: type, date, description, category, building, unit, amount, kind']));
   let listed = 0;
-  for (const item of data.expenses) {
-    lines.push(csvLine(expenseRow(item)));
-    listed += item.amount;
+  for (const section of expenseSections(data.expenses)) {
+    lines.push(csvLine(['GROUP', '', section.title, '', '', '', section.total, '']));
+    for (const item of section.items) {
+      lines.push(csvLine(expenseRow(item)));
+      listed += item.amount;
+    }
   }
-  lines.push(csvLine(['EXPENSE TOTAL', '', 'All expenses listed', '', '', '', round2(listed), '']));
+  lines.push(csvLine(['EXPENSE TOTAL', '', 'Total expenses', '', '', '', round2(listed), '']));
   return joinLines(lines);
 }
 

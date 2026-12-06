@@ -72,7 +72,7 @@ export function Dialog({
   if (!isOpen || !mounted || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[110] overflow-hidden">
+    <div className="fixed inset-0 z-[110] overflow-hidden print:hidden">
       <div
         className="absolute inset-0 lg:left-64 bg-gray-900/50"
         onClick={onClose}

@@ -116,9 +116,210 @@ body {
   }
 }
 
+@page apartment-records {
+  size: A4 landscape;
+  margin: 10mm;
+}
+
 @media print {
   @page {
     margin: 12mm;
+  }
+
+  .apartment-records-print {
+    page: apartment-records;
+    color: #111827;
+    font-size: 9px;
+    line-height: 1.3;
+  }
+
+  .apartment-records-print .print-mast h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  .apartment-records-print .print-mast p {
+    margin: 2px 0 8px;
+    font-size: 10px;
+  }
+
+  .apartment-records-print .print-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14mm;
+    break-inside: avoid;
+  }
+
+  .apartment-records-print .print-side {
+    width: 118mm;
+    flex: 0 0 118mm;
+  }
+
+  .apartment-records-print h2 {
+    margin: 0 0 3px;
+    padding-bottom: 2px;
+    border-bottom: 1pt solid #111827;
+    font-size: 11px;
+    font-weight: 700;
+    break-after: avoid;
+  }
+
+  .apartment-records-print .print-side h2 {
+    margin-top: 8px;
+  }
+
+  .apartment-records-print .print-side h2:first-child {
+    margin-top: 0;
+  }
+
+  .apartment-records-print table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .apartment-records-print thead {
+    display: table-header-group;
+  }
+
+  .apartment-records-print tr {
+    break-inside: avoid;
+  }
+
+  .apartment-records-print th,
+  .apartment-records-print td {
+    padding: 2px 4px;
+    vertical-align: top;
+    text-align: left;
+  }
+
+  .apartment-records-print .num {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .apartment-records-print .statement {
+    width: 100%;
+    margin: 0 0 2px;
+  }
+
+  .apartment-records-print .statement td {
+    padding: 1px 0;
+    border: 0;
+  }
+
+  .apartment-records-print .statement .num {
+    width: 42mm;
+    padding-left: 6px;
+  }
+
+  .apartment-records-print .statement .indent td:first-child {
+    padding-left: 8px;
+  }
+
+  .apartment-records-print .statement .rule td {
+    border-top: 0.6pt solid #111827;
+    padding-top: 3px;
+  }
+
+  .apartment-records-print .statement .subtotal td {
+    border-top: 0.6pt solid #111827;
+    padding-top: 3px;
+    font-weight: 600;
+  }
+
+  .apartment-records-print .statement .total td {
+    border-top: 1.25pt solid #111827;
+    border-bottom: 2.5pt double #111827;
+    padding-top: 3px;
+    padding-bottom: 3px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .apartment-records-print .building-block {
+    margin-top: 8px;
+  }
+
+  .apartment-records-print .building-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 8px;
+    break-after: avoid;
+  }
+
+  .apartment-records-print .building-head h2 {
+    margin: 0;
+    border: 0;
+    padding: 0;
+  }
+
+  .apartment-records-print .building-head p {
+    margin: 0;
+    font-size: 10px;
+    font-weight: 600;
+  }
+
+  .apartment-records-print table.units,
+  .apartment-records-print table.expenses {
+    table-layout: fixed;
+    font-size: 8px;
+  }
+
+  .apartment-records-print table.units th,
+  .apartment-records-print table.expenses th {
+    border-bottom: 0.8pt solid #111827;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .apartment-records-print table.units td,
+  .apartment-records-print table.expenses td {
+    border-bottom: 0.3pt solid #d1d5db;
+  }
+
+  .apartment-records-print .c-unit { width: 6%; }
+  .apartment-records-print .c-name { width: 15%; }
+  .apartment-records-print .c-date { width: 9%; }
+  .apartment-records-print .c-money { width: 10%; }
+  .apartment-records-print .c-status { width: 8%; }
+  .apartment-records-print .c-note { width: 13%; }
+  .apartment-records-print .c-cat { width: 14%; }
+  .apartment-records-print .c-bldg { width: 12%; }
+
+  .apartment-records-print .figure,
+  .apartment-records-print .flag {
+    display: block;
+  }
+
+  .apartment-records-print .flag {
+    font-size: 7px;
+    font-weight: 600;
+  }
+
+  .apartment-records-print .group-head td {
+    border-bottom: 0.4pt solid #9ca3af;
+    padding-top: 5px;
+    font-weight: 600;
+  }
+
+  .apartment-records-print .count {
+    font-weight: 400;
+  }
+
+  .apartment-records-print table.expenses .total td {
+    border-top: 1.25pt solid #111827;
+    border-bottom: 2.5pt double #111827;
+    font-weight: 700;
+  }
+
+  .apartment-records-print .empty {
+    margin: 0;
   }
 
   html,

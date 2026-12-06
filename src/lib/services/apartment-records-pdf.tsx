@@ -16,8 +16,17 @@ import {
   unitRentCharge,
   unitRentPaid,
   unitUtilityBilled,
+  unitUtilityUnpaid,
 } from '@/lib/apartment-records-figures';
-import { totalsRows } from '@/lib/apartment-records-export';
+import {
+  billedLines,
+  countLines,
+  expenseSections,
+  occupancyText,
+  orderedSheets,
+  statementLines,
+  type StatementLine,
+} from '@/lib/apartment-records-statement';
 import { buildStatusReport, type StatusReport } from '@/lib/apartment-records-status';
 
 const styles = StyleSheet.create({
@@ -163,68 +172,144 @@ function Shell({
 
 const UNIT_COLUMNS: Column[] = [
   { header: 'Unit', width: '7%' },
-  { header: 'Occupant', width: '21%' },
-  { header: 'Due date', width: '10%' },
-  { header: 'Rent', width: '11%', align: 'right' },
-  { header: 'Rent paid', width: '11%', align: 'right' },
-  { header: 'Paid on', width: '10%' },
-  { header: 'Electric', width: '10%', align: 'right' },
-  { header: 'Water', width: '10%', align: 'right' },
-  { header: 'Status', width: '10%' },
+  { header: 'Occupant', width: '14%' },
+  { header: 'Due', width: '9%' },
+  { header: 'Rent', width: '10%', align: 'right' },
+  { header: 'Received', width: '10%', align: 'right' },
+  { header: 'Paid on', width: '9%' },
+  { header: 'Electric', width: '11%', align: 'right' },
+  { header: 'Water', width: '11%', align: 'right' },
+  { header: 'Status', width: '8%' },
+  { header: 'Note', width: '11%' },
 ];
 
 const STATUS_WORD: Record<ApartmentUnitBlock['payStatus'], string> = {
   paid: 'Paid',
-  partial: 'Part paid',
+  partial: 'Partial',
   unpaid: 'Unpaid',
   vacant: 'Vacant',
   newTenant: 'New tenant',
 };
 
+function meterCell(unit: ApartmentUnitBlock, kind: 'electric' | 'water'): string {
+  const amount = unitUtilityBilled(unit, kind);
+  if (amount == null) return unitUtilityUnpaid(unit, kind) ? 'Pending' : '';
+  return unitUtilityUnpaid(unit, kind) ? `${pdfMoney(amount)}\nPending` : pdfMoney(amount);
+}
+
 function unitRow(unit: ApartmentUnitBlock): string[] {
   const vacant = unit.payStatus === 'vacant';
-  const electric = unitUtilityBilled(unit, 'electric');
-  const water = unitUtilityBilled(unit, 'water');
   return [
     unit.unit,
-    vacant ? 'VACANT' : unit.tenantName ?? '',
+    vacant ? '' : unit.tenantName ?? '',
     vacant ? '' : isoText(unit.dueDate),
     vacant ? '' : pdfMoney(unitRentCharge(unit)),
     vacant ? '' : pdfMoney(unitRentPaid(unit)),
     vacant ? '' : isoText(unitPaidDate(unit)),
-    electric == null ? '' : pdfMoney(electric),
-    water == null ? '' : pdfMoney(water),
+    meterCell(unit, 'electric'),
+    meterCell(unit, 'water'),
     STATUS_WORD[unit.payStatus],
+    unit.note ?? '',
   ];
+}
+
+function statementAmount(line: StatementLine): string {
+  return line.kind === 'deduct' ? `(${pdfMoney(line.amount)})` : pdfMoney(line.amount);
+}
+
+function StatementTable({ lines }: { lines: StatementLine[] }) {
+  return (
+    <View>
+      {lines.map((line) => (
+        <View
+          key={line.label}
+          style={[
+            styles.row,
+            line.kind === 'subtotal' || line.kind === 'rule' ? { borderTop: '0.8 solid #111827' } : {},
+            line.kind === 'total' ? { borderTop: '1.25 solid #111827', borderBottom: '2 solid #111827' } : {},
+          ]}
+          wrap={false}
+        >
+          <Text style={[styles.cell, { width: '62%', paddingLeft: line.kind === 'indent' ? 8 : 0 }]}>
+            {pdfSafe(line.label)}
+          </Text>
+          <Text
+            style={[
+              styles.cell,
+              styles.right,
+              { width: '38%' },
+              line.kind === 'total' || line.kind === 'subtotal' ? { fontWeight: 'bold' } : {},
+            ]}
+          >
+            {statementAmount(line)}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
 }
 
 function RecordsDocument({ data }: { data: ApartmentRecordsData }) {
   const scope = data.buildingId
     ? data.buildings.find((b) => b.id === data.buildingId)?.shortName ?? 'Apartment'
     : 'All apartments';
-  const s = data.summary;
+  const sheets = orderedSheets(data);
+  const sections = expenseSections(data.expenses);
+  const expenseRows = sections.flatMap((section) => [
+    ['', section.title, '', '', '', pdfMoney(section.total)],
+    ...section.items.map((item) => [
+      isoText(item.date),
+      item.description,
+      item.categoryLabel,
+      item.buildingName ?? '',
+      item.unit ?? '',
+      pdfMoney(item.amount),
+    ]),
+  ]);
+  if (sections.length > 0) {
+    const listed = round2(data.expenses.reduce((sum, item) => sum + item.amount, 0));
+    expenseRows.push(['', 'Total expenses', '', '', '', pdfMoney(listed)]);
+  }
+  const counts = countLines(data);
   return (
     <Shell title="Apartment records" subtitle={`${scope} - ${data.periodLabel}`}>
-      <Cards
-        items={[
-          ['Collection', pdfMoney(s.collection)],
-          ['Expenses', pdfMoney(s.expenses)],
-          ['Net income', pdfMoney(s.netIncome)],
-          ['Grand total', pdfMoney(s.grandTotal)],
-          ['Units paid / unpaid / vacant', `${s.paidUnits} / ${s.unpaidUnits} / ${s.vacantUnits}`],
-        ]}
-      />
-      {data.sheets.map((sheet) => (
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        <View style={{ width: '48%' }}>
+          <Text style={styles.sectionTitle}>Period summary</Text>
+          <StatementTable lines={statementLines(data)} />
+        </View>
+        <View style={{ width: '48%' }}>
+          <Text style={styles.sectionTitle}>Billed and held</Text>
+          <StatementTable lines={billedLines(data)} />
+          <Text style={styles.sectionTitle}>Occupancy</Text>
+          {sheets.map((sheet) => (
+            <View key={sheet.buildingId} style={styles.row} wrap={false}>
+              <Text style={[styles.cell, { width: '34%' }]}>{pdfSafe(sheet.shortName)}</Text>
+              <Text style={[styles.cell, styles.right, { width: '66%' }]}>{occupancyText(sheet)}</Text>
+            </View>
+          ))}
+          <View style={[styles.row, { borderTop: '0.8 solid #111827' }]} wrap={false}>
+            <Text style={[styles.cell, { width: '58%' }]}>Paid / unpaid / vacant / new</Text>
+            <Text style={[styles.cell, styles.right, { width: '42%' }]}>
+              {counts
+                .slice(0, 4)
+                .map(([, value]) => String(value))
+                .join(' / ')}
+            </Text>
+          </View>
+        </View>
+      </View>
+      {sheets.map((sheet) => (
         <View key={sheet.buildingId}>
           <Text style={styles.sectionTitle}>
-            {pdfSafe(sheet.name)} - collection {pdfMoney(sheet.collection)}
+            {pdfSafe(sheet.shortName)} - collection {pdfMoney(sheet.collection)}
           </Text>
           <Table columns={UNIT_COLUMNS} rows={sheet.units.map(unitRow)} />
         </View>
       ))}
 
       <Text style={styles.sectionTitle}>Expenses</Text>
-      {data.expenses.length === 0 ? (
+      {expenseRows.length === 0 ? (
         <Text style={styles.help}>No expenses recorded for this period.</Text>
       ) : (
         <Table
@@ -236,28 +321,9 @@ function RecordsDocument({ data }: { data: ApartmentRecordsData }) {
             { header: 'Unit', width: '8%' },
             { header: 'Amount', width: '14%', align: 'right' },
           ]}
-          rows={data.expenses.map((item) => [
-            isoText(item.date),
-            item.description,
-            item.categoryLabel,
-            item.buildingName ?? '',
-            item.unit ?? '',
-            pdfMoney(item.amount),
-          ])}
+          rows={expenseRows}
         />
       )}
-
-      <Text style={styles.sectionTitle}>Totals</Text>
-      <Table
-        columns={[
-          { header: 'Item', width: '40%' },
-          { header: 'Amount or count', width: '20%', align: 'right' },
-        ]}
-        rows={totalsRows(data).map(([label, value]) => [
-          label,
-          /^Units /.test(label) ? String(value) : pdfMoney(value),
-        ])}
-      />
     </Shell>
   );
 }

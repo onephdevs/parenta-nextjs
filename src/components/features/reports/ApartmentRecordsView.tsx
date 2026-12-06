@@ -24,6 +24,7 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { Button } from '@/components/ui/Button';
 import { ApartmentHistoryAllLink, ApartmentHistoryList } from './ApartmentHistory';
 import { ApartmentRecordsExportMenu } from './ApartmentRecordsExportMenu';
+import { ApartmentRecordsPrintSheet } from './ApartmentRecordsPrintSheet';
 import { UtilityConfigButton } from './UtilityRatesButton';
 import { MoveOutDialog, SetOccupantDialog } from './UnitOccupantDialogs';
 import {
@@ -1982,7 +1983,9 @@ export default function ApartmentRecordsView({
     data.summary.expenses === 0;
 
   return (
-    <div className="space-y-6 print:space-y-4">
+    <>
+    <ApartmentRecordsPrintSheet data={data} />
+    <div className="space-y-6 print:hidden">
       <PageHeader
         title="Apartment records"
         description="Who paid in each building this cycle. Open the next period, then add electric, water, and expenses."
@@ -2015,7 +2018,12 @@ export default function ApartmentRecordsView({
               <Upload className="mr-2 h-4 w-4" />
               Import CSV
             </Button>
-            <Button variant="outline" size="sm" onClick={() => window.print()}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => window.print()}
+              title="Prints the same rows as the Records export"
+            >
               <Printer className="mr-2 h-4 w-4" />
               Print
             </Button>
@@ -2760,6 +2768,7 @@ export default function ApartmentRecordsView({
       ) : null}
       {dialog}
     </div>
+    </>
   );
 }
 
@@ -4073,7 +4082,7 @@ function UnitTenantPanel({
     : undefined;
 
   return createPortal(
-    <div className="fixed inset-0 z-[110] overflow-hidden">
+    <div className="fixed inset-0 z-[110] overflow-hidden print:hidden">
       <div
         ref={backdropRef}
         className={`absolute inset-0 bg-gray-900/50 transition-opacity duration-300 lg:left-64 ${
