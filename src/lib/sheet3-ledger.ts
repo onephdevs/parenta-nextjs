@@ -44,6 +44,8 @@ export interface Sheet3Unit {
   statusText: string | null;
   /** Text typed on a VACANT row, for example "moved out with refund 8,426". */
   vacantNote: string | null;
+  /** The date on that VACANT row, when the sheet gives one. */
+  vacantOn: string | null;
   electric: Sheet3Bill | null;
   water: Sheet3Bill | null;
   /** 1-based sheet rows this unit was read from, so a problem can be found in the file. */
@@ -177,6 +179,7 @@ function readBlock(grid: string[][], building: Sheet3BuildingKey, base: number):
     const above = r > 0 ? cell(grid, r - 1, base) : '';
     const vacantAbove = /^vacant$/i.test(above);
     const vacantNote = vacantAbove ? cell(grid, r - 1, base + 2) || null : null;
+    const vacantOn = vacantAbove ? sheetDate(cell(grid, r - 1, base + 1)) : null;
 
     // The unit's rows run to the first empty row or the next unit.
     const rowIndexes = [r];
@@ -269,6 +272,7 @@ function readBlock(grid: string[][], building: Sheet3BuildingKey, base: number):
       utilityDeposit,
       statusText,
       vacantNote,
+      vacantOn,
       electric: billedElectric != null ? { billed: billedElectric, paid: paidElectric } : null,
       water: billedWater != null ? { billed: billedWater, paid: paidWater } : null,
       rows: [...(vacantAbove ? [r] : []), ...rowIndexes.map((row) => row + 1)],
@@ -636,8 +640,13 @@ export function validateSheet3(
     }
   }
 
-  // Occupancy against the sheet's own count.
-  if (d.apt1.occupied != null && d.apt1.occupied !== totals.occupied.apt1Units) {
+  // Occupancy against the sheet's own count. "26 UNITS & STORE" counts the store in the
+  // number; "25 UNITS & STORE" counts numbered units only and names the store beside it.
+  const apt1CountMatches =
+    d.apt1.occupied == null ||
+    d.apt1.occupied === totals.occupied.apt1Units ||
+    (d.apt1.hasStore && d.apt1.occupied === totals.occupied.apt1Units + 1);
+  if (!apt1CountMatches) {
     add('error', 'occupancy_apt1', `Balibago: sheet says ${d.apt1.occupied} units occupied, the rows show ${totals.occupied.apt1Units}.`);
   }
   if (d.apt1.hasStore && !totals.occupied.apt1Store) add('error', 'store_missing', 'Sheet says the Store is occupied, but it has no rent paid.');

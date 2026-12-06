@@ -193,9 +193,9 @@ function movedOutText(unit: ApartmentUnitBlock): string | null {
   return parts.join(' · ');
 }
 
-/** Rent settled from the tenant's deposit. No cash, so there is no payment to undo. */
+/** Rent settled from a deposit or a previous advance. No cash this cycle, so there is no payment to undo. */
 function rentFromDeposit(unit: ApartmentUnitBlock): boolean {
-  return unit.lines.some((line) => line.kind === 'rent' && line.fromDeposit);
+  return unit.lines.some((line) => line.kind === 'rent' && (line.fromDeposit || line.fromAdvance));
 }
 
 function unitDate(unit: ApartmentUnitBlock): { text: string; paid: boolean } | null {
@@ -4242,7 +4242,8 @@ function UnitTenantPanel({
                         : line.kind === 'rent' &&
                             unit.tenantId &&
                             unit.payStatus === 'paid' &&
-                            !line.fromDeposit
+                            !line.fromDeposit &&
+                            !line.fromAdvance
                           ? 'rent'
                           : null;
                     const markingPaid = markKind != null && markingKey === `${unit.roomId}:${markKind}`;
@@ -4276,7 +4277,7 @@ function UnitTenantPanel({
                               : line.kind === 'rent' && unit.payStatus === 'partial'
                                 ? `Paid ${formatCurrency(line.amountPaid ?? 0)} · balance still due`
                               : line.datePaid
-                              ? `${line.fromDeposit ? 'Paid from deposit' : 'Paid'} ${line.datePaid}`
+                              ? `${line.fromDeposit ? 'Paid from deposit' : line.fromAdvance ? 'Paid from advance' : 'Paid'} ${line.datePaid}`
                               : look === 'overdue'
                                 ? 'Overdue'
                                 : look === 'partial'

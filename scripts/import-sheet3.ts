@@ -17,6 +17,7 @@ import { importSheet3, preflightSheet3, verifySheet3Import } from '../src/lib/se
 
 const args = process.argv.slice(2);
 const commit = args.includes('--commit');
+const allowExistingLeases = args.includes('--allow-existing-leases');
 const file = args.find((arg) => !arg.startsWith('--')) ?? path.join('data', 'imports', 'alfonso-apartment-sheet3.csv');
 
 const money = (value: number) => `₱${value.toLocaleString('en-PH')}`;
@@ -26,7 +27,8 @@ async function main() {
   console.log(`Sheet: ${file}`);
   console.log(`Period: ${model.periodStart} to ${model.periodEnd} (cycle ${model.monthKey})`);
 
-  const preflight = await preflightSheet3(model);
+  const options = { allowExistingLeases };
+  const preflight = await preflightSheet3(model, options);
   const t = preflight.totals;
   console.log(`\nWhat the rows add up to`);
   console.log(`  Balibago collection   ${money(t.apt1Collection)}`);
@@ -59,7 +61,7 @@ async function main() {
     return;
   }
 
-  const result = await importSheet3(model);
+  const result = await importSheet3(model, options);
   console.log(`\nIMPORTED: ${result.leases} leases (${result.standInTenants} stand-in tenants), ${result.payments} payments, ${result.depositLedger} deposit ledger rows, ${result.utilityBills} meter bills, ${result.expenses} expenses, ${result.vacantUnits} vacant units.`);
 
   const checks = await verifySheet3Import(model);

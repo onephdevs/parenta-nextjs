@@ -15,13 +15,16 @@
  */
 
 import pool from '@/lib/db';
+import { deletePayment } from '@/lib/api/payments';
 import { invalidateDashboardCache } from '@/lib/cache/memory-cache';
-import { ensureLeaseForUnit } from '@/lib/services/unit-lease-service';
+import { buildingUtilityKind, isMonthlyByDefault } from '@/lib/apartment-expense-rules';
+import { ensureLeaseForUnit, moveOutUnit, UnitLeaseError } from '@/lib/services/unit-lease-service';
 import {
   addMonthsIso,
   classifyExpense,
   computeSheet3Totals,
   expenseFallbackDate,
+  sheetAmount,
   utilityPaymentAmount,
   validateSheet3,
   type Sheet3BuildingKey,
@@ -83,6 +86,14 @@ function buildingName(key: Sheet3BuildingKey): string {
   return key === 'apt1' ? 'Balibago' : 'Villasol';
 }
 
+export interface Sheet3ImportOptions {
+  /**
+   * A later cycle is loaded onto leases that are already there. The first sheet (an empty
+   * building) still refuses to run while any lease exists.
+   */
+  allowExistingLeases?: boolean;
+}
+
 /** The day the unit's rent falls due, which is also the day its lease "started" in the month before. */
 export function assumedLeaseStart(unit: Sheet3Unit, model: Sheet3Model): string {
   if (unit.newTenantOn) return unit.newTenantOn;
@@ -91,6 +102,171 @@ export function assumedLeaseStart(unit: Sheet3Unit, model: Sheet3Model): string 
   const [year, month] = monthBefore.split('-').map(Number);
   const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
   return `${year}-${String(month).padStart(2, '0')}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
+}
+
+function dayBefore(iso: string): string {
+  const date = new Date(`${iso}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * A date the sheet wrote outside the cycle still belongs in this cycle: the office added the
+ * row to this sheet. Keep it on the last day inside the cycle, and say what the sheet wrote.
+ */
+function dateInsideCycle(iso: string | null, model: Sheet3Model): { date: string; sheetNote: string } {
+  if (!iso || (iso >= model.periodStart && iso <= model.periodEnd)) {
+    return { date: iso && iso >= model.periodStart ? iso : model.periodEnd, sheetNote: '' };
+  }
+  const date = iso > model.periodEnd ? model.periodEnd : model.periodStart;
+  return { date, sheetNote: ` (sheet date ${iso})` };
+}
+
+function refundFromNote(note: string | null): number | null {
+  if (!note || !/refund/i.test(note)) return null;
+  return sheetAmount(note.replace(/^.*?(\d[\d,]*(?:\.\d+)?).*$/, '$1'));
+}
+
+/** Move out a tenant the sheet shows as vacant, and record a refund when the note names one. */
+async function alignVacancies(
+  model: Sheet3Model,
+  context: AppContext,
+  tag: string,
+  result: ImportResult
+): Promise<void> {
+  for (const unit of model.units) {
+    if (!unit.vacant) continue;
+    const room = context.rooms[unit.building].get(unit.room.toLowerCase());
+    if (!room) continue;
+    const active = await pool.query<{ tenant_id: string; start_date: string }>(
+      `SELECT tenant_id::text, start_date::text
+       FROM tenant_room_assignments
+       WHERE room_id = $1::uuid AND assignment_status = 'active'
+       ORDER BY start_date DESC
+       LIMIT 1`,
+      [room.id]
+    );
+    const lease = active.rows[0];
+    // A lease that starts after this cycle is the next tenant. This cycle stays vacant.
+    if (lease && lease.start_date <= model.periodEnd) {
+      const endDate =
+        unit.vacantOn && unit.vacantOn >= lease.start_date && unit.vacantOn <= model.periodEnd
+          ? unit.vacantOn
+          : dayBefore(model.periodStart);
+      try {
+        await moveOutUnit({
+          roomId: room.id,
+          endDate: endDate < lease.start_date ? lease.start_date : endDate,
+          note: unit.vacantNote || `Vacant on the ${model.periodStart} to ${model.periodEnd} sheet`,
+        });
+      } catch (error) {
+        if (!(error instanceof UnitLeaseError) || error.code !== 'no_active_lease') throw error;
+      }
+      result.vacantUnits += 1;
+    }
+
+    const refund = refundFromNote(unit.vacantNote);
+    if (!refund || !lease) continue;
+    const already = await pool.query<{ n: string }>(
+      `SELECT COUNT(*)::text AS n FROM deposit_ledger
+       WHERE tenant_id = $1::uuid AND transaction_type = 'refund' AND amount = $2
+         AND description ILIKE $3`,
+      [lease.tenant_id, refund, `%[${tag}]%`]
+    );
+    if (Number(already.rows[0]?.n) > 0) continue;
+    const on = unit.vacantOn && unit.vacantOn <= model.periodEnd ? unit.vacantOn : model.periodEnd;
+    await pool.query(
+      `INSERT INTO deposit_ledger (tenant_id, amount, transaction_type, description, transaction_date)
+       VALUES ($1::uuid, $2, 'refund', $3, $4::date)`,
+      [lease.tenant_id, refund, `Deposit refunded at move-out (${unit.vacantNote}) [${tag}]`, dateInsideCycle(on, model).date]
+    );
+    result.depositLedger += 1;
+  }
+}
+
+/**
+ * Record one sheet amount. A matching payment already dated after this cycle (the office entered
+ * it in the next month) is moved into the cycle instead of being copied. A smaller "part payment"
+ * already inside the cycle is removed so it does not sit on top of the sheet's figure.
+ */
+async function recordCash(
+  params: {
+    tenantId: string;
+    assignmentId: string;
+    roomId: string;
+    amount: number;
+    type: 'rent' | 'advance' | 'deposit' | 'utility';
+    method?: 'cash' | 'cheque';
+    paidOn: string;
+    dueOn: string;
+    notes: string;
+  },
+  model: Sheet3Model,
+  tag: string
+): Promise<{ id: string; reused: boolean }> {
+  const kept = dateInsideCycle(params.paidOn, model);
+  if (params.type === 'rent') {
+    const parts = await pool.query<{ id: string }>(
+      `SELECT id::text FROM payments
+       WHERE tenant_id = $1::uuid AND payment_type = 'rent'
+         AND payment_date BETWEEN $2::date AND $3::date
+         AND payment_status IN ('paid', 'completed', 'confirmed')
+         AND amount < $4
+         AND notes ILIKE '%part payment%'
+         AND notes NOT ILIKE '%[sheet3:%'`,
+      [params.tenantId, model.periodStart, model.periodEnd, params.amount]
+    );
+    for (const row of parts.rows) await deletePayment(row.id);
+  }
+
+  // Only a move-in payment dated after the cycle is this sheet's money entered on the lease
+  // start. A later "Marked paid" rent stays in the month it was paid.
+  const existing = await pool.query<{ id: string }>(
+    `SELECT id::text FROM payments
+     WHERE tenant_id = $1::uuid AND payment_type = $2 AND amount = $3
+       AND payment_status IN ('paid', 'completed', 'confirmed')
+       AND payment_date > $4::date
+       AND notes ILIKE '%move-in%'
+       AND COALESCE(notes, '') NOT ILIKE '%[sheet3:%'
+       AND COALESCE(notes, '') NOT ILIKE '%[ledger:%'
+     ORDER BY payment_date ASC
+     LIMIT 1`,
+    [params.tenantId, params.type, params.amount, model.periodEnd]
+  );
+  if (existing.rows[0]) {
+    const id = existing.rows[0].id;
+    await pool.query(
+      `UPDATE payments
+       SET payment_date = $2::date,
+           due_date = $3::date,
+           room_id = COALESCE(room_id, $4::uuid),
+           assignment_id = COALESCE(assignment_id, $5::uuid),
+           notes = notes || $6
+       WHERE id = $1::uuid`,
+      [id, kept.date, dateInsideCycle(params.dueOn, model).date, params.roomId, params.assignmentId, ` [${tag}]${kept.sheetNote}`]
+    );
+    if (params.type === 'deposit') {
+      await pool.query(
+        `UPDATE deposit_ledger
+         SET transaction_date = $3::date,
+             description = CASE
+               WHEN description ILIKE $4 THEN description
+               ELSE description || ' [' || $5 || ']'
+             END
+         WHERE tenant_id = $1::uuid AND transaction_type = 'deposit' AND amount = $2
+           AND transaction_date > $6::date
+           AND COALESCE(description, '') NOT ILIKE '%[sheet3:%'`,
+        [params.tenantId, params.amount, kept.date, `%[${tag}]%`, tag, model.periodEnd]
+      );
+    }
+    return { id, reused: true };
+  }
+
+  const id = await insertPayment(
+    { ...params, paidOn: kept.date, dueOn: dateInsideCycle(params.dueOn, model).date, notes: `${params.notes}${kept.sheetNote}` },
+    tag
+  );
+  return { id, reused: false };
 }
 
 // ---------------------------------------------------------------------------
@@ -137,7 +313,10 @@ export function planSheet3(model: Sheet3Model): ImportPlan {
   };
 }
 
-export async function preflightSheet3(model: Sheet3Model): Promise<PreflightResult> {
+export async function preflightSheet3(
+  model: Sheet3Model,
+  options: Sheet3ImportOptions = {}
+): Promise<PreflightResult> {
   const context = await loadContext();
   const issues: Sheet3Issue[] = [];
   const add = (level: Sheet3Issue['level'], code: string, message: string) => issues.push({ level, code, message });
@@ -189,7 +368,7 @@ export async function preflightSheet3(model: Sheet3Model): Promise<PreflightResu
        WHERE r.building_id = ANY($1::uuid[]) AND a.assignment_status = 'active'`,
       [buildingIds]
     );
-    if (Number(leases.rows[0]?.n) > 0) {
+    if (!options.allowExistingLeases && Number(leases.rows[0]?.n) > 0) {
       add('error', 'leases_exist', `${leases.rows[0].n} active leases already exist in these buildings. Clean the data first.`);
     }
     const tagged = await pool.query<{ n: string }>(
@@ -265,8 +444,11 @@ async function insertPayment(
   return res.rows[0].id;
 }
 
-export async function importSheet3(model: Sheet3Model): Promise<ImportResult> {
-  const preflight = await preflightSheet3(model);
+export async function importSheet3(
+  model: Sheet3Model,
+  options: Sheet3ImportOptions = {}
+): Promise<ImportResult> {
+  const preflight = await preflightSheet3(model, options);
   const errors = preflight.issues.filter((issue) => issue.level === 'error');
   if (errors.length) {
     throw new Error(`Import refused: ${errors.length} problems.\n${errors.map((e) => `- ${e.message}`).join('\n')}`);
@@ -283,6 +465,10 @@ export async function importSheet3(model: Sheet3Model): Promise<ImportResult> {
     expenses: 0,
     vacantUnits: 0,
   };
+
+  if (options.allowExistingLeases) {
+    await alignVacancies(model, context, tag, result);
+  }
 
   for (const unit of model.units) {
     const building = context.buildings[unit.building]!;
@@ -317,15 +503,26 @@ export async function importSheet3(model: Sheet3Model): Promise<ImportResult> {
         );
       }
     } else if (unit.vacant && room.room_status !== 'maintenance') {
-      await pool.query(`UPDATE rooms SET room_status = 'vacant', updated_at = CURRENT_TIMESTAMP WHERE id = $1::uuid`, [room.id]);
-      result.vacantUnits += 1;
+      // A lease that starts after this cycle is the next tenant. Leave that room occupied.
+      const cleared = await pool.query(
+        `UPDATE rooms SET room_status = 'vacant', updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1::uuid
+           AND NOT EXISTS (
+             SELECT 1 FROM tenant_room_assignments
+             WHERE room_id = $1::uuid AND assignment_status = 'active'
+           )
+         RETURNING id`,
+        [room.id]
+      );
+      if (cleared.rows.length) result.vacantUnits += 1;
     }
 
     // Meter bills belong to the unit, vacant or not.
-    const paidOn = unit.rentPaidOn ?? model.periodEnd;
+    const paidOn = dateInsideCycle(unit.rentPaidOn, model).date;
     for (const [type, bill] of [['electricity', unit.electric], ['water', unit.water]] as const) {
       if (!bill || bill.billed <= 0) continue;
-      const settled = unit.occupied ? bill.paid != null && bill.paid + 0.01 >= bill.billed : true;
+      // Unpaid meters stay unpaid, including vacant units, Admin, and a new tenant's first bills.
+      const settled = bill.paid != null && bill.paid + 0.01 >= bill.billed;
       await pool.query(
         `INSERT INTO utility_bills (
            building_id, room_id, utility_type, provider_name,
@@ -369,7 +566,7 @@ export async function importSheet3(model: Sheet3Model): Promise<ImportResult> {
     if (!unit.occupied || !tenantId || !assignmentId) continue;
 
     if ((unit.rentPaid ?? 0) > 0 && unit.rentPaidOn) {
-      await insertPayment(
+      await recordCash(
         {
           tenantId,
           assignmentId,
@@ -380,6 +577,7 @@ export async function importSheet3(model: Sheet3Model): Promise<ImportResult> {
           dueOn: unit.dueDate ?? unit.rentPaidOn,
           notes: `Rent - ${unit.room}`,
         },
+        model,
         tag
       );
       result.payments += 1;
@@ -394,17 +592,29 @@ export async function importSheet3(model: Sheet3Model): Promise<ImportResult> {
         ['deposit', unit.utilityDeposit, 'Utility deposit'],
       ] as const) {
         if (!amount) continue;
-        const paymentId = await insertPayment(
+        const recorded = await recordCash(
           { tenantId, assignmentId, roomId: room.id, amount, type, paidOn: moveIn, dueOn: moveIn, notes: `${label} - ${unit.room}` },
+          model,
           tag
         );
         result.payments += 1;
-        if (type === 'deposit') {
+        if (type === 'advance' && !recorded.reused) {
+          // The advance is next cycle's rent. A credit lets that invoice close without collecting it again.
+          await pool.query(
+            `INSERT INTO tenant_credits (tenant_id, amount, source, payment_id, description, status)
+             SELECT $1::uuid, $2, 'excess_payment', $3::uuid, $4, 'available'
+             WHERE NOT EXISTS (SELECT 1 FROM tenant_credits WHERE payment_id = $3::uuid)`,
+            [tenantId, amount, recorded.id, `Advance rent at move-in [${tag}]`]
+          );
+        }
+        if (type === 'deposit' && !recorded.reused) {
           await pool.query(
             `INSERT INTO deposit_ledger (tenant_id, amount, transaction_type, payment_id, description, transaction_date)
              VALUES ($1::uuid,$2,'deposit',$3::uuid,$4,$5::date)`,
-            [tenantId, amount, paymentId, `${label} - ${name} [${tag}]`, moveIn]
+            [tenantId, amount, recorded.id, `${label} - ${name} [${tag}]`, dateInsideCycle(moveIn, model).date]
           );
+          result.depositLedger += 1;
+        } else if (type === 'deposit' && recorded.reused) {
           result.depositLedger += 1;
         }
       }
@@ -465,20 +675,24 @@ export async function importSheet3(model: Sheet3Model): Promise<ImportResult> {
     const info = classifyExpense(item.description);
     const target = info.building === 'apt2' ? context.buildings.apt2! : context.buildings.apt1!;
     const room = info.room ? context.rooms[info.building === 'apt2' ? 'apt2' : 'apt1'].get(info.room.toLowerCase()) : null;
+    const category = forced?.category ?? info.category;
+    const kept = item.date ? dateInsideCycle(item.date, model) : { date: fallbackDate, sheetNote: '' };
+    const recurring = isMonthlyByDefault(category) || buildingUtilityKind({ category, description: info.description }) != null;
     await pool.query(
       `INSERT INTO expenses (
          building_id, room_id, category, description, amount,
-         expense_date, vendor_name, expense_status, notes, payment_method
-       ) VALUES ($1::uuid,$2,$3,$4,$5,$6::date,$7,'paid',$8,'cash')`,
+         expense_date, vendor_name, expense_status, notes, payment_method, is_recurring
+       ) VALUES ($1::uuid,$2,$3,$4,$5,$6::date,$7,'paid',$8,'cash',$9)`,
       [
         target.id,
         room?.id ?? null,
-        forced?.category ?? info.category,
+        category,
         info.description,
         item.amount,
-        item.date ?? fallbackDate,
+        kept.date,
         forced?.vendor ?? info.vendor,
-        `Monthly expenses ${model.periodStart} to ${model.periodEnd} [${tag}]`,
+        `Monthly expenses ${model.periodStart} to ${model.periodEnd}${kept.sheetNote} [${tag}]`,
+        recurring,
       ]
     );
     result.expenses += 1;
@@ -519,26 +733,43 @@ export async function verifySheet3Import(model: Sheet3Model): Promise<VerifyChec
       check(`${buildingName(key)} exists`, false, 'building not found');
       continue;
     }
-    const leases = await pool.query<{ room_number: string; rate: string | null; unit_rate: string | null; status: string | null; tenant: string }>(
+    const leases = await pool.query<{
+      room_number: string;
+      rate: string | null;
+      unit_rate: string | null;
+      status: string | null;
+      tenant: string;
+      start_date: string;
+    }>(
       `SELECT r.room_number, a.monthly_rate::text AS rate, r.monthly_rate::text AS unit_rate, r.room_status AS status,
-              concat_ws(' ', t.first_name, t.last_name) AS tenant
+              concat_ws(' ', t.first_name, t.last_name) AS tenant, a.start_date::text AS start_date
        FROM tenant_room_assignments a
        JOIN rooms r ON r.id = a.room_id
        JOIN tenants t ON t.id = a.tenant_id
        WHERE r.building_id = $1::uuid AND a.assignment_status = 'active'`,
       [building.id]
     );
-    const leased = new Map<string, number>();
-    for (const row of leases.rows) leased.set(row.room_number.toLowerCase(), (leased.get(row.room_number.toLowerCase()) ?? 0) + 1);
+    const leased = new Map<string, { count: number; start: string }>();
+    for (const row of leases.rows) {
+      const keyName = row.room_number.toLowerCase();
+      const current = leased.get(keyName);
+      leased.set(keyName, { count: (current?.count ?? 0) + 1, start: row.start_date });
+    }
 
     const occupied = model.units.filter((u) => u.building === key && u.occupied);
-    const vacant = model.units.filter((u) => u.building === key && !u.occupied);
-    const missing = occupied.filter((u) => leased.get(u.room.toLowerCase()) !== 1).map((u) => u.room);
-    const extra = vacant.filter((u) => leased.has(u.room.toLowerCase())).map((u) => u.room);
+    const vacant = model.units.filter((u) => u.building === key && u.vacant);
+    const missing = occupied.filter((u) => leased.get(u.room.toLowerCase())?.count !== 1).map((u) => u.room);
+    // A vacant unit may keep a lease only when that lease starts after this cycle.
+    const extra = vacant
+      .filter((u) => {
+        const row = leased.get(u.room.toLowerCase());
+        return row != null && row.start <= model.periodEnd;
+      })
+      .map((u) => u.room);
     check(
       `${buildingName(key)}: one active lease per occupied unit (${occupied.length})`,
-      missing.length === 0 && leases.rows.length === occupied.length,
-      missing.length ? `missing or duplicate: ${missing.join(', ')}` : `${leases.rows.length} leases`
+      missing.length === 0,
+      missing.length ? `missing or duplicate: ${missing.join(', ')}` : `${occupied.length} occupied`
     );
     check(`${buildingName(key)}: no lease on a vacant unit`, extra.length === 0, extra.length ? extra.join(', ') : 'none');
     const wrongRate = leases.rows.filter((row) => Number(row.rate) !== Number(row.unit_rate)).map((row) => row.room_number);

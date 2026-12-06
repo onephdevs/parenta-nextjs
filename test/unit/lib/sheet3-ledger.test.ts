@@ -86,6 +86,16 @@ describe('Sheet3 as shipped', () => {
 });
 
 describe('validation catches a bad sheet', () => {
+  it('counts the store inside "26 UNITS & STORE" and still rejects a wrong count', () => {
+    const includingStore = csv.replace('OCCUPIED - 25 UNITS & STORE', 'OCCUPIED - 26 UNITS & STORE');
+    const { issues: storeIssues } = validateSheet3(parseSheet3(includingStore));
+    expect(storeIssues.some((i) => i.code === 'occupancy_apt1')).toBe(false);
+
+    const wrong = csv.replace('OCCUPIED - 25 UNITS & STORE', 'OCCUPIED - 27 UNITS & STORE');
+    const { issues: wrongIssues } = validateSheet3(parseSheet3(wrong));
+    expect(wrongIssues.some((i) => i.level === 'error' && i.code === 'occupancy_apt1')).toBe(true);
+  });
+
   it('flags a changed rent amount against the totals', () => {
     const tampered = csv.replace('Unit 1,15-Jul-26,"4,800",11-Jul-26', 'Unit 1,15-Jul-26,"4,900",11-Jul-26');
     const { issues } = validateSheet3(parseSheet3(tampered));

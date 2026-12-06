@@ -51,6 +51,8 @@ export interface ApartmentLedgerLine {
    * on the unit but is not part of Total collection, as on the office sheet ("used all deposit").
    */
   fromDeposit?: boolean;
+  /** Rent settled by an advance taken in the previous cycle. It is not collected again. */
+  fromAdvance?: boolean;
   /** Electric or water part-paid: what is still owed. `amountPaid` holds what was received. */
   balance?: number;
 }

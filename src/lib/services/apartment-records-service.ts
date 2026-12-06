@@ -326,6 +326,8 @@ function buildUnit(params: {
   note: ApartmentUnitBlock['note'];
   /** Deposit applied to rent in the cycle, when the tenant paid no cash for it. */
   depositApplied?: { amount: number; appliedOn: unknown } | null;
+  /** Advance from the previous cycle, applied to this cycle's rent invoice. */
+  advanceApplied?: { amount: number; appliedOn: unknown } | null;
   /** Deposit handed back to a tenant who moved out in the cycle. */
   refund?: number | null;
 }): ApartmentUnitBlock {
@@ -414,19 +416,25 @@ function buildUnit(params: {
   const electricPart = electricAmount != null && !electricPaid && electricPaidSum > 0.009;
   const waterPart = waterAmount != null && !waterPaid && waterPaidSum > 0.009;
 
-  // Rent covered from the deposit: no cash, so it stays out of collection, but it is not unpaid.
-  const depositRent =
-    !vacant && !isNewTenant && rentPaid <= 0 && advancePaid <= 0 && params.depositApplied
+  // Rent covered without cash in this cycle: a deposit applied now, or an advance taken last cycle.
+  // Either way it stays out of this cycle's collection.
+  const coveredRent =
+    !vacant && !isNewTenant && rentPaid <= 0 && advancePaid <= 0
       ? params.depositApplied
+        ? { ...params.depositApplied, source: 'deposit' as const }
+        : params.advanceApplied
+          ? { ...params.advanceApplied, source: 'advance' as const }
+          : null
       : null;
-  const depositRentAmount = depositRent ? depositRent.amount : 0;
+  const depositRentAmount = coveredRent?.source === 'deposit' ? coveredRent.amount : 0;
+  const advanceRentAmount = coveredRent?.source === 'advance' ? coveredRent.amount : 0;
+  const coveredAmount = depositRentAmount + advanceRentAmount;
 
   let payStatus: ApartmentPayStatus;
   if (vacant) payStatus = 'vacant';
   else if (isNewTenant) payStatus = 'newTenant';
-  else if (depositRentAmount > 0) {
-    payStatus =
-      monthlyRate > 0 && depositRentAmount + 0.01 < monthlyRate ? 'partial' : 'paid';
+  else if (coveredAmount > 0) {
+    payStatus = monthlyRate > 0 && coveredAmount + 0.01 < monthlyRate ? 'partial' : 'paid';
   } else if (monthlyRate <= 0 && rentPaid <= 0 && advancePaid <= 0) {
     // A unit with no rent (the office/admin space) owes nothing, so it is never "unpaid".
     payStatus = 'paid';
@@ -495,15 +503,16 @@ function buildUnit(params: {
     pushLine(lines, {
       kind: 'rent',
       label: dueLabel || (payStatus === 'unpaid' ? 'Unpaid' : 'Rent'),
-      amountPaid: rentPaid > 0 ? rentPaid : depositRentAmount > 0 ? depositRentAmount : null,
+      amountPaid: rentPaid > 0 ? rentPaid : coveredAmount > 0 ? coveredAmount : null,
       datePaid:
-        depositRentAmount > 0 && rentPaid <= 0
-          ? excelDay(depositRent?.appliedOn)
+        coveredAmount > 0 && rentPaid <= 0
+          ? excelDay(coveredRent?.appliedOn)
           : excelDay(rentRow?.payment_date),
       electric: null,
       water: null,
-      unpaid: rentPaid <= 0 && depositRentAmount <= 0 && monthlyRate > 0,
+      unpaid: rentPaid <= 0 && coveredAmount <= 0 && monthlyRate > 0,
       ...(depositRentAmount > 0 && rentPaid <= 0 ? { fromDeposit: true } : {}),
+      ...(advanceRentAmount > 0 && rentPaid <= 0 ? { fromAdvance: true } : {}),
     });
   }
 
@@ -581,7 +590,7 @@ export async function getApartmentRecords(params: {
   const startDate = range.startDate;
   const endDate = range.endDate;
   const buildingId = params.buildingId || null;
-  const recordsCacheKey = `dashboard:apartment-records:v8:${startDate}:${endDate}:${buildingId || 'all'}`;
+  const recordsCacheKey = `dashboard:apartment-records:v9:${startDate}:${endDate}:${buildingId || 'all'}`;
   const cachedRecords = cacheGet<ApartmentRecordsData>(recordsCacheKey);
   if (cachedRecords) return cachedRecords;
   const base = [startDate, endDate, buildingId] as unknown[];
@@ -596,6 +605,7 @@ export async function getApartmentRecords(params: {
     depositsRes,
     collectionBefore,
     depositAppliedRes,
+    advanceAppliedRes,
   ] = await Promise.all([
     getApartmentRecordsMeta(),
     pool.query(
@@ -834,6 +844,22 @@ export async function getApartmentRecords(params: {
       `,
       [startDate, endDate]
     ),
+    // An advance taken last cycle and applied to this cycle's rent invoice. The cash was already
+    // counted then, so this cycle shows the rent as paid and does not collect it again.
+    pool.query(
+      `
+      SELECT tc.tenant_id::text,
+             COALESCE(SUM(tc.amount), 0) AS applied,
+             MAX(p.payment_date) AS applied_on
+      FROM tenant_credits tc
+      JOIN invoices i ON i.id = tc.applied_to_invoice_id
+      LEFT JOIN payments p ON p.id = tc.payment_id
+      WHERE tc.status = 'applied'
+        AND TO_CHAR(COALESCE(i.billing_period_start, i.due_date, i.issue_date), 'YYYY-MM') = $1
+      GROUP BY tc.tenant_id
+      `,
+      [range.monthKey]
+    ),
   ]);
 
   const rooms = roomsRes.rows as RoomRow[];
@@ -878,6 +904,13 @@ export async function getApartmentRecords(params: {
     const bId = String(row.building_id);
     depositCollectedByBuilding.set(bId, num(row.collected));
     depositBalanceByBuilding.set(bId, num(row.balance));
+  }
+
+  const advanceAppliedByTenant = new Map<string, { amount: number; appliedOn: unknown }>();
+  for (const row of advanceAppliedRes.rows as Array<{ tenant_id: string; applied: unknown; applied_on: unknown }>) {
+    if (num(row.applied) > 0) {
+      advanceAppliedByTenant.set(String(row.tenant_id), { amount: num(row.applied), appliedOn: row.applied_on });
+    }
   }
 
   const depositAppliedByTenant = new Map<string, { amount: number; appliedOn: unknown }>();
@@ -1016,6 +1049,7 @@ export async function getApartmentRecords(params: {
       endDate,
       note: periodNotes.get(roomId) ?? null,
       depositApplied: room.tenant_id ? depositAppliedByTenant.get(String(room.tenant_id)) ?? null : null,
+      advanceApplied: room.tenant_id ? advanceAppliedByTenant.get(String(room.tenant_id)) ?? null : null,
       refund:
         refundExpenseByRoom.get(roomId) ||
         (room.tenant_id ? depositRefundByTenant.get(String(room.tenant_id)) : 0) ||
@@ -1760,13 +1794,17 @@ export async function openApartmentBillingPeriod(params: {
 
       // Rent already received for this cycle (recorded without an invoice, e.g. imported ledger)
       // must not come back as a second, unpaid invoice.
-      const receivedRes = await client.query<{ tenant_id: string; paid: unknown }>(
+      const receivedRes = await client.query<{ tenant_id: string; paid: unknown; advance: unknown }>(
         `
-        SELECT p.tenant_id, SUM(p.amount) AS paid
+        SELECT p.tenant_id,
+               COALESCE(SUM(p.amount) FILTER (WHERE LOWER(p.payment_type) = 'rent'), 0) AS paid,
+               COALESCE(SUM(p.amount) FILTER (
+                 WHERE LOWER(p.payment_type) = 'advance' OR p.notes ILIKE '%advance%'
+               ), 0) AS advance
         FROM payments p
         WHERE p.tenant_id = ANY($1::uuid[])
-          AND LOWER(COALESCE(p.payment_type, '')) = 'rent'
           AND LOWER(COALESCE(p.payment_status, '')) IN ('completed', 'paid', 'confirmed')
+          AND LOWER(COALESCE(p.payment_method, '')) NOT IN ('cheque', 'check')
           AND p.payment_date BETWEEN $2::date AND $3::date
         GROUP BY p.tenant_id
         `,
@@ -1774,6 +1812,9 @@ export async function openApartmentBillingPeriod(params: {
       );
       const rentReceived = new Map(
         receivedRes.rows.map((r) => [String(r.tenant_id), num(r.paid)])
+      );
+      const advanceReceived = new Map(
+        receivedRes.rows.map((r) => [String(r.tenant_id), num(r.advance)])
       );
 
       const invTenantIds: string[] = [];
@@ -1792,7 +1833,11 @@ export async function openApartmentBillingPeriod(params: {
           invoicesSkipped += 1;
           continue;
         }
-        if ((rentReceived.get(String(tenant.tenant_id)) ?? 0) >= rent - 0.01) {
+        const rentPaid = rentReceived.get(String(tenant.tenant_id)) ?? 0;
+        const advancePaid = advanceReceived.get(String(tenant.tenant_id)) ?? 0;
+        // Imported rent is already the record. A new tenant's advance is next cycle's rent,
+        // so this cycle must not grow an unpaid invoice the sheet does not have.
+        if (rentPaid >= rent - 0.01 || (advancePaid > 0 && rentPaid <= 0.01)) {
           invoicesSkipped += 1;
           continue;
         }
