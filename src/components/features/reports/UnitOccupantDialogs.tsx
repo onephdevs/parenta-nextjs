@@ -45,11 +45,13 @@ function isStandInName(name: string | null | undefined): boolean {
   return /^tenant\b/i.test(String(name || '').trim());
 }
 
-/** An optional money box: empty is 0; anything that is not 0 to 10,000,000 is invalid (null). */
-function parseMoney(text: string): number | null {
-  if (text.trim() === '') return 0;
-  const value = Number(text);
-  return Number.isFinite(value) && value >= 0 && value <= 10_000_000 ? value : null;
+/** A required move-in amount: blank or 0 is missing; anything else must be a peso amount up to 10,000,000. */
+function parseRequiredMoney(text: string): number | null {
+  const trimmed = text.trim();
+  if (trimmed === '') return null;
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value <= 0 || value > 10_000_000) return null;
+  return Math.round(value * 100) / 100;
 }
 
 async function postJson(url: string, body: Record<string, unknown>) {
@@ -77,12 +79,19 @@ export function SetOccupantDialog({
   unit,
   monthKey,
   onSaved,
+  depositDefaults,
 }: {
   isOpen: boolean;
   onClose: () => void;
   unit: OccupantUnit;
   monthKey: string;
   onSaved: () => void;
+  /** Period defaults from Config; fill blank move-in amounts for a vacant unit. */
+  depositDefaults?: {
+    securityDeposit?: number;
+    advanceDeposit?: number;
+    utilityDeposit?: number;
+  } | null;
 }) {
   const { showNotification } = useNotifications();
   const occupied = Boolean(unit.tenantId);
@@ -97,38 +106,49 @@ export function SetOccupantDialog({
   const [paidOn, setPaidOn] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [attempted, setAttempted] = useState(false);
 
   // Fill the form once, when the dialog opens. The unit object is rebuilt on every render of the
   // page behind (and again when the records refresh), so depending on it would wipe what the
   // office has already typed.
   const unitRef = useRef(unit);
   unitRef.current = unit;
+  const defaultsRef = useRef(depositDefaults);
+  defaultsRef.current = depositDefaults;
   useEffect(() => {
     if (!isOpen) return;
     const current = unitRef.current;
+    const defaults = defaultsRef.current;
     const hasTenant = Boolean(current.tenantId);
     setName(isStandInName(current.tenantName) ? '' : current.tenantName || '');
     setPhone(current.phone || '');
     setEmail(current.email || '');
     setMoveIn(hasTenant ? isoDay(current.leaseStart) : todayIso());
     setAgreedRent('');
-    setSecurityDeposit('');
-    setAdvanceRent('');
-    setUtilityDeposit('');
+    setSecurityDeposit(
+      !hasTenant && (defaults?.securityDeposit ?? 0) > 0 ? String(defaults?.securityDeposit) : ''
+    );
+    setAdvanceRent(
+      !hasTenant && (defaults?.advanceDeposit ?? 0) > 0 ? String(defaults?.advanceDeposit) : ''
+    );
+    setUtilityDeposit(
+      !hasTenant && (defaults?.utilityDeposit ?? 0) > 0 ? String(defaults?.utilityDeposit) : ''
+    );
     setPaidOn('');
     setError(null);
+    setAttempted(false);
   }, [isOpen, unit.roomId]);
 
   const rentValue = agreedRent.trim() === '' ? null : Number(agreedRent);
   const rentInvalid = rentValue != null && (!Number.isFinite(rentValue) || rentValue <= 0);
   const rentDiffers = rentValue != null && !rentInvalid && rentValue !== unit.monthlyRate;
-  const depositValue = parseMoney(securityDeposit);
-  const advanceValue = parseMoney(advanceRent);
-  const utilityValue = parseMoney(utilityDeposit);
-  const depositInvalid = depositValue == null;
-  const advanceInvalid = advanceValue == null;
-  const utilityInvalid = utilityValue == null;
-  const moneyInvalid = !occupied && (depositInvalid || advanceInvalid || utilityInvalid);
+  const depositValue = parseRequiredMoney(securityDeposit);
+  const advanceValue = parseRequiredMoney(advanceRent);
+  const utilityValue = parseRequiredMoney(utilityDeposit);
+  const depositInvalid = !occupied && depositValue == null;
+  const advanceInvalid = !occupied && advanceValue == null;
+  const utilityInvalid = !occupied && utilityValue == null;
+  const moneyInvalid = depositInvalid || advanceInvalid || utilityInvalid;
   const moveInTotal = occupied
     ? 0
     : (depositValue ?? 0) + (advanceValue ?? 0) + (utilityValue ?? 0);
@@ -136,7 +156,10 @@ export function SetOccupantDialog({
   const label = unitLabel(unit.unit);
 
   const save = async () => {
-    if (!canSave) return;
+    if (!canSave) {
+      setAttempted(true);
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -200,7 +223,7 @@ export function SetOccupantDialog({
       description={
         occupied
           ? 'Correct who is in this unit. The lease and rent stay as they are. Name can be left blank.'
-          : 'Moving someone in creates their lease automatically, at the unit’s rent. Name is optional.'
+          : 'Moving someone in creates their lease at the unit’s rent. Security deposit, advance, and utility deposit are required.'
       }
       size="md"
       footer={
@@ -290,73 +313,87 @@ export function SetOccupantDialog({
         ) : null}
         {!occupied ? (
           <fieldset className="space-y-4 rounded-md border border-gray-200 p-4">
-            <legend className="px-1 text-sm font-medium text-gray-700">
-              Money received at move-in (optional)
-            </legend>
+            <legend className="px-1 text-sm font-medium text-gray-700">Money received at move-in</legend>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <FormField
                 label="Security deposit"
                 htmlFor="occupant-deposit"
+                required
                 hint="Kept for the tenant and returned when they move out."
-                error={depositInvalid ? 'Enter 0 or more' : undefined}
+                error={
+                  depositInvalid && (attempted || securityDeposit.trim() !== '')
+                    ? 'Enter an amount greater than 0'
+                    : undefined
+                }
               >
                 <Input
                   id="occupant-deposit"
                   type="number"
-                  min={0}
+                  min={0.01}
                   step={0.01}
+                  required
                   value={securityDeposit}
                   onChange={(event) => setSecurityDeposit(event.target.value)}
-                  placeholder="0"
+                  aria-invalid={depositInvalid || undefined}
                 />
               </FormField>
               <FormField
-                label="Advance rent"
+                label="Advance deposit"
                 htmlFor="occupant-advance"
+                required
                 hint="Rent paid ahead of time."
-                error={advanceInvalid ? 'Enter 0 or more' : undefined}
+                error={
+                  advanceInvalid && (attempted || advanceRent.trim() !== '')
+                    ? 'Enter an amount greater than 0'
+                    : undefined
+                }
               >
                 <Input
                   id="occupant-advance"
                   type="number"
-                  min={0}
+                  min={0.01}
                   step={0.01}
+                  required
                   value={advanceRent}
                   onChange={(event) => setAdvanceRent(event.target.value)}
-                  placeholder="0"
+                  aria-invalid={advanceInvalid || undefined}
                 />
               </FormField>
               <FormField
                 label="Utility deposit"
                 htmlFor="occupant-utility-deposit"
+                required
                 hint="Held for water and electricity."
-                error={utilityInvalid ? 'Enter 0 or more' : undefined}
+                error={
+                  utilityInvalid && (attempted || utilityDeposit.trim() !== '')
+                    ? 'Enter an amount greater than 0'
+                    : undefined
+                }
               >
                 <Input
                   id="occupant-utility-deposit"
                   type="number"
-                  min={0}
+                  min={0.01}
                   step={0.01}
+                  required
                   value={utilityDeposit}
                   onChange={(event) => setUtilityDeposit(event.target.value)}
-                  placeholder="0"
+                  aria-invalid={utilityInvalid || undefined}
                 />
               </FormField>
             </div>
-            {moveInTotal > 0 ? (
-              <FormField
-                label="Paid on"
-                htmlFor="occupant-paid-on"
-                hint="The day the money was received. Leave as is to use the move-in date."
-              >
-                <Input
-                  id="occupant-paid-on"
-                  type="date"
-                  value={paidOn || moveIn}
-                  onChange={(event) => setPaidOn(event.target.value)}
-                />
-              </FormField>
-            ) : null}
+            <FormField
+              label="Paid on"
+              htmlFor="occupant-paid-on"
+              hint="The day the money was received. Leave as is to use the move-in date."
+            >
+              <Input
+                id="occupant-paid-on"
+                type="date"
+                value={paidOn || moveIn}
+                onChange={(event) => setPaidOn(event.target.value)}
+              />
+            </FormField>
           </fieldset>
         ) : null}
         {error ? (

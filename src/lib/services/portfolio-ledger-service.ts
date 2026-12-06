@@ -9,6 +9,7 @@ import { manilaMonthRange, rangeFromMonthKey } from '@/lib/billing-period-range'
 export { manilaMonthRange, rangeFromMonthKey };
 import { loadBillingCycleMode } from '@/lib/billing-cycle-settings';
 import { cacheGet, cacheSet } from '@/lib/cache/memory-cache';
+import { buildMoneyBreakdown } from '@/lib/dashboard-money-breakdown';
 import { scopePortfolioLedger } from '@/lib/portfolio-ledger-scope';
 import { EFFECTIVE_DUE_SQL } from '@/lib/billing/invoice-due';
 import { formatReportCategoryLabel } from '@/lib/constants/bills-expenses';
@@ -640,6 +641,11 @@ export async function getPortfolioLedger(params: {
     },
     waterfall,
     money,
+    moneyBreakdown: buildMoneyBreakdown({
+      sheets: records.sheets,
+      expenses: records.expenses,
+      properties,
+    }),
     grandTotal,
     properties,
     rentRoll,

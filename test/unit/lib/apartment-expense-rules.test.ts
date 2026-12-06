@@ -4,6 +4,7 @@ import {
   buildingUtilityKind,
   expenseGroupFor,
   isMonthlyByDefault,
+  unitUtilityRollupDescription,
 } from '@/lib/apartment-expense-rules';
 
 describe('apartment expense rules', () => {
@@ -22,7 +23,7 @@ describe('apartment expense rules', () => {
     expect(
       buildingUtilityKind({
         category: 'electricity',
-        description: 'Electricity — all units',
+        description: 'Electric - Balibago',
         source: 'unit_utility',
       })
     ).toBeNull();
@@ -57,5 +58,11 @@ describe('apartment expense rules', () => {
   it('ticks Monthly by default for the usual recurring categories', () => {
     expect(isMonthlyByDefault('staff_salary')).toBe(true);
     expect(isMonthlyByDefault('refund')).toBe(false);
+  });
+
+  it('names unit rollups after the apartment', () => {
+    expect(unitUtilityRollupDescription('electricity', 'Villasol')).toBe('Electric - Villasol');
+    expect(unitUtilityRollupDescription('water', 'Balibago')).toBe('Water - Balibago');
+    expect(unitUtilityRollupDescription('electricity', null)).toBe('Electric');
   });
 });

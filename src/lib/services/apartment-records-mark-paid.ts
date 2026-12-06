@@ -27,6 +27,7 @@ export type MarkPaidErrorCode =
   | 'no_bill'
   | 'pending_claim'
   | 'invalid_amount'
+  | 'invalid_date'
   | 'already_unpaid'
   | 'recorded_payment';
 
@@ -51,9 +52,9 @@ export interface MarkPaidResult {
   orNumber?: string;
   invoiceId?: string;
   alreadyPaid?: boolean;
-  /** Utility only: what is still owed after this payment. 0 when the bill is settled. */
+  /** What is still owed after this payment. 0 when the line is settled. */
   balance?: number;
-  /** Utility only: the full bill, since `amount` is just what this payment covered. */
+  /** The full charge when `amount` is only what this payment covered. */
   billAmount?: number;
   /** Utility only, on mark unpaid: payments voided, so the page can take them off Total collection. */
   voided?: number;
@@ -107,6 +108,10 @@ export async function markApartmentRentPaid(params: {
   endDate: string;
   /** Day the rent was received. Defaults to today inside the cycle. */
   paidDate?: string | null;
+  /** Optional part payment. Omit or match the open balance to settle in full. */
+  amount?: number | null;
+  /** Optional note stored on the payment (used for part payments). */
+  notes?: string | null;
   actorUserId?: string | null;
 }): Promise<MarkPaidResult> {
   const { roomId, startDate, endDate } = params;
@@ -197,16 +202,38 @@ export async function markApartmentRentPaid(params: {
       [tenantId, startDate, endDate]
     );
     const invoice = invoiceRes.rows[0];
-    const amount = round2(Number(invoice?.balance));
+    const balance = round2(Number(invoice?.balance));
     if (!invoice) {
       throw new MarkPaidError(
         'There is no open rent invoice for this period. Open the period first, or record it from Payments.',
         'no_invoice'
       );
     }
-    if (!Number.isFinite(amount) || amount <= 0) {
+    if (!Number.isFinite(balance) || balance <= 0) {
       throw new MarkPaidError('The rent invoice has nothing left to pay.', 'invalid_amount');
     }
+
+    const requested =
+      params.amount == null || params.amount === 0 ? null : round2(Number(params.amount));
+    if (requested != null && (!Number.isFinite(requested) || requested <= 0)) {
+      throw new MarkPaidError('Enter an amount greater than zero.', 'invalid_amount');
+    }
+    if (requested != null && requested > balance + 0.009) {
+      throw new MarkPaidError(
+        `Part payment must be less than the ₱${balance.toLocaleString()} still owed.`,
+        'invalid_amount'
+      );
+    }
+    const amount = requested != null && requested + 0.009 < balance ? requested : balance;
+    const balanceAfter = round2(Math.max(0, balance - amount));
+    const noteText = String(params.notes || '').trim();
+    const paymentNotes = [
+      'Marked paid from Apartment records',
+      balanceAfter > 0.009 ? '(part payment)' : null,
+      noteText || null,
+    ]
+      .filter(Boolean)
+      .join(' — ');
 
     const paidAt = new Date(`${paidDate}T00:00:00Z`);
 
@@ -220,7 +247,7 @@ export async function markApartmentRentPaid(params: {
         paymentStatus: 'completed',
         paymentDate: paidAt,
         dueDate: paidAt,
-        notes: 'Marked paid from Apartment records',
+        notes: paymentNotes,
       },
       client
     );
@@ -247,6 +274,8 @@ export async function markApartmentRentPaid(params: {
       paymentId: String(paymentRow.id),
       orNumber: paymentRow.orNumber,
       invoiceId: String(invoice.id),
+      balance: balanceAfter,
+      billAmount: balance,
     };
   } catch (error) {
     await client.query('ROLLBACK');
@@ -273,10 +302,19 @@ export async function markApartmentRentPaid(params: {
     endDate,
     roomId,
     buildingId: room?.buildingId,
-    summary: `Rent ₱${result.amount.toLocaleString()} marked paid${result.orNumber ? `, OR ${result.orNumber}` : ''}`,
+    summary:
+      (result.balance ?? 0) > 0.009
+        ? `Rent part payment ₱${result.amount.toLocaleString()} recorded${result.orNumber ? `, OR ${result.orNumber}` : ''}`
+        : `Rent ₱${result.amount.toLocaleString()} marked paid${result.orNumber ? `, OR ${result.orNumber}` : ''}`,
     afterData: paymentRow as unknown as Record<string, unknown>,
     notify: true,
-    extra: { tenantId, kind: 'rent', unitLabel: room?.label, via: 'mark-paid' },
+    extra: {
+      tenantId,
+      kind: 'rent',
+      unitLabel: room?.label,
+      via: 'mark-paid',
+      balance: result.balance ?? 0,
+    },
   });
 
   return result;

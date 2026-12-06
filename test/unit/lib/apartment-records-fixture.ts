@@ -81,7 +81,7 @@ const cleaning: ApartmentExpenseItem = {
 const electricity: ApartmentExpenseItem = {
   id: 'e2',
   date: '2026-12-15',
-  description: 'Electricity — all units',
+  description: 'Electric - Balibago',
   amount: 4234,
   category: 'electricity',
   categoryLabel: 'Utilities — electricity',

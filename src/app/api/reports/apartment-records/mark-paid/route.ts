@@ -15,8 +15,8 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 /**
  * POST /api/reports/apartment-records/mark-paid
  * Body: { roomId, kind: 'rent' | 'electric' | 'water', startDate, endDate, amount?, paidDate? }
- * `amount` records a part payment on an electric or water bill. Rent is always settled in full.
- * `paidDate` is the day the office says it was received. It must fall inside the billing period.
+ * `amount` records a part payment (rent, electric, or water). Omit it to settle the open balance.
+ * `notes` is stored on the payment for part payments. `paidDate` must fall inside the billing period.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -30,6 +30,7 @@ export async function POST(request: NextRequest) {
     const endDate = typeof body.endDate === 'string' ? body.endDate : '';
     const partAmount =
       body.amount == null || body.amount === '' ? null : Number(body.amount);
+    const notes = typeof body.notes === 'string' ? body.notes.trim() : '';
     const paidDate =
       body.paidDate == null || body.paidDate === ''
         ? null
@@ -66,12 +67,6 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
-    if (partAmount != null && kind === 'rent') {
-      return NextResponse.json(
-        { success: false, error: 'Rent is settled in full. Use Payment for a partial amount.' },
-        { status: 400 }
-      );
-    }
 
     const result =
       kind === 'rent'
@@ -80,6 +75,8 @@ export async function POST(request: NextRequest) {
             startDate,
             endDate,
             paidDate,
+            amount: partAmount,
+            notes: notes || null,
             actorUserId: session?.user?.id || null,
           })
         : await markApartmentUtilityPaid({

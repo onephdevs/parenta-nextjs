@@ -5,6 +5,7 @@ import type {
   WaterfallStep,
 } from '@/lib/portfolio-ledger-types';
 import { buildDashboardMoney } from '@/lib/dashboard-net-income';
+import { filterMoneyBreakdown } from '@/lib/dashboard-money-breakdown';
 
 function num(value: number): number {
   return Math.round((Number(value) || 0) * 100) / 100;
@@ -126,6 +127,9 @@ export function scopePortfolioLedger(
     },
     waterfall,
     money,
+    moneyBreakdown: data.moneyBreakdown
+      ? filterMoneyBreakdown(data.moneyBreakdown, buildingId)
+      : undefined,
     grandTotal: money.grandTotal,
     alerts: [],
   };

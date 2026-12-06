@@ -15,7 +15,11 @@ import {
   invalidateDashboardCache,
 } from '@/lib/cache/memory-cache';
 import { formatReportCategoryLabel } from '@/lib/constants/bills-expenses';
-import { buildingHasUtilityBill, expenseGroupFor } from '@/lib/apartment-expense-rules';
+import {
+  buildingHasUtilityBill,
+  expenseGroupFor,
+  unitUtilityRollupDescription,
+} from '@/lib/apartment-expense-rules';
 import { runInBackground } from '@/lib/server/background';
 import {
   expenseLiveSql,
@@ -1026,8 +1030,7 @@ export async function getApartmentRecords(params: {
   const buildings = meta.buildings;
   const buildingNameById = new Map(buildings.map((b) => [b.id, b.name]));
 
-  // Electric and water entered per unit, added up for all units in each building. These are the
-  // same amounts shown on each unit line, so the right-side Expenses show Electricity and Water.
+  // Electric and water entered per unit, added up per building. Same amounts as each unit line.
   const unitUtilityItems: ApartmentExpenseItem[] = [];
   for (const [bldgId, units] of unitsByBuilding) {
     const electricSum = num(
@@ -1049,7 +1052,7 @@ export async function getApartmentRecords(params: {
       unitUtilityItems.push({
         id: `unit-util-${bldgId}-${category}`,
         date: endDate,
-        description: category === 'electricity' ? 'Electricity — all units' : 'Water — all units',
+        description: unitUtilityRollupDescription(category, shortName),
         amount,
         category,
         categoryLabel: category === 'electricity' ? 'Utilities — electricity' : 'Utilities — water',

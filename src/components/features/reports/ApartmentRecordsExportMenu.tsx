@@ -1,8 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
-import Link from 'next/link';
-import { ChevronDown, ClipboardList, Download } from 'lucide-react';
+import { ChevronDown, Download } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import type { ApartmentRecordsExportFormat } from '@/lib/apartment-records-export';
 
@@ -14,12 +13,6 @@ export function apartmentRecordsExportUrl(
   const params = new URLSearchParams({ month: monthKey, format });
   if (buildingId) params.set('buildingId', buildingId);
   return `/api/reports/apartment-records/export?${params.toString()}`;
-}
-
-export function apartmentStatusReportUrl(monthKey: string, buildingId: string | null): string {
-  const params = new URLSearchParams({ month: monthKey });
-  if (buildingId) params.set('buildingId', buildingId);
-  return `/admin/reports/apartment-records/status?${params.toString()}`;
 }
 
 interface ExportOption {
@@ -39,7 +32,7 @@ const STATUS_OPTIONS: ExportOption[] = [
 ];
 
 /**
- * "Export" menu and "Status report" link for the Apartment records header.
+ * Export menu for the Apartment records header.
  * Downloads come from /api/reports/apartment-records/export for the period and apartment on screen.
  */
 export function ApartmentRecordsExportMenu({
@@ -91,12 +84,6 @@ export function ApartmentRecordsExportMenu({
     ));
 
   return (
-    <>
-      <Link href={apartmentStatusReportUrl(monthKey, buildingId)}>
-        <Button variant="outline" size="sm" leftIcon={<ClipboardList className="h-4 w-4" />}>
-          Status report
-        </Button>
-      </Link>
       <div ref={wrapRef} className="relative">
         <Button
           type="button"
@@ -127,6 +114,5 @@ export function ApartmentRecordsExportMenu({
           </div>
         ) : null}
       </div>
-    </>
   );
 }

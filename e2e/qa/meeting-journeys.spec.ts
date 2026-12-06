@@ -250,7 +250,7 @@ test.describe('Meeting journeys (Dec 1 demo)', () => {
         );
         await page.getByRole('button', { name: 'Save 1 unit' }).click();
         expect((await posted).ok()).toBe(true);
-        await expect(page.getByText('Electricity — all units').first()).toBeVisible();
+        await expect(page.getByText(/^Electric - /).first()).toBeVisible();
       });
 
       let netBeforeExpense = 0;

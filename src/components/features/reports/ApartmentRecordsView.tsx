@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -24,6 +24,7 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { Button } from '@/components/ui/Button';
 import { ApartmentHistoryAllLink, ApartmentHistoryList } from './ApartmentHistory';
 import { ApartmentRecordsExportMenu } from './ApartmentRecordsExportMenu';
+import { UtilityConfigButton } from './UtilityRatesButton';
 import { MoveOutDialog, SetOccupantDialog } from './UnitOccupantDialogs';
 import {
   Checkbox,
@@ -40,6 +41,12 @@ import {
   type WorkItemTone,
 } from '@/components/ui';
 import { formatCurrency } from '@/lib/utils/formatCurrency';
+import {
+  displayUtilityAmount,
+  parseUtilityRateBook,
+  resolvePeriodRateMap,
+  type UtilityKindRates,
+} from '@/lib/apartment-utility-rates';
 import { useNotifications } from '@/hooks/useNotifications';
 import { useAppDialog } from '@/hooks/useAppDialog';
 import { clearCachedJson } from '@/lib/client/cached-json';
@@ -60,6 +67,7 @@ import {
 import { isCashAllowanceCategory } from '@/lib/services/period-money-rules';
 import {
   buildingHasUtilityBill,
+  unitUtilityRollupDescription,
   expenseGroupFor,
   isMonthlyByDefault,
 } from '@/lib/apartment-expense-rules';
@@ -237,10 +245,16 @@ function isPastDue(dueLabel: string | null): boolean {
   return iso < manilaTodayIso();
 }
 
-type FeeLook = 'paid' | 'unpaid' | 'overdue' | 'empty';
+type FeeLook = 'paid' | 'unpaid' | 'overdue' | 'partial' | 'empty';
 
-function feeLook(paid: boolean, hasAmount: boolean, dueLabel: string | null): FeeLook {
+function feeLook(
+  paid: boolean,
+  hasAmount: boolean,
+  dueLabel: string | null,
+  partial = false
+): FeeLook {
   if (!hasAmount) return 'empty';
+  if (partial) return 'partial';
   if (paid) return 'paid';
   return isPastDue(dueLabel) ? 'overdue' : 'unpaid';
 }
@@ -248,13 +262,15 @@ function feeLook(paid: boolean, hasAmount: boolean, dueLabel: string | null): Fe
 function feeColor(look: FeeLook): string {
   if (look === 'paid') return 'text-emerald-600';
   if (look === 'overdue') return 'text-rose-600';
+  if (look === 'partial') return 'text-amber-600';
   if (look === 'empty') return 'text-gray-400';
   return 'text-gray-900';
 }
 
-function draftFromUnit(unit: ApartmentUnitBlock): UtilityDraft {
-  const electric = unitUtilityAmount(unit, 'electric');
-  const water = unitUtilityAmount(unit, 'water');
+function draftFromUnit(unit: ApartmentUnitBlock, rate?: UtilityKindRates | null): UtilityDraft {
+  const vacant = unit.payStatus === 'vacant';
+  const electric = displayUtilityAmount(unitUtilityAmount(unit, 'electric'), rate?.electric ?? null, vacant);
+  const water = displayUtilityAmount(unitUtilityAmount(unit, 'water'), rate?.water ?? null, vacant);
   return {
     electric: electric != null ? String(electric) : '',
     water: water != null ? String(water) : '',
@@ -320,7 +336,7 @@ function rebuildRecordsState(params: {
       unitUtilityItems.push({
         id: `unit-util-${sheet.buildingId}-electricity`,
         date: base.endDate,
-        description: 'Electricity — all units',
+        description: unitUtilityRollupDescription('electricity', sheet.shortName),
         amount: electricTotal,
         category: 'electricity',
         categoryLabel: 'Utilities — electricity',
@@ -335,7 +351,7 @@ function rebuildRecordsState(params: {
       unitUtilityItems.push({
         id: `unit-util-${sheet.buildingId}-water`,
         date: base.endDate,
-        description: 'Water — all units',
+        description: unitUtilityRollupDescription('water', sheet.shortName),
         amount: waterTotal,
         category: 'water',
         categoryLabel: 'Utilities — water',
@@ -540,7 +556,91 @@ function applyUtilityPartToRecords(
   return shiftCollectionForRoom(patched, roomId, received);
 }
 
+/** Show a part-paid rent line and mark the unit partial. */
+function applyRentPartToRecords(
+  prev: ApartmentRecordsData,
+  roomId: string,
+  received: number,
+  paidDate: string
+): ApartmentRecordsData {
+  const paidLabel = formatClientExcelDay(paidDate);
+  const nextSheets = prev.sheets.map((sheet) => {
+    if (!sheet.units.some((unit) => unit.roomId === roomId)) return sheet;
+    const units = sheet.units.map((unit) => {
+      if (unit.roomId !== roomId) return unit;
+      return {
+        ...unit,
+        payStatus: 'partial' as const,
+        lines: unit.lines.map((line) =>
+          line.kind === 'rent'
+            ? {
+                ...line,
+                amountPaid: round2((line.amountPaid ?? 0) + received),
+                datePaid: paidLabel,
+                unpaid: true,
+              }
+            : line
+        ),
+      };
+    });
+    return {
+      ...sheet,
+      units,
+      collection: round2(sheet.collection + received),
+      paidUnits: units.filter((u) => u.payStatus === 'paid' || u.payStatus === 'partial').length,
+      unpaidUnits: units.filter((u) => u.payStatus === 'unpaid').length,
+    };
+  });
+  const collection = round2(prev.summary.collection + received);
+  return {
+    ...prev,
+    sheets: nextSheets,
+    summary: {
+      ...prev.summary,
+      collection,
+      paidUnits: nextSheets.reduce((s, sh) => s + sh.paidUnits, 0),
+      unpaidUnits: nextSheets.reduce((s, sh) => s + sh.unpaidUnits, 0),
+      netIncome: round2(collection - prev.summary.expenses),
+      grandTotal: round2(
+        collection - prev.summary.expenses - prev.summary.cashAllowance + prev.summary.cheque
+      ),
+    },
+  };
+}
+
 type MarkPaidKind = 'rent' | 'electric' | 'water';
+
+function amountAlreadyPaidForMarkPaid(unit: ApartmentUnitBlock, kind: MarkPaidKind): number {
+  if (kind === 'rent') {
+    return round2(unit.lines.find((line) => line.kind === 'rent')?.amountPaid ?? 0);
+  }
+  const line = unit.lines.find((row) => row.kind === kind);
+  return round2(line?.amountPaid ?? 0);
+}
+
+function chargeTotalForMarkPaid(unit: ApartmentUnitBlock, kind: MarkPaidKind): number {
+  if (kind === 'rent') return round2(cycleRentCharge(unit));
+  const line = unit.lines.find((row) => row.kind === kind);
+  const billed = kind === 'electric' ? line?.electric : line?.water;
+  if (billed != null) return round2(billed);
+  return round2((line?.amountPaid ?? 0) + (line?.balance ?? 0));
+}
+
+function amountOwedForMarkPaid(unit: ApartmentUnitBlock, kind: MarkPaidKind): number {
+  if (kind === 'rent') {
+    const paid = amountAlreadyPaidForMarkPaid(unit, kind);
+    return round2(Math.max(0, cycleRentCharge(unit) - paid));
+  }
+  const line = unit.lines.find((row) => row.kind === kind);
+  if (!line) return 0;
+  if (line.balance != null) return round2(Math.max(0, line.balance));
+  const billed = kind === 'electric' ? line.electric : line.water;
+  return round2(Math.max(0, (billed ?? 0) - (line.amountPaid ?? 0)));
+}
+
+function markPaidKindLabel(kind: MarkPaidKind): string {
+  return kind === 'rent' ? 'Rent' : kind === 'electric' ? 'Electric' : 'Water';
+}
 
 /** Today when it sits in the cycle; otherwise the nearest edge the calendar can offer. */
 function defaultPaidOn(startDate: string, endDate: string): string {
@@ -742,14 +842,51 @@ export default function ApartmentRecordsView({
   const [paidPrompt, setPaidPrompt] = useState<{
     unit: ApartmentUnitBlock;
     kind: MarkPaidKind;
-    partAmount?: number;
+    balance: number;
+    alreadyPaid: number;
+    charge: number;
+    continuing: boolean;
+    buildingName: string;
   } | null>(null);
   const [paidOn, setPaidOn] = useState('');
+  const [paidPartial, setPaidPartial] = useState(false);
+  const [paidAmount, setPaidAmount] = useState('');
+  const [paidNote, setPaidNote] = useState('');
   const [occupantDialog, setOccupantDialog] = useState<'set' | 'moveout' | null>(null);
+  const [periodRates, setPeriodRates] = useState<Record<string, UtilityKindRates>>(() =>
+    resolvePeriodRateMap(serverData.buildings, { periods: {}, shared: {} }, serverData.monthKey)
+  );
 
   useEffect(() => {
     setRecords(serverData);
   }, [serverData]);
+
+  const rateBuildingKey = records.buildings.map((building) => `${building.id}:${building.shortName}`).join('|');
+  useEffect(() => {
+    const monthKey = records.monthKey;
+    const buildings = records.buildings;
+    let cancelled = false;
+    setPeriodRates(resolvePeriodRateMap(buildings, { periods: {}, shared: {} }, monthKey));
+    void (async () => {
+      try {
+        const response = await fetch(
+          `/api/reports/apartment-records/utility-rates?month=${encodeURIComponent(monthKey)}`
+        );
+        const json = await response.json().catch(() => ({}));
+        if (cancelled || !response.ok || json.success === false) return;
+        const book = parseUtilityRateBook({
+          periods: { [monthKey]: json.period ?? {} },
+          shared: json.shared ?? {},
+        });
+        setPeriodRates(resolvePeriodRateMap(buildings, book, monthKey));
+      } catch {
+        // The named defaults stay on screen, so this period does not fall back to 0.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [records.monthKey, rateBuildingKey, records.buildings]);
 
   // Instant 0ms client-side filter for apartment tabs when all buildings are loaded.
   const data = useMemo<ApartmentRecordsData>(() => {
@@ -831,9 +968,19 @@ export default function ApartmentRecordsView({
     });
   };
 
-  const openPaidPrompt = (unit: ApartmentUnitBlock, kind: MarkPaidKind, partAmount?: number) => {
+  const openPaidPrompt = (unit: ApartmentUnitBlock, kind: MarkPaidKind) => {
+    const balance = amountOwedForMarkPaid(unit, kind);
+    const alreadyPaid = amountAlreadyPaidForMarkPaid(unit, kind);
+    const charge = chargeTotalForMarkPaid(unit, kind);
+    const continuing = alreadyPaid > 0.009 && balance > 0.009;
+    const buildingName =
+      data.sheets.find((sheet) => sheet.units.some((row) => row.roomId === unit.roomId))?.shortName ||
+      '';
     setPaidOn(defaultPaidOn(data.startDate, data.endDate));
-    setPaidPrompt({ unit, kind, partAmount });
+    setPaidPartial(false);
+    setPaidAmount('');
+    setPaidNote('');
+    setPaidPrompt({ unit, kind, balance, alreadyPaid, charge, continuing, buildingName });
   };
 
   // Settles the open balance (rent) or the existing bill (electric, water) on the date the office picked.
@@ -842,7 +989,8 @@ export default function ApartmentRecordsView({
     unit: ApartmentUnitBlock,
     kind: MarkPaidKind,
     partAmount: number | undefined,
-    paidDate: string
+    paidDate: string,
+    notes?: string
   ): Promise<boolean> => {
     if (markingKey) return false;
     const label = kind === 'rent' ? 'Rent' : kind === 'electric' ? 'Electric' : 'Water';
@@ -859,6 +1007,7 @@ export default function ApartmentRecordsView({
           endDate: data.endDate,
           paidDate,
           ...(partAmount != null ? { amount: partAmount } : {}),
+          ...(notes ? { notes } : {}),
         }),
       });
       const json = await response.json();
@@ -872,14 +1021,26 @@ export default function ApartmentRecordsView({
         paymentId?: string;
         balance?: number;
       };
-      const stillOwed = kind !== 'rent' && (paid.balance ?? 0) > 0.009;
+      const stillOwed = (paid.balance ?? 0) > 0.009;
       setRecords((prev) => {
-        if (stillOwed) {
-          return applyUtilityPartToRecords(prev, unit.roomId, kind, paid.amount, paid.balance ?? 0, paid.paidDate);
+        if (stillOwed && kind === 'rent') {
+          return applyRentPartToRecords(prev, unit.roomId, paid.amount, paid.paidDate);
+        }
+        if (stillOwed && (kind === 'electric' || kind === 'water')) {
+          return applyUtilityPartToRecords(
+            prev,
+            unit.roomId,
+            kind,
+            paid.amount,
+            paid.balance ?? 0,
+            paid.paidDate
+          );
         }
         const settled = applyMarkPaidToRecords(prev, unit.roomId, kind, paid.amount, paid.paidDate);
         // Rent already moved Total collection. A utility bill only does when a real payment was made.
-        return kind !== 'rent' && paid.paymentId ? shiftCollectionForRoom(settled, unit.roomId, paid.amount) : settled;
+        return kind !== 'rent' && paid.paymentId
+          ? shiftCollectionForRoom(settled, unit.roomId, paid.amount)
+          : settled;
       });
       clearCachedJson();
       showNotification({
@@ -906,13 +1067,95 @@ export default function ApartmentRecordsView({
   };
 
   const confirmPaidOn = async () => {
-    if (!paidPrompt || !paidOn) return;
-    const ok = await markLinePaid(paidPrompt.unit, paidPrompt.kind, paidPrompt.partAmount, paidOn);
-    if (ok) setPaidPrompt(null);
+    if (!paidPrompt || !paidOn || !canConfirmPaid || markingKey) return;
+    const balance = paidPrompt.balance;
+    const label = markPaidKindLabel(paidPrompt.kind);
+    let partAmount: number | undefined;
+    let notes: string | undefined;
+    if (paidPartial) {
+      const amount = Number(paidAmount);
+      if (!Number.isFinite(amount) || amount <= 0 || amount >= balance - 0.009) {
+        showNotification({
+          type: 'error',
+          title: 'Enter a part payment',
+          message: `Amount must be greater than 0 and less than ${formatCurrency(balance)}.`,
+        });
+        return;
+      }
+      const note = paidNote.trim();
+      if (!note) {
+        showNotification({
+          type: 'error',
+          title: 'Add a note',
+          message: 'A note is required when recording a part payment.',
+        });
+        return;
+      }
+      partAmount = round2(amount);
+      notes = note;
+    }
+
+    const thisPayment = partAmount ?? balance;
+    const remainingAfter = partAmount != null ? round2(balance - partAmount) : 0;
+    const where = `${paidPrompt.unit.unit}${
+      paidPrompt.buildingName ? ` · ${paidPrompt.buildingName}` : ''
+    }`;
+    const confirmed = await confirm({
+      title: paidPartial ? `Record ${label.toLowerCase()} part payment?` : `Mark ${label.toLowerCase()} paid?`,
+      message: paidPartial
+        ? `${formatCurrency(thisPayment)} for ${where} on ${paidOnLabel(paidOn)}. ${formatCurrency(
+            remainingAfter
+          )} will still be owed.${notes ? ` Note: ${notes}` : ''}`
+        : `${formatCurrency(thisPayment)} for ${where} on ${paidOnLabel(paidOn)}. This settles the open ${label.toLowerCase()} balance.`,
+      confirmText: paidPartial ? 'Record part payment' : 'Mark paid',
+      cancelText: 'Back',
+      variant: paidPartial ? 'warning' : 'info',
+    });
+    if (!confirmed) return;
+
+    const ok = await markLinePaid(paidPrompt.unit, paidPrompt.kind, partAmount, paidOn, notes);
+    if (!ok) return;
+    if (notes) {
+      try {
+        const response = await fetch('/api/reports/apartment-records/note', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            roomId: paidPrompt.unit.roomId,
+            startDate: data.startDate,
+            endDate: data.endDate,
+            body: notes,
+          }),
+        });
+        const json = await response.json().catch(() => ({}));
+        if (response.ok && json.success !== false) {
+          saveUnitNote(
+            paidPrompt.unit.roomId,
+            typeof json.data?.note === 'string' ? json.data.note : notes
+          );
+        }
+      } catch {
+        // Payment already saved; the office can still edit the unit note from the row.
+      }
+    }
+    setPaidPrompt(null);
+    setPaidPartial(false);
+    setPaidAmount('');
+    setPaidNote('');
   };
 
   const latestPaidOn = data.endDate < manilaTodayIso() ? data.endDate : manilaTodayIso();
   const paidOnInRange = paidOn >= data.startDate && paidOn <= latestPaidOn;
+  const paidPartialAmount = Number(paidAmount);
+  const paidPartialValid =
+    !paidPartial ||
+    (Number.isFinite(paidPartialAmount) &&
+      paidPartialAmount > 0 &&
+      paidPrompt != null &&
+      paidPartialAmount < paidPrompt.balance - 0.009 &&
+      paidNote.trim() !== '');
+  const canConfirmPaid = paidOnInRange && paidPartialValid;
 
   const markLineUnpaid = async (unit: ApartmentUnitBlock, kind: MarkPaidKind) => {
     if (markingKey) return;
@@ -975,64 +1218,28 @@ export default function ApartmentRecordsView({
     );
   }, [data.sheets]);
 
-  // All apartments: one jump bar, collapsible sections, and the section in view is highlighted
   const multiApartment = orderedSheets.length > 1;
   const [collapsedSheetIds, setCollapsedSheetIds] = useState<string[]>([]);
-  const [activeSheetId, setActiveSheetId] = useState<string | null>(null);
+  const recordsCardRef = useRef<HTMLDivElement>(null);
+  const recordsBarRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!multiApartment) {
-      setActiveSheetId(null);
-      return;
-    }
-    const root = document.querySelector<HTMLElement>('[data-app-main]');
-    const targets = orderedSheets
-      .map((sheet) => document.getElementById(sheetAnchorId(sheet.buildingId)))
-      .filter((node): node is HTMLElement => node !== null);
-    if (targets.length === 0 || typeof IntersectionObserver === 'undefined') return;
-    setActiveSheetId((current) => current ?? orderedSheets[0]?.buildingId ?? null);
-    const visible = new Map<string, number>();
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          const id = entry.target.getAttribute('data-sheet-id');
-          if (!id) continue;
-          if (entry.isIntersecting) visible.set(id, entry.boundingClientRect.top);
-          else visible.delete(id);
-        }
-        // The apartment whose top edge is closest to the top of the screen wins.
-        let best: string | null = null;
-        let bestTop = Number.POSITIVE_INFINITY;
-        for (const [id, top] of visible) {
-          const distance = Math.abs(top - 120);
-          if (distance < bestTop) {
-            best = id;
-            bestTop = distance;
-          }
-        }
-        if (best) setActiveSheetId(best);
-      },
-      { root, rootMargin: '-100px 0px -45% 0px', threshold: [0, 0.01] }
-    );
-    targets.forEach((node) => observer.observe(node));
+    const bar = recordsBarRef.current;
+    const card = recordsCardRef.current;
+    if (!bar || !card) return;
+    const apply = () => {
+      card.style.setProperty('--apartment-bar', `${bar.offsetHeight}px`);
+    };
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(bar);
     return () => observer.disconnect();
-  }, [multiApartment, orderedSheets]);
+  }, []);
 
   const toggleSheetCollapsed = (buildingId: string) => {
     setCollapsedSheetIds((prev) =>
       prev.includes(buildingId) ? prev.filter((id) => id !== buildingId) : [...prev, buildingId]
     );
-  };
-
-  const jumpToSheet = (buildingId: string) => {
-    setCollapsedSheetIds((prev) => prev.filter((id) => id !== buildingId));
-    setActiveSheetId(buildingId);
-    requestAnimationFrame(() => {
-      const node = document.getElementById(sheetAnchorId(buildingId));
-      if (!node) return;
-      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      node.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
-    });
   };
 
   useEffect(() => {
@@ -1058,7 +1265,13 @@ export default function ApartmentRecordsView({
     if (!openRoomId) return null;
     for (const sheet of orderedSheets) {
       const unit = sheet.units.find((row) => row.roomId === openRoomId);
-      if (unit) return { unit, buildingName: sheet.shortName || sheet.name };
+      if (unit) {
+        return {
+          unit,
+          buildingName: sheet.shortName || sheet.name,
+          buildingId: sheet.buildingId,
+        };
+      }
     }
     return null;
   }, [openRoomId, orderedSheets]);
@@ -1066,6 +1279,15 @@ export default function ApartmentRecordsView({
     () => new Map(visibleUnits.map((unit) => [unit.roomId, unit])),
     [visibleUnits]
   );
+  const rateByRoom = useMemo(() => {
+    const map = new Map<string, UtilityKindRates>();
+    for (const sheet of records.sheets) {
+      const rate = periodRates[sheet.buildingId];
+      if (!rate) continue;
+      for (const unit of sheet.units) map.set(unit.roomId, rate);
+    }
+    return map;
+  }, [records.sheets, periodRates]);
 
   // Selected units whose typed readings differ from what is saved
   const dirtyIds = useMemo(
@@ -1074,10 +1296,10 @@ export default function ApartmentRecordsView({
         const unit = unitsById.get(roomId);
         const draft = drafts[roomId];
         if (!unit || !draft) return false;
-        const saved = draftFromUnit(unit);
+        const saved = draftFromUnit(unit, rateByRoom.get(roomId));
         return draft.electric !== saved.electric || draft.water !== saved.water;
       }),
-    [selectedIds, drafts, unitsById]
+    [selectedIds, drafts, unitsById, rateByRoom]
   );
 
   // Status line: how many units are in each state, and rent still owed
@@ -1110,7 +1332,8 @@ export default function ApartmentRecordsView({
       const next: Record<string, UtilityDraft> = {};
       for (const roomId of unique) {
         const unit = unitsById.get(roomId);
-        next[roomId] = prev[roomId] || (unit ? draftFromUnit(unit) : { electric: '', water: '' });
+        next[roomId] =
+          prev[roomId] || (unit ? draftFromUnit(unit, rateByRoom.get(roomId)) : { electric: '', water: '' });
       }
       return next;
     });
@@ -1278,7 +1501,7 @@ export default function ApartmentRecordsView({
       .map((roomId) => {
         const unit = unitsById.get(roomId);
         const draft = drafts[roomId];
-        const saved = unit ? draftFromUnit(unit) : { electric: '', water: '' };
+        const saved = unit ? draftFromUnit(unit, rateByRoom.get(roomId)) : { electric: '', water: '' };
         const electricChanged = (draft?.electric ?? '') !== saved.electric;
         const waterChanged = (draft?.water ?? '') !== saved.water;
         return {
@@ -1698,13 +1921,64 @@ export default function ApartmentRecordsView({
   const selectedBuildingName = data.buildingId
     ? data.buildings.find((building) => building.id === data.buildingId)?.shortName ?? 'Apartment'
     : 'All apartments';
+  const apartmentTabs = useMemo(
+    () =>
+      data.buildings
+        .slice()
+        .sort(
+          (left, right) => buildingTabOrder(left.shortName) - buildingTabOrder(right.shortName)
+        ),
+    [data.buildings]
+  );
+  const onApartmentTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.key !== 'ArrowRight' &&
+      event.key !== 'ArrowLeft' &&
+      event.key !== 'Home' &&
+      event.key !== 'End'
+    ) {
+      return;
+    }
+    event.preventDefault();
+    const ids = ['ALL', ...apartmentTabs.map((building) => building.id)];
+    const index = Math.max(0, ids.indexOf(selectedBuilding));
+    const nextIndex =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? ids.length - 1
+          : event.key === 'ArrowRight'
+            ? (index + 1) % ids.length
+            : (index - 1 + ids.length) % ids.length;
+    const next = ids[nextIndex];
+    setQuery({ buildingId: next });
+    requestAnimationFrame(() => {
+      document.getElementById(`apartment-tab-${next}`)?.focus();
+    });
+  };
   const summaryLabel = `${selectedBuildingName} · ${data.periodShortLabel}`;
   const cashForDeposit = round2(s.collection - s.expenses - s.cashAllowance);
   const showGrandTotalSeparately = s.grandTotal !== s.netIncome || s.cashAllowance !== 0 || s.cheque !== 0;
+  const utilityShown = useMemo(() => {
+    let electric = 0;
+    let water = 0;
+    for (const sheet of orderedSheets) {
+      const rate = periodRates[sheet.buildingId];
+      for (const unit of sheet.units) {
+        const vacant = unit.payStatus === 'vacant';
+        electric += displayUtilityAmount(unitUtilityAmount(unit, 'electric'), rate?.electric ?? null, vacant) ?? 0;
+        water += displayUtilityAmount(unitUtilityAmount(unit, 'water'), rate?.water ?? null, vacant) ?? 0;
+      }
+    }
+    return {
+      electric: Math.round(electric * 100) / 100,
+      water: Math.round(water * 100) / 100,
+    };
+  }, [orderedSheets, periodRates]);
   const periodNeedsRecords =
     data.summary.collection === 0 &&
-    data.summary.electricTotal === 0 &&
-    data.summary.waterTotal === 0 &&
+    utilityShown.electric === 0 &&
+    utilityShown.water === 0 &&
     data.summary.expenses === 0;
 
   return (
@@ -1725,6 +1999,22 @@ export default function ApartmentRecordsView({
               periodLabel={data.periodShortLabel}
               buildingId={selectedBuilding === 'ALL' ? null : selectedBuilding}
             />
+            <UtilityConfigButton
+              buildings={data.buildings}
+              monthKey={data.monthKey}
+              periodLabel={data.periodShortLabel}
+              rates={periodRates}
+              onRates={setPeriodRates}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setImportOpen(true)}
+            >
+              <Upload className="mr-2 h-4 w-4" />
+              Import CSV
+            </Button>
             <Button variant="outline" size="sm" onClick={() => window.print()}>
               <Printer className="mr-2 h-4 w-4" />
               Print
@@ -1733,76 +2023,85 @@ export default function ApartmentRecordsView({
         }
       />
 
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white p-4 shadow-sm print:hidden">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <div className="text-xs font-medium uppercase tracking-wide text-gray-500">Apartment</div>
+      <div
+        ref={recordsCardRef}
+        data-apartment-records
+        className="rounded-xl border border-gray-200 bg-white shadow-sm print:rounded-none print:border-0 print:bg-transparent print:shadow-none"
+      >
+        <div
+          ref={recordsBarRef}
+          className="sticky top-0 z-20 rounded-t-xl border-b border-gray-200 bg-white print:hidden"
+        >
+          <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2 rounded-t-xl border-b border-gray-200 bg-gray-50 px-3 pt-2">
             <div
-              role="group"
+              role="tablist"
               aria-label="Choose apartment"
-              className="mt-2 inline-flex flex-wrap gap-1 rounded-lg bg-gray-100 p-1"
+              onKeyDown={onApartmentTabKey}
+              className="flex min-w-0 flex-wrap items-end gap-1"
             >
-              <BuildingChip
+              <ApartmentTab
+                id="apartment-tab-ALL"
                 active={selectedBuilding === 'ALL'}
                 onClick={() => setQuery({ buildingId: 'ALL' })}
                 label="All apartments"
               />
-              {data.buildings
-                .slice()
-                .sort(
-                  (left, right) =>
-                    buildingTabOrder(left.shortName) - buildingTabOrder(right.shortName)
-                )
-                .map((building) => (
-                  <BuildingChip
-                    key={building.id}
-                    active={selectedBuilding === building.id}
-                    onClick={() => setQuery({ buildingId: building.id })}
-                    label={building.shortName}
-                  />
-                ))}
+              {apartmentTabs.map((building) => (
+                <ApartmentTab
+                  key={building.id}
+                  id={`apartment-tab-${building.id}`}
+                  active={selectedBuilding === building.id}
+                  onClick={() => setQuery({ buildingId: building.id })}
+                  label={building.shortName}
+                />
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 pb-2">
+              {isPendingRoute ? (
+                <span className="text-xs font-medium text-gray-500" aria-live="polite">
+                  Syncing…
+                </span>
+              ) : null}
+              <label className="text-sm text-gray-600">
+                Billing period
+                <select
+                  value={data.monthKey}
+                  onChange={(event) => setQuery({ month: event.target.value })}
+                  className="ml-2 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-800"
+                >
+                  {(data.availableMonths.length > 0
+                    ? data.availableMonths
+                    : [{ value: data.monthKey, label: data.periodLabel }]
+                  ).map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {data.nextPeriod ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  leftIcon={<Plus className="h-4 w-4" />}
+                  onClick={() => setPeriodOpen(true)}
+                >
+                  Add next period
+                </Button>
+              ) : null}
             </div>
           </div>
-          <div className="flex flex-wrap items-end gap-2">
-            {isPendingRoute ? (
-              <span className="self-center text-xs font-medium text-gray-500" aria-live="polite">
-                Syncing…
-              </span>
-            ) : null}
-            <label className="text-sm text-gray-600">
-              Billing period
-              <select
-                value={data.monthKey}
-                onChange={(event) => setQuery({ month: event.target.value })}
-                className="ml-2 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-800"
-              >
-                {(data.availableMonths.length > 0
-                  ? data.availableMonths
-                  : [{ value: data.monthKey, label: data.periodLabel }]
-                ).map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {data.nextPeriod ? (
-              <Button
-                type="button"
-                size="sm"
-                leftIcon={<Plus className="h-4 w-4" />}
-                onClick={() => setPeriodOpen(true)}
-              >
-                Add next period
-              </Button>
-            ) : null}
-          </div>
+          {visibleUnits.length > 0 ? (
+            <div className="px-4 py-2">
+              <StatusLine counts={statusSummary.counts} rentDue={statusSummary.rentDue} />
+            </div>
+          ) : null}
         </div>
-      </div>
-
-      {visibleUnits.length > 0 ? (
-        <StatusLine counts={statusSummary.counts} rentDue={statusSummary.rentDue} />
-      ) : null}
+        <div
+          role="tabpanel"
+          id="apartment-records-panel"
+          aria-labelledby={`apartment-tab-${selectedBuilding}`}
+          className="space-y-5 p-4 print:space-y-4 print:p-0"
+        >
 
       {periodNeedsRecords ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 print:hidden">
@@ -1816,7 +2115,7 @@ export default function ApartmentRecordsView({
       ) : null}
 
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(280px,0.9fr)]">
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           <TenantListToolbar
             bulkMode={bulkMode}
             billStatus={billStatus}
@@ -1824,16 +2123,8 @@ export default function ApartmentRecordsView({
             dirtyCount={dirtyIds.length}
             onBillStatusChange={setBillStatus}
             onToggleBulk={() => (bulkMode ? void leaveBulkMode() : enterBulkMode())}
-            onImport={() => setImportOpen(true)}
             onSave={() => void saveBulk()}
           />
-          {multiApartment ? (
-            <ApartmentJumpBar
-              sheets={orderedSheets}
-              activeId={activeSheetId}
-              onJump={jumpToSheet}
-            />
-          ) : null}
           {orderedSheets.length === 0 ? (
             <TableCard title="Tenants">
               <p className="px-6 py-8 text-sm text-gray-500">No units in this apartment yet.</p>
@@ -1861,12 +2152,13 @@ export default function ApartmentRecordsView({
                 startDate={data.startDate}
                 endDate={data.endDate}
                 onNoteSaved={saveUnitNote}
+                utilityRate={periodRates[sheet.buildingId] ?? null}
               />
             ))
           )}
         </div>
 
-        <aside className="space-y-5 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
+        <aside className="min-w-0 space-y-5 lg:sticky lg:top-[var(--apartment-bar)] lg:z-10 lg:max-h-[calc(100vh-var(--apartment-bar)-2rem)] lg:overflow-y-auto">
           <ExpensePanel
             periodLabel={data.periodShortLabel}
             items={data.expenses}
@@ -1914,8 +2206,8 @@ export default function ApartmentRecordsView({
             )}
             <SummaryHeading>Billed this cycle</SummaryHeading>
             <SummaryRow label="Rent" value={charges.rent} />
-            <SummaryRow label="Electric" value={s.electricTotal} />
-            <SummaryRow label="Water" value={s.waterTotal} />
+            <SummaryRow label="Electric" value={utilityShown.electric} />
+            <SummaryRow label="Water" value={utilityShown.water} />
             <SummaryRow
               label={
                 orderedSheets.length === 1
@@ -1962,6 +2254,8 @@ export default function ApartmentRecordsView({
             />
           </TableCard>
         </aside>
+      </div>
+        </div>
       </div>
 
       <Dialog
@@ -2243,47 +2537,185 @@ export default function ApartmentRecordsView({
         onClose={() => {
           if (markingKey) return;
           setPaidPrompt(null);
+          setPaidPartial(false);
+          setPaidAmount('');
+          setPaidNote('');
         }}
-        title="When was this paid?"
+        title={
+          paidPrompt?.continuing
+            ? `Continue ${markPaidKindLabel(paidPrompt.kind).toLowerCase()} payment`
+            : 'When was this paid?'
+        }
         description={
           paidPrompt
-            ? `${
-                paidPrompt.kind === 'rent' ? 'Rent' : paidPrompt.kind === 'electric' ? 'Electric' : 'Water'
-              }${
-                paidPrompt.partAmount != null
-                  ? ` part payment of ${formatCurrency(paidPrompt.partAmount)}`
-                  : ''
-              } for ${paidPrompt.unit.unit}. Choose a day in ${data.periodShortLabel}.`
+            ? paidPrompt.continuing
+              ? `${paidPrompt.unit.unit}${
+                  paidPrompt.buildingName ? ` · ${paidPrompt.buildingName}` : ''
+                } · ${data.periodShortLabel}`
+              : `${markPaidKindLabel(paidPrompt.kind)} for ${paidPrompt.unit.unit}. ${formatCurrency(
+                  paidPrompt.balance
+                )} still owed in ${data.periodShortLabel}.`
             : undefined
         }
         footer={
           <>
-            <Button variant="outline" onClick={() => setPaidPrompt(null)} disabled={markingKey != null}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setPaidPrompt(null);
+                setPaidPartial(false);
+                setPaidAmount('');
+                setPaidNote('');
+              }}
+              disabled={markingKey != null}
+            >
               Cancel
             </Button>
             <Button
               onClick={() => void confirmPaidOn()}
               isLoading={markingKey != null}
-              disabled={!paidOnInRange}
+              disabled={!canConfirmPaid}
             >
-              Mark paid
+              {paidPartial ? 'Record part payment' : 'Mark paid'}
             </Button>
           </>
         }
       >
-        <FormField label="Date paid" htmlFor="apartment-paid-on" required>
-          <Input
-            id="apartment-paid-on"
-            type="date"
-            min={data.startDate}
-            max={latestPaidOn}
-            value={paidOn}
-            onChange={(event) => setPaidOn(event.target.value)}
-          />
-        </FormField>
-        {latestPaidOn < data.startDate ? (
-          <p className="mt-3 text-sm text-gray-600">This billing period has not started yet.</p>
-        ) : null}
+        <div className="space-y-4">
+          {paidPrompt?.continuing ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-sm">
+              <div className="flex items-baseline justify-between gap-3 text-gray-700">
+                <span>
+                  {paidPrompt.kind === 'rent' ? 'Monthly rent' : markPaidKindLabel(paidPrompt.kind)}
+                </span>
+                <span className="font-mono tabular-nums text-gray-900">
+                  {formatCurrency(paidPrompt.charge)}
+                </span>
+              </div>
+              <div className="mt-1.5 flex items-baseline justify-between gap-3 text-amber-800">
+                <span>Already paid</span>
+                <span className="font-mono tabular-nums">{formatCurrency(paidPrompt.alreadyPaid)}</span>
+              </div>
+              <div className="mt-1.5 flex items-baseline justify-between gap-3 border-t border-amber-200 pt-1.5 font-medium text-gray-900">
+                <span>Still owed</span>
+                <span className="font-mono tabular-nums">{formatCurrency(paidPrompt.balance)}</span>
+              </div>
+              {paidPrompt.unit.dueDate ? (
+                <p
+                  className={`mt-2 text-xs ${
+                    isPastDue(paidPrompt.unit.dueDate) ? 'text-rose-600' : 'text-gray-500'
+                  }`}
+                >
+                  Due {paidPrompt.unit.dueDate}
+                  {isPastDue(paidPrompt.unit.dueDate) ? ' · Overdue' : ''}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          <FormField label="Date paid" htmlFor="apartment-paid-on" required>
+            <Input
+              id="apartment-paid-on"
+              type="date"
+              min={data.startDate}
+              max={latestPaidOn}
+              value={paidOn}
+              onChange={(event) => setPaidOn(event.target.value)}
+            />
+          </FormField>
+
+          {paidPrompt ? (
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium text-gray-700">How much this time</legend>
+              <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-gray-200 px-3 py-2.5 has-[:checked]:border-gray-900 has-[:checked]:bg-gray-50">
+                <input
+                  type="radio"
+                  name="paid-amount-mode"
+                  className="mt-1"
+                  checked={!paidPartial}
+                  onChange={() => {
+                    setPaidPartial(false);
+                    setPaidAmount('');
+                    setPaidNote('');
+                  }}
+                />
+                <span className="min-w-0 text-sm text-gray-900">
+                  {paidPrompt.continuing
+                    ? `Pay remaining ${formatCurrency(paidPrompt.balance)}`
+                    : `Pay in full ${formatCurrency(paidPrompt.balance)}`}
+                  <span className="mt-0.5 block text-xs font-normal text-gray-500">
+                    {paidPrompt.continuing
+                      ? 'Settles this line and marks it paid.'
+                      : 'Records the full amount still owed.'}
+                  </span>
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-gray-200 px-3 py-2.5 has-[:checked]:border-gray-900 has-[:checked]:bg-gray-50">
+                <input
+                  type="radio"
+                  name="paid-amount-mode"
+                  className="mt-1"
+                  checked={paidPartial}
+                  onChange={() => setPaidPartial(true)}
+                />
+                <span className="min-w-0 text-sm text-gray-900">
+                  {paidPrompt.continuing ? 'Another partial payment' : 'Partial payment'}
+                  <span className="mt-0.5 block text-xs font-normal text-gray-500">
+                    Less than {formatCurrency(paidPrompt.balance)}. A note is required.
+                  </span>
+                </span>
+              </label>
+            </fieldset>
+          ) : null}
+
+          {paidPartial ? (
+            <>
+              <FormField
+                label="Amount received"
+                htmlFor="apartment-paid-amount"
+                required
+                error={
+                  paidAmount.trim() !== '' &&
+                  (!Number.isFinite(paidPartialAmount) ||
+                    paidPartialAmount <= 0 ||
+                    (paidPrompt != null && paidPartialAmount >= paidPrompt.balance - 0.009))
+                    ? `Enter an amount under ${formatCurrency(paidPrompt?.balance ?? 0)}`
+                    : undefined
+                }
+              >
+                <Input
+                  id="apartment-paid-amount"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  inputMode="decimal"
+                  value={paidAmount}
+                  onChange={(event) => setPaidAmount(event.target.value)}
+                  placeholder={
+                    paidPrompt ? `Under ${paidPrompt.balance.toLocaleString()}` : undefined
+                  }
+                />
+              </FormField>
+              <FormField
+                label="Note"
+                htmlFor="apartment-paid-note"
+                required
+                hint="Required for a part payment. Saved on this unit for the billing period."
+              >
+                <Textarea
+                  id="apartment-paid-note"
+                  rows={3}
+                  value={paidNote}
+                  onChange={(event) => setPaidNote(event.target.value)}
+                  placeholder="e.g. Paid ₱2,000 today, balance next week"
+                />
+              </FormField>
+            </>
+          ) : null}
+          {latestPaidOn < data.startDate ? (
+            <p className="text-sm text-gray-600">This billing period has not started yet.</p>
+          ) : null}
+        </div>
       </Dialog>
       {openUnitPanel ? (
         <UnitTenantPanel
@@ -2291,11 +2723,12 @@ export default function ApartmentRecordsView({
           buildingName={openUnitPanel.buildingName}
           periodLabel={data.periodShortLabel}
           markingKey={markingKey}
-          onMarkPaid={(kind, amount) => openPaidPrompt(openUnitPanel.unit, kind, amount)}
+          onMarkPaid={(kind) => openPaidPrompt(openUnitPanel.unit, kind)}
           onMarkUnpaid={(kind) => void markLineUnpaid(openUnitPanel.unit, kind)}
           startDate={data.startDate}
           endDate={data.endDate}
           onNoteSaved={(note) => saveUnitNote(openUnitPanel.unit.roomId, note)}
+          utilityRate={periodRates[openUnitPanel.buildingId] ?? null}
           onSetOccupant={() => setOccupantDialog('set')}
           onMoveOut={() => setOccupantDialog('moveout')}
           onClose={() => setOpenRoomId(null)}
@@ -2308,6 +2741,7 @@ export default function ApartmentRecordsView({
             onClose={() => setOccupantDialog(null)}
             unit={currentOccupantUnit(openUnitPanel.unit)}
             monthKey={data.monthKey}
+            depositDefaults={periodRates[openUnitPanel.buildingId] ?? null}
             onSaved={() => {
               clearCachedJson();
               refreshInBackground();
@@ -2336,7 +2770,6 @@ function TenantListToolbar({
   dirtyCount,
   onBillStatusChange,
   onToggleBulk,
-  onImport,
   onSave,
 }: {
   bulkMode: boolean;
@@ -2345,7 +2778,6 @@ function TenantListToolbar({
   dirtyCount: number;
   onBillStatusChange: (status: 'pending' | 'paid') => void;
   onToggleBulk: () => void;
-  onImport: () => void;
   onSave: () => void;
 }) {
   const saveLabel =
@@ -2358,15 +2790,6 @@ function TenantListToolbar({
           : 'Rent, electric and water for each unit this cycle.'}
       </p>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          leftIcon={<Upload className="h-4 w-4" />}
-          onClick={onImport}
-        >
-          Import CSV
-        </Button>
         {bulkMode ? (
           <>
             <span className="text-sm text-gray-600">Save as</span>
@@ -2416,18 +2839,16 @@ function StatusLine({
   counts: Record<ApartmentPayStatus, number>;
   rentDue: number;
 }) {
-  const items: Array<{ key: string; dot: string; label: string; emphasis: boolean }> = [
-    { key: 'unpaid', dot: 'bg-rose-500', label: `${counts.unpaid} unpaid`, emphasis: counts.unpaid > 0 },
-    { key: 'partial', dot: 'bg-amber-500', label: `${counts.partial} partial`, emphasis: counts.partial > 0 },
-    { key: 'paid', dot: 'bg-emerald-600', label: `${counts.paid} paid`, emphasis: false },
-    ...(counts.newTenant > 0
-      ? [{ key: 'new', dot: 'bg-sky-500', label: `${counts.newTenant} new`, emphasis: false }]
-      : []),
-    { key: 'vacant', dot: 'bg-gray-400', label: `${counts.vacant} vacant`, emphasis: false },
-  ];
+  const items = [
+    { key: 'unpaid', count: counts.unpaid, dot: 'bg-rose-500', label: `${counts.unpaid} unpaid`, emphasis: true },
+    { key: 'partial', count: counts.partial, dot: 'bg-amber-500', label: `${counts.partial} partial`, emphasis: true },
+    { key: 'paid', count: counts.paid, dot: 'bg-emerald-600', label: `${counts.paid} paid`, emphasis: false },
+    { key: 'new', count: counts.newTenant, dot: 'bg-sky-500', label: `${counts.newTenant} new`, emphasis: false },
+    { key: 'vacant', count: counts.vacant, dot: 'bg-gray-400', label: `${counts.vacant} vacant`, emphasis: false },
+  ].filter((item) => item.count > 0);
 
   return (
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-700 print:hidden">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-gray-700">
       {items.map((item) => (
         <span key={item.key} className="flex items-center gap-2">
           <span aria-hidden="true" className={`h-2 w-2 rounded-full ${item.dot}`} />
@@ -2435,20 +2856,22 @@ function StatusLine({
         </span>
       ))}
       {rentDue > 0 ? (
-        <span className="ml-auto text-gray-600">
+        <span className="text-gray-600">
           <span className="font-semibold tabular-nums text-gray-900">{formatCurrency(rentDue)}</span> rent
-          still due this cycle
+          still due
         </span>
       ) : null}
     </div>
   );
 }
 
-function BuildingChip({
+function ApartmentTab({
+  id,
   active,
   onClick,
   label,
 }: {
+  id: string;
   active: boolean;
   onClick: () => void;
   label: string;
@@ -2456,12 +2879,16 @@ function BuildingChip({
   return (
     <button
       type="button"
-      aria-pressed={active}
+      role="tab"
+      id={id}
+      aria-selected={active}
+      aria-controls="apartment-records-panel"
+      tabIndex={active ? 0 : -1}
       onClick={onClick}
-      className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-1 ${
+      className={`rounded-t-lg border px-3 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-2 ${
         active
-          ? 'bg-white text-gray-900 shadow-sm'
-          : 'text-gray-600 hover:text-gray-900'
+          ? 'relative z-10 -mb-px border-gray-200 border-b-0 bg-white text-gray-900'
+          : 'border-transparent text-gray-600 hover:text-gray-900'
       }`}
     >
       {label}
@@ -2472,70 +2899,6 @@ function BuildingChip({
 const RENT_COL = 'w-[8.5rem] shrink-0';
 const DATE_COL = 'w-[6.75rem] shrink-0';
 const UTILITY_COL = 'w-[7rem] shrink-0';
-
-/** Sticky "jump to" bar for the All apartments view: one tap reaches any apartment's list. */
-function ApartmentJumpBar({
-  sheets,
-  activeId,
-  onJump,
-}: {
-  sheets: ApartmentBuildingSheet[];
-  activeId: string | null;
-  onJump: (buildingId: string) => void;
-}) {
-  return (
-    <nav
-      aria-label="Jump to apartment"
-      className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2 shadow-sm print:hidden"
-    >
-      <span className="mr-1 text-xs font-medium uppercase tracking-wide text-gray-500">Jump to</span>
-      {sheets.map((sheet) => {
-        const active = sheet.buildingId === activeId;
-        const owing = sheet.units.filter(
-          (unit) => unit.payStatus === 'unpaid' || unit.payStatus === 'partial'
-        ).length;
-        const occupied = sheet.units.filter(
-          (unit) => unit.payStatus !== 'vacant'
-        ).length;
-        return (
-          <button
-            key={sheet.buildingId}
-            type="button"
-            aria-current={active ? 'true' : undefined}
-            onClick={() => onJump(sheet.buildingId)}
-            className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-1 ${
-              active
-                ? 'border-gray-900 bg-gray-900 text-white'
-                : 'border-gray-200 bg-white text-gray-800 hover:border-gray-300 hover:bg-gray-50'
-            }`}
-          >
-            <span className="font-medium">{sheet.shortName}</span>
-            <span className={`text-xs ${active ? 'text-gray-300' : 'text-gray-500'}`}>
-              {sheet.totalUnits} {sheet.totalUnits === 1 ? 'unit' : 'units'}
-            </span>
-            {owing > 0 ? (
-              <span
-                className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
-                  active ? 'bg-white text-rose-600' : 'bg-rose-50 text-rose-600'
-                }`}
-              >
-                {owing} owing
-              </span>
-            ) : occupied > 0 ? (
-              <span
-                className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
-                  active ? 'bg-white text-emerald-700' : 'bg-emerald-50 text-emerald-700'
-                }`}
-              >
-                All paid
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
-    </nav>
-  );
-}
 
 function BuildingTenantList({
   sheet,
@@ -2557,6 +2920,7 @@ function BuildingTenantList({
   startDate,
   endDate,
   onNoteSaved,
+  utilityRate,
 }: {
   sheet: ApartmentBuildingSheet;
   showTitle: boolean;
@@ -2577,15 +2941,40 @@ function BuildingTenantList({
   startDate: string;
   endDate: string;
   onNoteSaved: (roomId: string, note: ApartmentUnitBlock['note']) => void;
+  utilityRate: UtilityKindRates | null;
 }) {
   const sheetIds = sheet.units.map((unit) => unit.roomId);
   const selectedInSheet = sheetIds.filter((id) => selectedIds.includes(id)).length;
   const allSelected = sheetIds.length > 0 && selectedInSheet === sheetIds.length;
+  const shownElectric = round2(
+    sheet.units.reduce(
+      (sum, unit) =>
+        sum +
+        (displayUtilityAmount(
+          unitUtilityAmount(unit, 'electric'),
+          utilityRate?.electric ?? null,
+          unit.payStatus === 'vacant'
+        ) ?? 0),
+      0
+    )
+  );
+  const shownWater = round2(
+    sheet.units.reduce(
+      (sum, unit) =>
+        sum +
+        (displayUtilityAmount(
+          unitUtilityAmount(unit, 'water'),
+          utilityRate?.water ?? null,
+          unit.payStatus === 'vacant'
+        ) ?? 0),
+      0
+    )
+  );
 
   const listId = `apartment-list-${sheet.buildingId}`;
 
   return (
-    <div id={sheetAnchorId(sheet.buildingId)} data-sheet-id={sheet.buildingId} className="scroll-mt-20">
+    <div id={sheetAnchorId(sheet.buildingId)} data-sheet-id={sheet.buildingId} className="scroll-mt-[var(--apartment-bar,5rem)]">
     <TableCard
       title={showTitle ? sheet.shortName : undefined}
       description={
@@ -2614,7 +3003,7 @@ function BuildingTenantList({
       ) : (
         <div id={listId}>
           <WorkItemHeader
-            className="sticky top-0 z-10 bg-slate-50"
+            className="bg-slate-50"
             leading={
               bulkMode ? (
                 <Checkbox
@@ -2657,6 +3046,7 @@ function BuildingTenantList({
               startDate={startDate}
               endDate={endDate}
               onNoteSaved={onNoteSaved}
+              utilityRate={utilityRate}
             />
           ))}
         </div>
@@ -2665,10 +3055,10 @@ function BuildingTenantList({
         <span className="text-sm font-semibold text-gray-900">{sheet.shortName} collection</span>
         <div className="flex items-end gap-2">
           <div className={UTILITY_COL}>
-            <LedgerFootNote label="Electric" value={sheet.electricTotal} />
+            <LedgerFootNote label="Electric" value={shownElectric} />
           </div>
           <div className={UTILITY_COL}>
-            <LedgerFootNote label="Water" value={sheet.waterTotal} />
+            <LedgerFootNote label="Water" value={shownWater} />
           </div>
           <div className={RENT_COL}>
             <LedgerFootNote label="Total" value={sheet.collection} emphasize />
@@ -2857,6 +3247,7 @@ function UnitRecordRow({
   startDate,
   endDate,
   onNoteSaved,
+  utilityRate,
 }: {
   unit: ApartmentUnitBlock;
   bulkMode: boolean;
@@ -2873,35 +3264,64 @@ function UnitRecordRow({
   startDate: string;
   endDate: string;
   onNoteSaved: (roomId: string, note: ApartmentUnitBlock['note']) => void;
+  utilityRate: UtilityKindRates | null;
 }) {
-  const rent = unitRentAmount(unit);
+  const vacantUnit = unit.payStatus === 'vacant';
+  const newTenantUnit = unit.payStatus === 'newTenant';
+  const recordedRent = unitRentAmount(unit);
+  const rentDefault =
+    !vacantUnit &&
+    !newTenantUnit &&
+    (recordedRent == null || recordedRent === 0) &&
+    (utilityRate?.rent ?? 0) > 0;
+  const rent = displayUtilityAmount(
+    recordedRent,
+    utilityRate?.rent ?? null,
+    vacantUnit || newTenantUnit
+  );
   const dateInfo = unitDate(unit);
   const rentPaid = unit.payStatus === 'paid';
-  const rentLook = feeLook(
-    rentPaid,
-    rent != null && unit.payStatus !== 'vacant' && unit.payStatus !== 'newTenant',
-    unit.dueDate
-  );
-  const electricPaid = !utilityUnpaid(unit, 'electric');
-  const waterPaid = !utilityUnpaid(unit, 'water');
-  const electricAmount = unitUtilityAmount(unit, 'electric');
-  const waterAmount = unitUtilityAmount(unit, 'water');
-  const electricLook = feeLook(electricPaid, electricAmount != null, unit.dueDate);
-  const waterLook = feeLook(waterPaid, waterAmount != null, unit.dueDate);
+  const rentPartial = unit.payStatus === 'partial';
+  const rentLook = rentDefault
+    ? 'unpaid'
+    : feeLook(rentPaid, rent != null && !vacantUnit && !newTenantUnit, unit.dueDate, rentPartial);
+  const recordedElectric = unitUtilityAmount(unit, 'electric');
+  const recordedWater = unitUtilityAmount(unit, 'water');
+  const electricDefault =
+    !vacantUnit && (recordedElectric == null || recordedElectric === 0) && (utilityRate?.electric ?? 0) > 0;
+  const waterDefault =
+    !vacantUnit && (recordedWater == null || recordedWater === 0) && (utilityRate?.water ?? 0) > 0;
+  const electricLine = unit.lines.find((line) => line.kind === 'electric');
+  const waterLine = unit.lines.find((line) => line.kind === 'water');
+  const electricPartial =
+    !electricDefault &&
+    Boolean(electricLine?.unpaid && electricLine.balance != null && electricLine.balance > 0);
+  const waterPartial =
+    !waterDefault && Boolean(waterLine?.unpaid && waterLine.balance != null && waterLine.balance > 0);
+  const electricPaid = !electricDefault && !utilityUnpaid(unit, 'electric');
+  const waterPaid = !waterDefault && !utilityUnpaid(unit, 'water');
+  const electricAmount = displayUtilityAmount(recordedElectric, utilityRate?.electric ?? null, vacantUnit);
+  const waterAmount = displayUtilityAmount(recordedWater, utilityRate?.water ?? null, vacantUnit);
+  const electricLook = electricDefault
+    ? 'unpaid'
+    : feeLook(electricPaid, electricAmount != null, unit.dueDate, electricPartial);
+  const waterLook = waterDefault
+    ? 'unpaid'
+    : feeLook(waterPaid, waterAmount != null, unit.dueDate, waterPartial);
   const dateOverdue = rentLook === 'overdue' || electricLook === 'overdue' || waterLook === 'overdue';
   const rentMarkable =
+    !rentDefault &&
     Boolean(unit.tenantId) &&
-    rent != null &&
+    recordedRent != null &&
     (unit.payStatus === 'unpaid' || unit.payStatus === 'partial');
   const depositRent = rentFromDeposit(unit);
-  const rentUnpayable = Boolean(unit.tenantId) && unit.payStatus === 'paid' && !depositRent;
+  const rentUnpayable =
+    !rentDefault && Boolean(unit.tenantId) && unit.payStatus === 'paid' && !depositRent;
   const electricMarkable =
-    utilityUnpaid(unit, 'electric') && unitUtilityAmount(unit, 'electric') != null;
-  const waterMarkable = utilityUnpaid(unit, 'water') && unitUtilityAmount(unit, 'water') != null;
-  const electricUnpayable =
-    !utilityUnpaid(unit, 'electric') && unitUtilityAmount(unit, 'electric') != null;
-  const waterUnpayable =
-    !utilityUnpaid(unit, 'water') && unitUtilityAmount(unit, 'water') != null;
+    !electricDefault && utilityUnpaid(unit, 'electric') && recordedElectric != null;
+  const waterMarkable = !waterDefault && utilityUnpaid(unit, 'water') && recordedWater != null;
+  const electricUnpayable = !electricDefault && !utilityUnpaid(unit, 'electric') && recordedElectric != null;
+  const waterUnpayable = !waterDefault && !utilityUnpaid(unit, 'water') && recordedWater != null;
 
   return (
     <WorkItemRow
@@ -2961,6 +3381,7 @@ function UnitRecordRow({
             editing={selected}
             value={draft?.electric ?? ''}
             onChange={(value) => onDraftChange(unit.roomId, 'electric', value)}
+            markAlwaysVisible
             markPaid={
               electricMarkable && !selected
                 ? {
@@ -2987,6 +3408,7 @@ function UnitRecordRow({
             editing={selected}
             value={draft?.water ?? ''}
             onChange={(value) => onDraftChange(unit.roomId, 'water', value)}
+            markAlwaysVisible
             markPaid={
               waterMarkable && !selected
                 ? {
@@ -3009,18 +3431,21 @@ function UnitRecordRow({
           <AmountStatusCell
             className={RENT_COL}
             amount={rent}
-            look={
-              unit.payStatus === 'vacant' || unit.payStatus === 'newTenant' ? 'empty' : rentLook
-            }
+            look={vacantUnit || newTenantUnit ? 'empty' : rentLook}
             caption={
-              unit.payStatus === 'vacant'
+              vacantUnit
                 ? movedOutText(unit) ?? 'Vacant'
-                : unit.payStatus === 'newTenant'
+                : newTenantUnit
                   ? 'New tenant'
-                  : depositRent
-                    ? 'From deposit'
-                    : null
+                  : rentDefault
+                    ? 'Default for this period'
+                    : depositRent
+                      ? 'From deposit'
+                      : rentPartial
+                        ? 'Partial'
+                        : null
             }
+            markAlwaysVisible
             markPaid={
               rentMarkable
                 ? {
@@ -3130,6 +3555,7 @@ function AmountStatusCell({
   caption,
   markPaid,
   markUnpaid,
+  markAlwaysVisible = false,
 }: {
   className: string;
   amount: number | null;
@@ -3137,13 +3563,18 @@ function AmountStatusCell({
   caption?: string | null;
   markPaid?: MarkPaidAction;
   markUnpaid?: MarkPaidAction;
+  markAlwaysVisible?: boolean;
 }) {
   return (
     <div className={`${className} group/fee flex flex-col items-end justify-center gap-1 leading-tight`}>
       <FeeAmount amount={amount} look={look} />
       {caption ? <span className="text-[11px] text-gray-500">{caption}</span> : null}
-      {markPaid ? <LedgerMarkPaidButton text="Mark paid" action={markPaid} /> : null}
-      {markUnpaid ? <LedgerMarkPaidButton text="Mark unpaid" action={markUnpaid} /> : null}
+      {markPaid ? (
+        <LedgerMarkPaidButton text="Mark paid" action={markPaid} alwaysVisible={markAlwaysVisible} />
+      ) : null}
+      {markUnpaid ? (
+        <LedgerMarkPaidButton text="Mark unpaid" action={markUnpaid} alwaysVisible={markAlwaysVisible} />
+      ) : null}
     </div>
   );
 }
@@ -3157,6 +3588,7 @@ function UtilityAmountCell({
   onChange,
   markPaid,
   markUnpaid,
+  markAlwaysVisible = false,
 }: {
   label: string;
   amount: number | null;
@@ -3166,6 +3598,7 @@ function UtilityAmountCell({
   onChange: (value: string) => void;
   markPaid?: MarkPaidAction;
   markUnpaid?: MarkPaidAction;
+  markAlwaysVisible?: boolean;
 }) {
   if (editing) {
     return (
@@ -3190,8 +3623,12 @@ function UtilityAmountCell({
   return (
     <div className={`${UTILITY_COL} group/fee flex flex-col items-end justify-center leading-tight`}>
       <FeeAmount amount={amount} look={look} />
-      {markPaid ? <LedgerMarkPaidButton text="Mark paid" action={markPaid} /> : null}
-      {markUnpaid ? <LedgerMarkPaidButton text="Mark unpaid" action={markUnpaid} /> : null}
+      {markPaid ? (
+        <LedgerMarkPaidButton text="Mark paid" action={markPaid} alwaysVisible={markAlwaysVisible} />
+      ) : null}
+      {markUnpaid ? (
+        <LedgerMarkPaidButton text="Mark unpaid" action={markUnpaid} alwaysVisible={markAlwaysVisible} />
+      ) : null}
     </div>
   );
 }
@@ -3264,16 +3701,10 @@ function ExpensePanel({
       title="Expenses"
       description={periodLabel}
       actions={
-        <div className="flex items-center gap-3 print:hidden">
+        <div className="print:hidden">
           <Button type="button" variant="outline" size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={onAdd}>
             Add expense
           </Button>
-          <Link
-            href="/admin/financial/expenses"
-            className="text-sm font-medium text-gray-700 hover:text-gray-900"
-          >
-            View all expenses
-          </Link>
         </div>
       }
     >
@@ -3323,7 +3754,14 @@ function ExpensePanel({
                   <p className="mt-0.5 truncate text-xs text-gray-500">
                     {[
                       item.date || null,
-                      showBuilding ? item.buildingName : null,
+                      showBuilding &&
+                      !(
+                        item.source === 'unit_utility' &&
+                        item.buildingName &&
+                        item.description.includes(item.buildingName)
+                      )
+                        ? item.buildingName
+                        : null,
                       item.unit ? `Unit ${item.unit}` : null,
                       item.source === 'expense' ? item.categoryLabel : null,
                       item.source === 'utility_bill' ? 'Utility bill' : null,
@@ -3534,84 +3972,6 @@ function panelLineAmount(unit: ApartmentUnitBlock, line: ApartmentLedgerLine): n
   return null;
 }
 
-/** Records part of an electric or water bill. The rest stays owed and shows on the line. */
-function PartPaymentInline({
-  balance,
-  busy,
-  disabled,
-  onSubmit,
-}: {
-  balance: number;
-  busy: boolean;
-  disabled: boolean;
-  onSubmit: (amount: number) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [value, setValue] = useState('');
-  const amount = Number(value);
-  const valid = Number.isFinite(amount) && amount > 0 && amount < balance - 0.009;
-
-  if (!open) {
-    return (
-      <div className="invisible h-0 overflow-hidden group-hover/fee:visible group-hover/fee:h-auto">
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          disabled={disabled}
-          className="mt-1 text-[11px] font-medium text-gray-500 hover:text-gray-800 disabled:opacity-50"
-        >
-          Part payment
-        </button>
-      </div>
-    );
-  }
-  return (
-    <form
-      className="mt-1 flex items-center gap-1"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!valid) return;
-        onSubmit(round2(amount));
-        setOpen(false);
-        setValue('');
-      }}
-    >
-      <label className="sr-only" htmlFor="part-payment-amount">
-        Amount received, less than {formatCurrency(balance)}
-      </label>
-      <input
-        id="part-payment-amount"
-        type="number"
-        inputMode="decimal"
-        min="0"
-        step="0.01"
-        autoFocus
-        value={value}
-        onChange={(event) => setValue(event.target.value)}
-        placeholder={`Under ${balance.toLocaleString()}`}
-        className="w-24 rounded-md border border-gray-300 px-1.5 py-0.5 text-right text-xs tabular-nums"
-      />
-      <button
-        type="submit"
-        disabled={!valid || disabled}
-        className="rounded-md border border-gray-300 bg-white px-1.5 py-0.5 text-[11px] font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        {busy ? 'Saving…' : 'Record'}
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setOpen(false);
-          setValue('');
-        }}
-        className="text-[11px] text-gray-500 hover:text-gray-800"
-      >
-        Cancel
-      </button>
-    </form>
-  );
-}
-
 function UnitTenantPanel({
   unit,
   buildingName,
@@ -3622,6 +3982,7 @@ function UnitTenantPanel({
   startDate,
   endDate,
   onNoteSaved,
+  utilityRate,
   onSetOccupant,
   onMoveOut,
   onClose,
@@ -3630,11 +3991,12 @@ function UnitTenantPanel({
   buildingName: string;
   periodLabel: string;
   markingKey: string | null;
-  onMarkPaid: (kind: MarkPaidKind, amount?: number) => void;
+  onMarkPaid: (kind: MarkPaidKind) => void;
   onMarkUnpaid: (kind: MarkPaidKind) => void;
   startDate: string;
   endDate: string;
   onNoteSaved: (note: ApartmentUnitBlock['note']) => void;
+  utilityRate: UtilityKindRates | null;
   onSetOccupant: () => void;
   onMoveOut: () => void;
   onClose: () => void;
@@ -3854,7 +4216,7 @@ function UnitTenantPanel({
             <section>
               <h3 className="text-sm font-semibold text-gray-900">This period</h3>
               <p className="mt-0.5 text-xs text-gray-500">{periodLabel}</p>
-              {moneyLines.length === 0 ? (
+              {moneyLines.length === 0 && unit.payStatus === 'vacant' ? (
                 <p className="mt-3 text-sm text-gray-500">Nothing recorded for this unit yet.</p>
               ) : (
                 <ul className="mt-3 divide-y divide-gray-100 border-y border-gray-100">
@@ -3888,7 +4250,11 @@ function UnitTenantPanel({
                       unmarkKind != null && markingKey === `${unit.roomId}:${unmarkKind}:unpaid`;
                     const paid =
                       line.kind === 'rent' ? unit.payStatus === 'paid' : !line.unpaid;
-                    const look = feeLook(paid, amount != null, unit.dueDate);
+                    const partial =
+                      line.kind === 'rent'
+                        ? unit.payStatus === 'partial'
+                        : Boolean(line.unpaid && line.balance != null && line.balance > 0);
+                    const look = feeLook(paid, amount != null, unit.dueDate, partial);
                     return (
                       <li
                         key={`${line.kind}-${line.label}`}
@@ -3896,13 +4262,25 @@ function UnitTenantPanel({
                       >
                         <div className="min-w-0">
                           <p className="text-sm text-gray-900">{line.label}</p>
-                          <p className={`text-xs ${look === 'overdue' ? 'text-rose-600' : 'text-gray-500'}`}>
+                          <p
+                            className={`text-xs ${
+                              look === 'overdue'
+                                ? 'text-rose-600'
+                                : look === 'partial'
+                                  ? 'text-amber-700'
+                                  : 'text-gray-500'
+                            }`}
+                          >
                             {line.balance != null
                               ? `Paid ${formatCurrency(line.amountPaid ?? 0)} · ${formatCurrency(line.balance)} owed`
+                              : line.kind === 'rent' && unit.payStatus === 'partial'
+                                ? `Paid ${formatCurrency(line.amountPaid ?? 0)} · balance still due`
                               : line.datePaid
                               ? `${line.fromDeposit ? 'Paid from deposit' : 'Paid'} ${line.datePaid}`
                               : look === 'overdue'
                                 ? 'Overdue'
+                                : look === 'partial'
+                                  ? 'Partial'
                                 : look === 'unpaid'
                                   ? 'Unpaid'
                                   : '—'}
@@ -3921,16 +4299,6 @@ function UnitTenantPanel({
                               }}
                             />
                           ) : null}
-                          {markKind === 'electric' || markKind === 'water' ? (
-                            <PartPaymentInline
-                              balance={
-                                line.balance ?? (markKind === 'electric' ? line.electric : line.water) ?? 0
-                              }
-                              busy={markingPaid}
-                              disabled={markingKey != null}
-                              onSubmit={(value) => onMarkPaid(markKind, value)}
-                            />
-                          ) : null}
                           {unmarkKind ? (
                             <LedgerMarkPaidButton
                               text="Mark unpaid"
@@ -3943,6 +4311,34 @@ function UnitTenantPanel({
                             />
                           ) : null}
                         </div>
+                      </li>
+                    );
+                  })}
+                  {unit.payStatus !== 'vacant' &&
+                  unit.payStatus !== 'newTenant' &&
+                  !unit.lines.some((line) => line.kind === 'rent') &&
+                  (unit.monthlyRate == null || unit.monthlyRate === 0) &&
+                  (utilityRate?.rent ?? 0) > 0 ? (
+                    <li className="flex items-center justify-between gap-3 py-2.5">
+                      <div className="min-w-0">
+                        <p className="text-sm text-gray-900">Rent</p>
+                        <p className="text-xs text-gray-500">Default for this period</p>
+                      </div>
+                      <FeeAmount amount={utilityRate?.rent ?? null} look="unpaid" />
+                    </li>
+                  ) : null}
+                  {(['electric', 'water'] as const).map((kind) => {
+                    if (unit.payStatus === 'vacant') return null;
+                    if (unit.lines.some((line) => line.kind === kind)) return null;
+                    const amount = kind === 'electric' ? utilityRate?.electric : utilityRate?.water;
+                    if (amount == null || amount === 0) return null;
+                    return (
+                      <li key={`default-${kind}`} className="flex items-center justify-between gap-3 py-2.5">
+                        <div className="min-w-0">
+                          <p className="text-sm text-gray-900">{kind === 'electric' ? 'Electric' : 'Water'}</p>
+                          <p className="text-xs text-gray-500">Default for this period</p>
+                        </div>
+                        <FeeAmount amount={amount} look="unpaid" />
                       </li>
                     );
                   })}

@@ -67,24 +67,24 @@ test.describe('Apartment records — production UX & API speed', () => {
     };
     page.on('request', onReq);
 
-    const switchGroup = page.getByRole('group', { name: 'Choose apartment' });
-    const chipButtons = switchGroup.getByRole('button');
+    const switchGroup = page.getByRole('tablist', { name: 'Choose apartment' });
+    const chipButtons = switchGroup.getByRole('tab');
     const chipCount = await chipButtons.count();
     expect(chipCount).toBeGreaterThanOrEqual(2);
 
     const switchStart = Date.now();
     if (chipCount >= 2) {
       await chipButtons.nth(1).click();
-      await expect(chipButtons.nth(1)).toHaveAttribute('aria-pressed', 'true');
+      await expect(chipButtons.nth(1)).toHaveAttribute('aria-selected', 'true');
     }
     if (chipCount >= 3) {
       await chipButtons.nth(2).click();
-      await expect(chipButtons.nth(2)).toHaveAttribute('aria-pressed', 'true');
+      await expect(chipButtons.nth(2)).toHaveAttribute('aria-selected', 'true');
     }
-    await switchGroup.getByRole('button', { name: 'All apartments' }).click();
+    await switchGroup.getByRole('tab', { name: 'All apartments' }).click();
     await expect(
-      switchGroup.getByRole('button', { name: 'All apartments' })
-    ).toHaveAttribute('aria-pressed', 'true');
+      switchGroup.getByRole('tab', { name: 'All apartments' })
+    ).toHaveAttribute('aria-selected', 'true');
     const tabSwitchMs = Date.now() - switchStart;
     page.off('request', onReq);
 
@@ -155,8 +155,8 @@ test.describe('Apartment records — production UX & API speed', () => {
       // Delta payload: only the 1 edited unit was sent!
       expect(postedUpdatesCount).toBe(1);
 
-      // Right-side Expenses panel shows the unit utility rollup ("Water — all units")
-      await expect(page.getByText('Water — all units').first()).toBeVisible();
+      // Right-side Expenses panel shows the unit utility rollup ("Water - …")
+      await expect(page.getByText(/^Water - /).first()).toBeVisible();
 
       // Immediately restore by setting that unit's water back to 0 (deletes the temporary bill)
       await page.getByRole('button', { name: 'Edit bulk' }).click();

@@ -42,7 +42,20 @@ export function buildingUtilityKind(item: ExpenseRuleItem): ApartmentUtilityKind
 }
 
 /**
- * The unit readings added up ("Electricity — all units") stand in for the building bill only
+ * Label for the electric/water total rolled up from unit readings in one apartment.
+ * Example: "Electric - Villasol". Used on apartment records, the dashboard, and exports.
+ */
+export function unitUtilityRollupDescription(
+  kind: ApartmentUtilityKind,
+  apartmentName: string | null | undefined
+): string {
+  const noun = kind === 'electricity' ? 'Electric' : 'Water';
+  const name = String(apartmentName || '').trim();
+  return name ? `${noun} - ${name}` : noun;
+}
+
+/**
+ * The unit readings added up ("Electric - Balibago") stand in for the building bill only
  * when no building bill was entered. With a real bill, counting both would charge the same
  * utility twice.
  */

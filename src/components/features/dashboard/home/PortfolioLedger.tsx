@@ -18,7 +18,9 @@ import {
 } from 'lucide-react';
 import type {
   DashboardMoney,
+  DashboardMoneyBreakdown,
   LedgerBuilding,
+  MoneyBreakdownLine,
   PortfolioLedgerData,
   PropertyCardData,
   RentRollRow,
@@ -290,7 +292,11 @@ export default function PortfolioLedger() {
         />
       </div>
 
-      <MoneySummary money={money} periodLabel={view.periodLabel} />
+      <MoneySummary
+        money={money}
+        periodLabel={view.periodLabel}
+        breakdown={view.moneyBreakdown}
+      />
 
       {view.properties.length > 0 && (
         <PropertyComparison properties={view.properties} selectedId={scope} />
@@ -301,6 +307,12 @@ export default function PortfolioLedger() {
   );
 }
 
+function breakdownLabel(lines: MoneyBreakdownLine[], line: MoneyBreakdownLine) {
+  const apartments = new Set(lines.map((row) => row.buildingId).filter(Boolean));
+  if (apartments.size > 1 && line.note && line.note !== line.label) return `${line.label} · ${line.note}`;
+  return line.label;
+}
+
 function MoneyRow({
   label,
   value,
@@ -308,6 +320,8 @@ function MoneyRow({
   indent,
   strong,
   hint,
+  lines,
+  tone = 'light',
 }: {
   label: string;
   value: number;
@@ -315,36 +329,104 @@ function MoneyRow({
   indent?: boolean;
   strong?: boolean;
   hint?: string;
+  lines?: MoneyBreakdownLine[];
+  tone?: 'light' | 'dark';
 }) {
-  return (
-    <div
-      className={`flex items-baseline justify-between gap-3 py-1.5 ${indent ? 'pl-4' : ''} ${
-        strong ? 'border-t border-slate-200 pt-2.5' : ''
-      }`}
-    >
-      <span className="min-w-0">
-        <span className={`block text-sm ${strong ? 'font-semibold text-slate-900' : 'text-slate-600'}`}>
-          {label}
-        </span>
-        {hint ? <span className="block text-[11px] text-slate-400">{hint}</span> : null}
-      </span>
-      <span
-        className={`shrink-0 font-mono text-sm tabular-nums ${
-          strong
+  const [open, setOpen] = useState(false);
+  const parts = (lines || []).filter((row) => row.amount !== 0);
+  const canOpen = parts.length > 0;
+  const dark = tone === 'dark';
+  const amount = (
+    <span
+      className={`shrink-0 font-mono text-sm tabular-nums ${
+        dark
+          ? 'text-slate-100'
+          : strong
             ? 'font-semibold text-slate-900'
             : sign === '-'
               ? 'text-rose-600'
               : 'text-slate-800'
+      }`}
+    >
+      {sign === '-' && value > 0 ? '−' : ''}
+      {peso(value)}
+    </span>
+  );
+  const text = (
+    <span className="min-w-0 text-left">
+      <span
+        className={`block text-sm ${
+          dark
+            ? strong
+              ? 'font-semibold text-white'
+              : 'text-slate-200'
+            : strong
+              ? 'font-semibold text-slate-900'
+              : 'text-slate-600'
         }`}
       >
-        {sign === '-' && value > 0 ? '−' : ''}
-        {peso(value)}
+        {label}
       </span>
+      {hint ? (
+        <span className={`block text-[11px] ${dark ? 'text-slate-400' : 'text-slate-400'}`}>{hint}</span>
+      ) : null}
+    </span>
+  );
+
+  return (
+    <div className={strong && !dark ? 'border-t border-slate-200 pt-2.5' : undefined}>
+      <div className={`flex items-baseline justify-between gap-3 py-1.5 ${indent ? 'pl-4' : ''}`}>
+        {canOpen ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((current) => !current)}
+            className="flex min-w-0 items-start gap-1.5 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
+          >
+            <ChevronDown
+              aria-hidden
+              className={`mt-0.5 h-3.5 w-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''} ${
+                dark ? 'text-slate-300' : 'text-slate-400'
+              }`}
+            />
+            {text}
+          </button>
+        ) : (
+          text
+        )}
+        {amount}
+      </div>
+      {open && canOpen ? (
+        <ul className={`space-y-1 pb-1.5 ${indent ? 'pl-9' : 'pl-5'}`}>
+          {parts.map((row, index) => (
+            <li
+              key={`${row.buildingId || 'all'}-${row.label}-${index}`}
+              className={`flex items-baseline justify-between gap-3 text-xs ${
+                dark ? 'text-slate-300' : 'text-slate-500'
+              }`}
+            >
+              <span className="min-w-0">{breakdownLabel(parts, row)}</span>
+              <span className={`shrink-0 font-mono tabular-nums ${sign === '-' && !dark ? 'text-rose-600' : ''}`}>
+                {sign === '-' && row.amount > 0 ? '−' : ''}
+                {peso(row.amount)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }
 
-function MoneySummary({ money, periodLabel }: { money: DashboardMoney; periodLabel: string }) {
+function MoneySummary({
+  money,
+  periodLabel,
+  breakdown,
+}: {
+  money: DashboardMoney;
+  periodLabel: string;
+  breakdown?: DashboardMoneyBreakdown;
+}) {
   return (
     <div className="rounded-xl bg-white p-5 ring-1 ring-slate-200">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
@@ -364,10 +446,29 @@ function MoneySummary({ money, periodLabel }: { money: DashboardMoney; periodLab
             label="Total collection"
             value={money.collection}
             hint="Rent, electric, water, advance and deposits"
+            lines={breakdown?.collection}
           />
-          <MoneyRow label="Electricity expense" value={money.electricityExpense} sign="-" indent />
-          <MoneyRow label="Water expense" value={money.waterExpense} sign="-" indent />
-          <MoneyRow label="Other expenses" value={money.otherExpense} sign="-" indent />
+          <MoneyRow
+            label="Electricity expense"
+            value={money.electricityExpense}
+            sign="-"
+            indent
+            lines={breakdown?.electricity}
+          />
+          <MoneyRow
+            label="Water expense"
+            value={money.waterExpense}
+            sign="-"
+            indent
+            lines={breakdown?.water}
+          />
+          <MoneyRow
+            label="Other expenses"
+            value={money.otherExpense}
+            sign="-"
+            indent
+            lines={breakdown?.other}
+          />
           <MoneyRow label="Total expenses" value={money.totalExpenses} sign="-" />
           <MoneyRow
             label="Net income"
@@ -379,11 +480,13 @@ function MoneySummary({ money, periodLabel }: { money: DashboardMoney; periodLab
             label="Deposit collected"
             value={money.depositCollected}
             hint="Already inside Total collection"
+            lines={breakdown?.depositCollected}
           />
           <MoneyRow
             label="Deposit balance"
             value={money.depositBalance}
             hint="Still held for tenants at cycle end"
+            lines={breakdown?.depositBalance}
           />
         </div>
         <div className="rounded-lg p-4 text-white" style={{ background: NAVY }}>
@@ -415,20 +518,27 @@ function MoneySummary({ money, periodLabel }: { money: DashboardMoney; periodLab
               )}
             </dl>
           )}
-          <dl className="mt-3 space-y-1 border-t border-white/10 pt-3 font-mono text-xs text-slate-200">
-            <div className="flex justify-between gap-3">
-              <dt>Previous collection</dt>
-              <dd>{peso(money.previousCollection)}</dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt>This period</dt>
-              <dd>{peso(money.collection)}</dd>
-            </div>
-            <div className="flex justify-between gap-3 font-semibold text-white">
-              <dt>Overall collection</dt>
-              <dd>{peso(money.overallCollection)}</dd>
-            </div>
-          </dl>
+          <div className="mt-3 border-t border-white/10 pt-2">
+            <MoneyRow
+              tone="dark"
+              label="Previous collection"
+              value={money.previousCollection}
+              lines={breakdown?.previousCollection}
+            />
+            <MoneyRow
+              tone="dark"
+              label="This period"
+              value={money.collection}
+              lines={breakdown?.thisPeriod}
+            />
+            <MoneyRow
+              tone="dark"
+              label="Overall collection"
+              value={money.overallCollection}
+              strong
+              lines={breakdown?.overallCollection}
+            />
+          </div>
         </div>
       </div>
     </div>

@@ -98,8 +98,8 @@ export interface ApartmentExpenseItem {
   group: 'monthly' | 'other';
   /**
    * `expense` rows can be edited and deleted. Other rows are read-only and listed for totals only:
-   * `utility_bill` is an unmetered building bill; `unit_utility` is the electric or water total of
-   * all units in a building for the period.
+   * `utility_bill` is an unmetered building bill; `unit_utility` is the electric or water total for
+   * one apartment in the period (labeled "Electric - Balibago", etc.).
    */
   source?: 'expense' | 'utility_bill' | 'unit_utility';
 }

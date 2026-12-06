@@ -61,7 +61,7 @@ describe('reconcileBuildingUtilities', () => {
       buildingId: 'b1',
       billedElectric: 500,
       billedWater: 0,
-      expenses: [bill('b1', 'electricity', 'Electricity — all units', 500, 'unit_utility')],
+      expenses: [bill('b1', 'electricity', 'Electric - Balibago', 500, 'unit_utility')],
     });
     expect(result.electricity.providerBill).toBeNull();
   });

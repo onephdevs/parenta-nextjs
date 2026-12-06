@@ -28,10 +28,10 @@ Use this table for the video walkthrough and for day-to-day.
 | **Done** | Leave bulk edit after saving. | Clears ticks and amount fields. If you typed amounts that are not saved yet, the button reads **Discard changes** and the page asks before it throws them away. | Saving — use **Save utilities** first. |
 | **Add expense** | A cash-out belongs in this 16th–15th cycle. | **Amount**, **Description**, **Category**, **Date** (inside the cycle); **Apartment** if **All apartments** is selected; **Save expense**. | Electric / water (use Import CSV or Edit bulk). |
 | Expense **Delete** (trash) | A period expense was entered by mistake. | Click the trash → confirm **Delete expense?**. The line leaves this cycle’s list and totals. | Changing the amount — open the row and use **Edit Expense**. |
-| **View all expenses** | You need the full Expenses list. | Opens `/admin/financial/expenses`. | Adding this period’s line — stay on **Add expense**. |
 | Unit row | See who is in the unit without leaving this page. | Side panel: name, phone, email, lease, and this period’s rent, electric, and water (from the page already loaded). **Mark paid** on an unpaid **Rent**, **Electric**, or **Water** line settles it in one click. **Payment** opens the full form for a partial or non-cash amount. **Full profile** opens the tenant page. Vacant units show no tenant. Off during **Edit bulk**. | Typing rent on this page — there is no rent amount field here. |
 | **Mark paid** (unit panel) | The tenant already has an open rent invoice for this cycle, or the unit already has an electric or water bill, and the money is in hand. | **Rent**: records the invoice’s open balance as a cash payment dated today (or the nearest day inside the cycle), allocates it to that invoice, and gives an OR number and a receipt. **Electric** / **Water**: records the bill's open balance as a cash utility payment (with an OR number) and marks the bill paid. The row and **Total collection** update at once. For a tenant who pays only some of the bill, click **Part payment** on that line, type the amount received (less than what is owed) and **Record**; the line then reads **Paid ₱X · ₱Y owed** until the rest is paid. To undo rent, open the receipt and **Void** it. **Mark unpaid** on an electric or water bill voids the payments made from this page. If the bill was paid by a receipt recorded under **Payments** or imported from the ledger, the page asks you to void that receipt under **Payments** instead. | Collecting when the tenant uploaded a GCash receipt — confirm it under **Payments** → **Pending verification** instead (the button will say so). Also not for a unit with no open invoice for this cycle: use **Add next period** first, or **Payments**. |
 | Expense row | Open that expense’s detail. | `/admin/financial/expenses/[id]` (**Edit Expense** / **Delete**). | Adding a new expense. |
+| **Config** | Set the default rent, water, electric, and move-in deposits for the billing period on screen. | Beside **Print**. Opens a side panel. Each apartment is an accordion (open by default). Click **Edit** on one apartment at a time to change its amounts. Fields: **Rent**, **Water**, **Electric**, **Security deposit**, **Advance deposit**, **Utility deposit**. Starts at rent 4800, deposits 9600 / 4800 / 1000, Villasol water 153, Balibago water 194, electric 42. Rent and utility defaults are display only (not paid / Mark paid). Deposit defaults also fill **Set occupant**. **Save** confirms and updates only that apartment. **Use defaults** / **Cancel** apply to the apartment being edited. | Entering one unit’s different bill, rent, or move-in money. |
 | **Print** | Paper copy of the ledger on screen. | Browser print dialog. | Excel export — this page has no Export button. |
 | **All reports** | Leave this ledger for another report. | Back to `/admin/reports`. | Switching buildings — use the apartment buttons. |
 
@@ -39,29 +39,30 @@ Use this table for the video walkthrough and for day-to-day.
 **Header**
 - Copy: **Who paid in each building this cycle. Open the next period, then add electric, water, and expenses.**
 - **All reports** — back to the reports hub.
+- **Config** — side panel for this billing period. **Rates** lists Balibago and Villasol, each with **Rent**, **Water**, **Electric**, and move-in **Security deposit** / **Advance deposit** / **Utility deposit** (rent 4800, deposits 9600 / 4800 / 1000, Villasol water 153, Balibago water 194, electric 42). A unit with no amount shows that default, not 0. Deposit defaults also fill **Set occupant**. Hidden on the printed page.
+- **Import CSV** — beside **Print**. Dialog **Import CSV**. Dropzone: **Drop the apartment records spreadsheet or CSV**. Hint: APRT. RECORDS (Balibago left, Villasol right) or `building,unit,electric,water` CSV. **Download CSV template**. Preview columns: **Unit**, **Electric**, **Water**, **Match**. Footer **Cancel** / **Import {n} units** (disabled until at least one row matches a room). Unmatched rows are skipped.
 - **Print** — browser print of the current view (hidden on the printed page itself).
 
-**Apartment + period bar**
-- Apartment buttons: **All apartments**, then each building short name (**Balibago**, **Villasol**). Only one is selected at a time.
-- **Billing period** select — labelled 16th–15th ranges, not calendar months.
+**Apartment tabs**
+- **All apartments**, **Balibago**, and **Villasol** are tabs. The billing period, status counts, unit list, expenses, and summary inside the tab are for the selected apartment. Payment status is only on the status line. These tabs stay at the top while the unit list scrolls.
+- **Billing period** and **Add next period** sit on the right of the apartment tabs. The select is labelled with 16th–15th ranges, not calendar months. That bar stays while the unit list scrolls. Expenses stay in the column on the right, just below the bar.
 - **Add next period** — only if the next cycle is allowed (one period ahead of the current Manila cycle). Dialog title **Add next billing period**. Confirm **Open {short dates}**. **Cancel**. Dialog copy: rent invoices for occupied units (skip if they already exist); then Import CSV / Edit bulk / Add expense; rent payments are recorded from **Payment** on the unit panel, or Payments.
 
-**Status line** (above the ledger)
-- One line for the units on screen: **{n} unpaid**, **{n} partial**, **{n} paid**, **{n} vacant** (plus **{n} new** when there are new tenants), and **{amount} rent still due this cycle** when anything is owed.
+**Status line** (under the tabs and billing period)
+- Counts for the units on screen: **{n} unpaid**, **{n} partial**, **{n} paid**, **{n} new**, **{n} vacant**. A count of 0 is left off. **{amount} rent still due** shows when rent is still owed.
 
 **Empty-period banner** (when collection, electric, water, and expenses are all zero)
 - **Import CSV** or **Edit bulk** for electric and water. **Add expense** on the right. Rent invoices for occupied units are created when you open the next billing period.
 
 **Tenant list toolbar**
-- Hint line: **Rent, electric and water for each unit this cycle.** While editing: **Every unit is ready for electric and water. Untick any unit to skip it. Type 0 to remove a bill.**
-- **Import CSV** — dialog **Import CSV**. Dropzone: **Drop the apartment records spreadsheet or CSV**. Hint: APRT. RECORDS (Balibago left, Villasol right) or `building,unit,electric,water` CSV. **Download CSV template**. Preview columns: **Unit**, **Electric**, **Water**, **Match**. Footer **Cancel** / **Import {n} units** (disabled until at least one row matches a room). Unmatched rows are skipped.
+- Sits at the top of the unit list. Hint line: **Rent, electric and water for each unit this cycle.** While editing: **Every unit is ready for electric and water. Untick any unit to skip it. Type 0 to remove a bill.**
 - **Edit bulk** becomes **Done** while editing, or **Discard changes** when amounts are typed but not saved.
 - While bulk: **Unpaid** / **Paid** select (aria **Bill status for selected units**), **Save utilities**.
 - Header checkbox: **Select all units** / **Clear selection**.
 
 **Tenant list**
 - With **All apartments**, each building has its own table with its name and occupied count at the top. With one building picked, there is one table.
-- With **All apartments**, a **Jump to** bar stays at the top while you scroll. Each button shows the building, its unit count, and how many units are **owing** (or **All paid**). Click one to scroll straight to that building. The building in view is highlighted. **Hide units** / **Show units** on a building heading folds its table so the next building is closer; the building's collection line stays visible.
+- The open tab is the apartment on screen. **All apartments**, **Balibago**, or **Villasol** changes the ledger and the status counts inside that tab. **Hide units** / **Show units** on a building heading folds its table so the next building is closer; the building's collection line stays visible.
 - Columns: **Unit**, **Note**, **Due date**, **Electric**, **Water**, **Rent**. The note field opens when you click the pen, then saves when you leave it. The tenant name stays on the unit panel. **Mark paid** and **Mark unpaid** appear when you hover that fee. **Mark unpaid** is only on a fee that is already paid. **Mark paid** is on unpaid and overdue fees.
 - A paid amount is green with a check. An unpaid amount is black. An overdue amount is red, and the due date on that row is red too. **Vacant** and **New tenant** stay as a short label under rent.
 - Due date is the lease due day mapped into this cycle, or the date paid once rent is collected.
@@ -72,10 +73,9 @@ Use this table for the video walkthrough and for day-to-day.
 **Expenses (right)**
 - **Add expense** — dialog. Required: **Amount**, **Description**, **Date**. **Category**: **Cleaning**, **Maintenance**, **Repair**, **Upgrade**, **Garbage collection**, **Food allowance**, **Fuel / diesel**, **Staff salary**, **Refund**, **Cash allowance**, **Other**. **Apartment** required when **All apartments** is selected. Date must be between the cycle start and end. **Save expense** / **Cancel**.
 - Trash **Delete** (`Delete {description}`) — confirm **Delete expense?** / **Delete “{description}”? This cannot be undone.** The line is cancelled and drops off this cycle.
-- **View all expenses** → `/admin/financial/expenses`.
 - Expenses are listed in two sections, as on the office sheet: **Monthly expenses** (costs that repeat every cycle: cleaning, garbage, diesel, salary, and the building electric and water bills) and **Other expenses** (one-offs: refunds, surveyor, repairs, supplies). Each section shows its item count and subtotal. The **Add expense** dialog has **Shows under**, which is set from the category (cleaning, garbage collection, fuel / diesel and staff salary start as Monthly) and can be changed.
 - Each row shows the description, then date, apartment, and category underneath, with the **Amount** on the right. Empty: **No expenses this period. Use Add expense to record one.** Footer **Total expenses**.
-- A building electric or water bill that you add as an expense (for example **Electric Bill Aprt-1 Balibago - June**) is counted once. The **Electricity — all units** and **Water — all units** lines from unit readings only appear when no building bill was entered for that apartment.
+- A building electric or water bill that you add as an expense (for example **Electric Bill Aprt-1 Balibago - June**) is counted once. The **Electric - Balibago** and **Water - Villasol** lines from unit readings only appear when no building bill was entered for that apartment.
 
 **Occupancy**
 - One block per apartment: **Occupied** (units with a tenant, plus **& Store** when the store is rented) and **Vacant**. **Admin** is not counted. Units are counted as they were in the cycle on screen.
@@ -111,7 +111,7 @@ Use this table for the video walkthrough and for day-to-day.
 - A unit whose tenant left in the cycle shows **Moved out {date}** and, when a refund expense is recorded for that unit, **refund ₱X**. The unit panel shows the same line.
 
 **Who is in a unit (you never create a lease by hand)**
-- Open a **vacant** unit and click **Set occupant**. Name, phone, email and move-in date are optional. Click **Move in**. The system creates the tenant and the lease at the **unit's rent**, marks the unit occupied, and creates the rent invoice for the cycle on screen, so **Mark paid** works straight away. A blank name keeps the stand-in "Tenant Unit N".
+- Open a **vacant** unit and click **Set occupant**. Name, phone, email and move-in date are optional. **Security deposit**, **Advance deposit**, and **Utility deposit** are required and must be greater than 0. **Move in** stays off until all three are entered. The system creates the tenant and the lease at the **unit's rent**, records those three payments, marks the unit occupied, and creates the rent invoice for the cycle on screen. A blank name keeps the stand-in "Tenant Unit N".
 - Open an occupied unit and click **Edit occupant** to correct the name, phone, email or move-in date. This is how the stand-in names ("Tenant Unit 5") become real names. The lease and rent stay as they are.
 - **Agreed rent** is only for an exception. Leave it empty and the lease follows the unit's rent. If you type a different amount, the dialog tells you the lease will charge that instead.
 - **Move out** (bottom of the unit panel) asks for the last day in the unit, ends the tenancy, keeps the lease as history and marks the unit vacant.
@@ -144,13 +144,13 @@ https://youtu.be/UnoXLo2l17U
 
 ## Move in, move out and occupant details
 
-- **Set occupant (vacant unit):** name is optional. You can enter the security deposit, advance rent and utility deposit received at move-in, and the date they were paid. They are recorded as payments and in the deposit ledger. A draft lease agreement is prepared when a real name is entered; a blank name keeps the stand-in "Tenant Unit N".
+- **Set occupant (vacant unit):** name is optional. **Security deposit**, **Advance deposit**, and **Utility deposit** are required (each greater than 0), plus the date they were paid. They are recorded as payments and in the deposit ledger. A draft lease agreement is prepared when a real name is entered; a blank name keeps the stand-in "Tenant Unit N".
 - **Move out:** if the tenant holds a deposit or has unpaid invoices, the dialog shows them. Choose how much of the deposit to apply to unpaid invoices (oldest first), how much to refund, and how much to keep. Anything unissued after the last day is cancelled.
 
 ## Export, status report, billing period and move-out notes
 
 - **Export:** the Export menu on Apartment records downloads the period as CSV or PDF, and the status report as CSV or PDF. The records CSV can be imported again with Import CSV.
-- **Status report:** open it from the Status report button, or go to `/admin/reports/apartment-records/status`. Units are grouped as overdue, unpaid, part paid, paid and vacant, with what is owed and the monthly rent lost to vacant units.
+- **Status report:** open `/admin/reports/apartment-records/status`. Units are grouped as overdue, unpaid, part paid, paid and vacant, with what is owed and the monthly rent lost to vacant units. The Export menu can also download it as CSV or PDF.
 - **Billing period:** Settings → System → Billing period. Choose "Half-month (16th to 15th)" (December = Nov 16 to Dec 15) or "Per month (calendar month)" (December = Dec 1 to Dec 31). One setting for all properties. After the 16th, "today's period" moves to the next one.
 - **Move-out note:** the Move out dialog writes a note about how the security deposit was applied, refunded or kept. You can edit it. It is saved on the lease and in the unit's history. A last day in the future is not accepted.
 - **Dashboard:** the money block uses the same numbers as Apartment records: total collection (rent, utilities, advance and deposits), electricity, water and other expenses, net income (collections − expenses), deposit collected, deposit balance, and the grand total.

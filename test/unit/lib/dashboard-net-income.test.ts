@@ -41,8 +41,8 @@ describe('classifyDashboardExpense', () => {
   });
 
   it('counts the all-units electric and water rollups', () => {
-    expect(classifyDashboardExpense({ category: 'electricity', description: 'Electricity — all units', source: 'unit_utility' })).toBe('electricity');
-    expect(classifyDashboardExpense({ category: 'water', description: 'Water — all units', source: 'unit_utility' })).toBe('water');
+    expect(classifyDashboardExpense({ category: 'electricity', description: 'Electric - Balibago', source: 'unit_utility' })).toBe('electricity');
+    expect(classifyDashboardExpense({ category: 'water', description: 'Water - Villasol', source: 'unit_utility' })).toBe('water');
   });
 
   it('leaves everything else as other', () => {

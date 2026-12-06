@@ -54,6 +54,28 @@ export interface DashboardMoney {
   depositBalance: number;
 }
 
+/** One line inside an expanded money-summary row. */
+export interface MoneyBreakdownLine {
+  label: string;
+  amount: number;
+  buildingId: string | null;
+  /** Apartment name, shown when more than one apartment is in the list. */
+  note?: string;
+}
+
+/** Parts of each money-summary figure. Lines carry a building id so a property filter can keep its own. */
+export interface DashboardMoneyBreakdown {
+  collection: MoneyBreakdownLine[];
+  electricity: MoneyBreakdownLine[];
+  water: MoneyBreakdownLine[];
+  other: MoneyBreakdownLine[];
+  depositCollected: MoneyBreakdownLine[];
+  depositBalance: MoneyBreakdownLine[];
+  previousCollection: MoneyBreakdownLine[];
+  thisPeriod: MoneyBreakdownLine[];
+  overallCollection: MoneyBreakdownLine[];
+}
+
 export interface WaterfallStep {
   label: string;
   value: number;
@@ -140,6 +162,7 @@ export interface PortfolioLedgerData {
   kpis: LedgerKpis;
   waterfall: WaterfallStep[];
   money: DashboardMoney;
+  moneyBreakdown?: DashboardMoneyBreakdown;
   grandTotal: number;
   properties: PropertyCardData[];
   rentRoll: RentRollRow[];
