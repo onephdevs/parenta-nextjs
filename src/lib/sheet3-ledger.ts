@@ -15,7 +15,7 @@
  * sheet alone) and after it (against what was saved), so a wrong total is caught either way.
  */
 
-import { parseCsvGrid } from '@/lib/collection-opening-sheet';
+import { dayBefore, parseCsvGrid } from '@/lib/collection-opening-sheet';
 
 export type Sheet3BuildingKey = 'apt1' | 'apt2';
 
@@ -712,6 +712,24 @@ export function validateSheet3(
   }
 
   return { issues, totals };
+}
+
+/**
+ * The sheet's "Previous Total Collection" is Balibago's running total, typed in by hand.
+ * It stands the day before this cycle, and it replaces that apartment's opening balance on import.
+ */
+export function previousOpeningFromSheet(
+  declared: { previousCollection: number | null },
+  periodStart: string
+): { amount: number; asOfDate: string } | null {
+  if (declared.previousCollection == null) return null;
+  return { amount: declared.previousCollection, asOfDate: dayBefore(periodStart) };
+}
+
+/** A later sheet replaces the opening. An older sheet must not roll a newer balance backward. */
+export function shouldReplaceOpening(existingAsOf: string | null, sheetAsOf: string): boolean {
+  if (!existingAsOf) return true;
+  return sheetAsOf >= existingAsOf.slice(0, 10);
 }
 
 /** Where an expense with no date goes: the last day of the first month of the cycle. */

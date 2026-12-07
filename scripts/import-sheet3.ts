@@ -36,6 +36,9 @@ async function main() {
   console.log(`  Total collection      ${money(t.totalCollection)}`);
   console.log(`  Expenses              ${money(t.totalExpenses)}`);
   console.log(`  Grand total           ${money(t.grandTotal)}  (sheet: ${money(model.declared.grandTotal ?? 0)})`);
+  if (model.declared.previousCollection != null) {
+    console.log(`  Previous collection   ${money(model.declared.previousCollection)}  (saved as Balibago's opening, the day before this period)`);
+  }
   console.log(`  Occupied              Balibago ${t.occupied.apt1Units} units${t.occupied.apt1Store ? ' + Store' : ''}, Villasol ${t.occupied.apt2Units} units`);
   console.log(`  Vacant                Balibago ${t.vacant.apt1Units}, Villasol ${t.vacant.apt2Units}`);
 

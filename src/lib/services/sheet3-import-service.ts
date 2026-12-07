@@ -19,12 +19,15 @@ import { deletePayment } from '@/lib/api/payments';
 import { invalidateDashboardCache } from '@/lib/cache/memory-cache';
 import { buildingUtilityKind, isMonthlyByDefault } from '@/lib/apartment-expense-rules';
 import { ensureLeaseForUnit, moveOutUnit, UnitLeaseError } from '@/lib/services/unit-lease-service';
+import { saveOpeningBalance } from '@/lib/services/collection-opening-balance';
 import {
   addMonthsIso,
   classifyExpense,
   computeSheet3Totals,
   expenseFallbackDate,
+  previousOpeningFromSheet,
   sheetAmount,
+  shouldReplaceOpening,
   utilityPaymentAmount,
   validateSheet3,
   type Sheet3BuildingKey,
@@ -407,6 +410,8 @@ export interface ImportResult {
   utilityBills: number;
   expenses: number;
   vacantUnits: number;
+  /** Balibago's previous collection saved from the sheet, or null when the sheet has none. */
+  previousCollection: number | null;
 }
 
 async function insertPayment(
@@ -464,6 +469,7 @@ export async function importSheet3(
     utilityBills: 0,
     expenses: 0,
     vacantUnits: 0,
+    previousCollection: null,
   };
 
   if (options.allowExistingLeases) {
@@ -705,8 +711,45 @@ export async function importSheet3(
     );
   }
 
+  result.previousCollection = await syncPreviousCollection(model, context);
+
   invalidateDashboardCache();
   return result;
+}
+
+/**
+ * The sheet's Previous Total Collection is Balibago's running total. Save it as that apartment's
+ * opening balance, as of the day before the cycle, so Previous collection on the dashboard matches
+ * the sheet. A later sheet replaces it. An older sheet leaves a newer balance alone.
+ */
+async function syncPreviousCollection(model: Sheet3Model, context: AppContext): Promise<number | null> {
+  const opening = previousOpeningFromSheet(model.declared, model.periodStart);
+  const building = context.buildings.apt1;
+  if (!opening || !building) return null;
+
+  const existing = await pool.query<{ as_of: string; amount: string }>(
+    `SELECT as_of_date::text AS as_of, amount::text AS amount
+     FROM collection_opening_balances
+     WHERE building_id = $1::uuid`,
+    [building.id]
+  );
+  const row = existing.rows[0];
+  const existingAsOf = row?.as_of ? row.as_of.slice(0, 10) : null;
+  if (row && !shouldReplaceOpening(existingAsOf, opening.asOfDate)) return Number(row.amount);
+  if (existingAsOf === opening.asOfDate && Math.abs(Number(row.amount) - opening.amount) < 0.01) {
+    return opening.amount;
+  }
+
+  await saveOpeningBalance({
+    buildingId: building.id,
+    amount: opening.amount,
+    asOfDate: opening.asOfDate,
+    source: 'sheet',
+    sourceLabel: `Sheet ${model.periodStart} to ${model.periodEnd}`,
+    startDate: model.periodStart,
+    endDate: model.periodEnd,
+  });
+  return opening.amount;
 }
 
 // ---------------------------------------------------------------------------
@@ -847,6 +890,14 @@ export async function verifySheet3Import(model: Sheet3Model): Promise<VerifyChec
   ];
   for (const [name, actual, expected] of pairs) {
     check(name, actual != null && expected != null && near(Number(actual), Number(expected)), `app ${actual}, sheet ${expected}`);
+  }
+
+  if (model.declared.previousCollection != null) {
+    check(
+      'Apartment records: previous collection',
+      near(records.runningTotals.previous, model.declared.previousCollection),
+      `app ${records.runningTotals.previous}, sheet ${model.declared.previousCollection}`
+    );
   }
 
   return checks;

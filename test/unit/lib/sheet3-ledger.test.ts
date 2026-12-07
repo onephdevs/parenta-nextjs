@@ -6,8 +6,10 @@ import {
   classifyExpense,
   computeSheet3Totals,
   parseSheet3,
+  previousOpeningFromSheet,
   sheetAmount,
   sheetDate,
+  shouldReplaceOpening,
   validateSheet3,
 } from '@/lib/sheet3-ledger';
 
@@ -142,5 +144,30 @@ describe('expenses', () => {
     const totals = computeSheet3Totals(parseSheet3(csv));
     expect(totals.netAfterExpenses).toBe(138439);
     expect(totals.afterAllowance).toBe(118439);
+  });
+});
+
+describe('previous collection on import', () => {
+  const june = parseSheet3(csv);
+  const october = parseSheet3(
+    fs.readFileSync(path.join(process.cwd(), 'data/imports/apartment-records-2026-10-16.csv'), 'utf8')
+  );
+
+  it('reads each sheet’s previous total and dates it the day before the period', () => {
+    expect(previousOpeningFromSheet(june.declared, june.periodStart)).toEqual({
+      amount: 5980891,
+      asOfDate: '2026-06-15',
+    });
+    expect(previousOpeningFromSheet(october.declared, october.periodStart)).toEqual({
+      amount: 6607440,
+      asOfDate: '2026-10-15',
+    });
+  });
+
+  it('lets a later sheet replace the opening and keeps a newer one', () => {
+    expect(shouldReplaceOpening(null, '2026-06-15')).toBe(true);
+    expect(shouldReplaceOpening('2026-06-15', '2026-10-15')).toBe(true);
+    expect(shouldReplaceOpening('2026-10-15', '2026-10-15')).toBe(true);
+    expect(shouldReplaceOpening('2026-10-15', '2026-06-15')).toBe(false);
   });
 });
