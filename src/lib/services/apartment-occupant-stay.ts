@@ -767,6 +767,9 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
     roomId: lease.room_id,
     window,
   };
+  // One parameter list for every module query. Postgres refuses a bound value the
+  // statement never mentions, so a query that does not filter on the lease, the
+  // person, or the unit still names that value (`IS NOT DISTINCT FROM` itself).
   const args = [scope.assignmentId, scope.tenantId, scope.roomId, window.start, window.end];
 
   const [
@@ -876,7 +879,9 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
                 LIMIT 1
               ) AS item_type
        FROM invoices i
-       WHERE i.tenant_id = $2::uuid
+       WHERE $1::uuid IS NOT NULL
+         AND $3::uuid IS NOT DISTINCT FROM $3::uuid
+         AND i.tenant_id = $2::uuid
          AND i.invoice_status IS DISTINCT FROM 'cancelled'
          AND COALESCE(i.billing_period_start, i.issue_date, i.due_date) <= $5::date
          AND COALESCE(i.billing_period_end, i.due_date, i.issue_date) >= $4::date
@@ -886,7 +891,8 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
     pool.query(
       `SELECT d.id::text, d.tenant_id::text, d.room_id::text, d.document_name, d.document_type, d.created_at
        FROM documents d
-       WHERE d.tenant_id = $2::uuid
+       WHERE $1::uuid IS NOT NULL
+         AND d.tenant_id = $2::uuid
          AND (d.room_id = $3::uuid OR d.room_id IS NULL)
          AND d.created_at::date BETWEEN $4::date AND $5::date
        ORDER BY d.created_at, d.id`,
@@ -896,7 +902,8 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
       `SELECT e.id::text, e.document_id::text, e.signer_role, e.signer_name, e.signed_at, d.document_name
        FROM lease_signature_events e
        JOIN documents d ON d.id = e.document_id
-       WHERE d.tenant_id = $2::uuid
+       WHERE $1::uuid IS NOT NULL
+         AND d.tenant_id = $2::uuid
          AND (d.room_id = $3::uuid OR d.room_id IS NULL)
          AND d.created_at::date BETWEEN $4::date AND $5::date
        ORDER BY e.signed_at, e.id`,
@@ -906,7 +913,9 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
       `SELECT ub.id::text, ub.utility_type, ub.amount, ub.due_date,
               ub.billing_period_start, ub.billing_period_end, ub.bill_status
        FROM utility_bills ub
-       WHERE ub.room_id = $3::uuid
+       WHERE $1::uuid IS NOT NULL
+         AND $2::uuid IS NOT DISTINCT FROM $2::uuid
+         AND ub.room_id = $3::uuid
          AND ub.parent_bill_id IS NULL
          AND ub.billing_period_start <= $5::date
          AND ub.billing_period_end >= $4::date
@@ -917,7 +926,9 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
     pool.query(
       `SELECT e.id::text, e.room_id::text, e.amount, e.expense_date, e.category, e.description
        FROM expenses e
-       WHERE e.room_id = $3::uuid
+       WHERE $1::uuid IS NOT NULL
+         AND $2::uuid IS NOT DISTINCT FROM $2::uuid
+         AND e.room_id = $3::uuid
          AND e.expense_date BETWEEN $4::date AND $5::date
          AND ${EXPENSE_LIVE}
        ORDER BY e.expense_date, e.id`,
@@ -926,7 +937,8 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
     pool.query(
       `SELECT id::text, title, status, priority, request_date
        FROM maintenance_requests
-       WHERE tenant_id = $2::uuid
+       WHERE $1::uuid IS NOT NULL
+         AND tenant_id = $2::uuid
          AND room_id = $3::uuid
          AND request_date::date BETWEEN $4::date AND $5::date
        ORDER BY request_date, id`,
@@ -935,7 +947,8 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
     pool.query(
       `SELECT id::text, first_name, last_name, relationship_to_tenant, move_in_date, move_out_date
        FROM occupants
-       WHERE tenant_id = $2::uuid
+       WHERE $1::uuid IS NOT NULL
+         AND tenant_id = $2::uuid
          AND room_id = $3::uuid
          AND COALESCE(move_in_date, $4::date) <= $5::date
          AND COALESCE(move_out_date, $5::date) >= $4::date
@@ -946,7 +959,8 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
       `SELECT aa.id::text, a.asset_name, a.asset_type, aa.assignment_date, aa.return_date, aa.assignment_status
        FROM asset_assignments aa
        JOIN assets a ON a.id = aa.asset_id
-       WHERE aa.tenant_id = $2::uuid
+       WHERE $1::uuid IS NOT NULL
+         AND aa.tenant_id = $2::uuid
          AND aa.room_id = $3::uuid
          AND aa.assignment_date <= $5::date
          AND COALESCE(aa.return_date, $5::date) >= $4::date
@@ -963,7 +977,9 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
     pool.query(
       `SELECT id::text, period_start, period_end, body, created_at
        FROM apartment_period_notes
-       WHERE room_id = $3::uuid
+       WHERE $1::uuid IS NOT NULL
+         AND $2::uuid IS NOT DISTINCT FROM $2::uuid
+         AND room_id = $3::uuid
          AND period_start <= $5::date
          AND period_end >= $4::date
        ORDER BY period_start, id`,
@@ -972,7 +988,9 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
     pool.query(
       `SELECT id::text, communication_type, subject, message, direction, communication_date
        FROM communications
-       WHERE tenant_id = $2::uuid
+       WHERE $1::uuid IS NOT NULL
+         AND $3::uuid IS NOT DISTINCT FROM $3::uuid
+         AND tenant_id = $2::uuid
          AND communication_date::date BETWEEN $4::date AND $5::date
        ORDER BY communication_date, id`,
       args
@@ -1009,7 +1027,9 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
       `SELECT lfa.id::text, lfa.invoice_id::text, lfa.late_fee_invoice_id::text, lfa.fee_amount, lfa.status, lfa.waived_reason
        FROM late_fee_applications lfa
        JOIN invoices i ON i.id = lfa.invoice_id
-       WHERE lfa.tenant_id = $2::uuid
+       WHERE $1::uuid IS NOT NULL
+         AND $3::uuid IS NOT DISTINCT FROM $3::uuid
+         AND lfa.tenant_id = $2::uuid
          AND i.invoice_status IS DISTINCT FROM 'cancelled'
          AND COALESCE(i.billing_period_start, i.issue_date, i.due_date) <= $5::date
          AND COALESCE(i.billing_period_end, i.due_date, i.issue_date) >= $4::date
@@ -1053,18 +1073,19 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
               al.actor_role, al.actor_user_id, u.first_name, u.last_name, u.email
        FROM activity_log al
        LEFT JOIN users u ON u.id = al.actor_user_id
-       WHERE al.created_at::date BETWEEN $4::date AND $5::date
+       WHERE $2::uuid IS NOT DISTINCT FROM $2::uuid
+         AND al.created_at::date BETWEEN $4::date AND $5::date
          AND (
-           al.metadata->>'roomId' = $3
-           OR (al.entity_type = 'room' AND al.entity_id::text = $3)
+           al.metadata->>'roomId' = $3::text
+           OR (al.entity_type = 'room' AND al.entity_id::text = $3::text)
            OR (
              al.action_type IN ('tenant.assigned', 'tenant.unassigned')
              AND al.entity_type = 'lease'
-             AND al.entity_id::text = $1
+             AND al.entity_id::text = $1::text
            )
          )
        ORDER BY al.created_at DESC
-       LIMIT $6`,
+       LIMIT $6::int`,
       [...args, STAY_CHANGE_LIMIT + 1]
     ),
   ]);
