@@ -21,6 +21,7 @@ function fixtureStay(): OccupantStay {
     window: { start: '2026-06-01', end: '2026-07-15' },
     monthlyRent: 5000,
     leaseNote: 'Quiet tenant',
+    noticeDate: null,
     badge: 'terminated',
     statement: [
       { label: 'Collection', amount: 5000, kind: 'line' },
@@ -46,6 +47,7 @@ function fixtureStay(): OccupantStay {
     credits: [],
     invoices: [],
     utilities: [],
+    readings: [],
     expenses: [],
     documents: [
       {
@@ -82,6 +84,7 @@ describe('occupant stay export', () => {
     expect(names).toEqual([
       'Summary',
       'Cycles',
+      'Readings',
       'Payments',
       'Deposits',
       'Invoices',

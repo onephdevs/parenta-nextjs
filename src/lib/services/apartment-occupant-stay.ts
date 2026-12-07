@@ -48,7 +48,15 @@ export interface StayScope {
   window: StayWindow;
 }
 
-export type StayLineKind = 'line' | 'deduct' | 'total' | 'note';
+/** Another lease used to decide which stay owns a shared day. */
+export interface StayNeighbor {
+  assignmentId: string;
+  tenantId: string;
+  roomId: string;
+  window: StayWindow;
+}
+
+export type StayLineKind = 'line' | 'subtotal' | 'deduct' | 'total' | 'note';
 
 export interface StayStatementLine {
   label: string;
@@ -89,6 +97,12 @@ export interface StayPaymentInput {
   paymentMethod?: string | null;
   notes?: string | null;
   reference?: string | null;
+  /** Amount on the payment before a split receipt was reduced to this stay. */
+  recordedAmount?: number | null;
+  /** Uploaded GCash or bank screenshot. */
+  receiptHref?: string | null;
+  /** Set when this payment is the deposit on the reservation that became this lease. */
+  reservationAssignmentId?: string | null;
 }
 
 export interface StayExpenseInput {
@@ -107,6 +121,7 @@ export interface StayDocumentInput {
   createdAt?: string | null;
   documentType?: string | null;
   documentName?: string | null;
+  filePath?: string | null;
 }
 
 export interface StayInvoiceInput {
@@ -131,6 +146,23 @@ export interface StayUtilityInput {
   billingPeriodStart?: string | null;
   billingPeriodEnd?: string | null;
   billStatus?: string | null;
+  previousReading?: number | null;
+  currentReading?: number | null;
+}
+
+export interface StayReading {
+  id: string;
+  utilityType: string;
+  date: string | null;
+  previous: number | null;
+  current: number | null;
+  usage: number | null;
+}
+
+export interface StayAllocationInput {
+  paymentId: string;
+  invoiceId: string;
+  amount: number;
 }
 
 export interface StayDepositInput {
@@ -139,6 +171,8 @@ export interface StayDepositInput {
   transactionType: string;
   transactionDate?: string | null;
   description?: string | null;
+  /** A reservation deposit paid before move-in still belongs on this stay. */
+  pinned?: boolean;
 }
 
 export interface StayLateFeeInput {
@@ -156,8 +190,20 @@ export interface StayMoveOutMoney {
   depositReturnAmount?: number | null;
 }
 
+export interface StaySettlementInput {
+  transactionDate?: string | null;
+  assignmentId?: string | null;
+  paymentId?: string | null;
+  tenantId?: string | null;
+  roomId?: string | null;
+  invoiceId?: string | null;
+  reservationAssignmentId?: string | null;
+}
+
 export interface StayAssemblyInput {
   scope: StayScope;
+  /** Other leases for this person and this unit. Used when a date could belong to two stays. */
+  neighbors?: StayNeighbor[];
   payments: StayPaymentInput[];
   expenses: StayExpenseInput[];
   documents: StayDocumentInput[];
@@ -166,6 +212,8 @@ export interface StayAssemblyInput {
   deposits: StayDepositInput[];
   lateFees: StayLateFeeInput[];
   moveOut: StayMoveOutMoney | null;
+  /** How a receipt was split across invoices. Absent means the whole payment counts. */
+  allocations?: StayAllocationInput[];
 }
 
 export interface AssembledStay {
@@ -275,6 +323,7 @@ export interface OccupantStay {
   window: StayWindow;
   monthlyRent: number;
   leaseNote: string | null;
+  noticeDate: string | null;
   badge: OccupancyHistoryBadge;
   statement: StayStatementLine[];
   cycles: StayCycle[];
@@ -283,6 +332,7 @@ export interface OccupantStay {
   credits: StayCredit[];
   invoices: StayInvoiceInput[];
   utilities: StayUtilityInput[];
+  readings: StayReading[];
   expenses: StayExpenseInput[];
   documents: StayDocument[];
   leaseEvents: StayLeaseEvent[];
@@ -329,6 +379,21 @@ export function stayWindow(
   return { start, end };
 }
 
+/**
+ * The stay ends on the lease end date. When the lease is still open and notice
+ * has been given, it ends on the notice date instead of running through today.
+ */
+export function leaseWindow(
+  startDate: string | Date | null | undefined,
+  endDate: string | Date | null | undefined,
+  plannedMoveOut: string | Date | null | undefined,
+  today?: string
+): StayWindow {
+  const actualEnd = isoDay(endDate);
+  const notice = isoDay(plannedMoveOut);
+  return stayWindow(startDate, actualEnd ?? notice, today);
+}
+
 export function dateInWindow(day: string | Date | null | undefined, window: StayWindow): boolean {
   const iso = isoDay(day);
   if (!iso) return false;
@@ -359,10 +424,39 @@ function blankId(value: string | null | undefined): boolean {
  * A payment after move-out is left out even when it still carries this assignment id.
  */
 export function paymentInStay(payment: StayPaymentInput, scope: StayScope): boolean {
+  if (
+    payment.reservationAssignmentId &&
+    payment.reservationAssignmentId === scope.assignmentId
+  ) {
+    return true;
+  }
   if (!dateInWindow(payment.paymentDate, scope.window)) return false;
   if (payment.assignmentId && payment.assignmentId === scope.assignmentId) return true;
   if (!blankId(payment.assignmentId)) return false;
   return payment.tenantId === scope.tenantId && payment.roomId === scope.roomId;
+}
+
+/**
+ * The pesos from this receipt that belong on the stay. A receipt with no split
+ * counts in full. A split counts the part allocated to this stay's invoices,
+ * plus any unallocated remainder when the receipt itself is this stay.
+ */
+export function paymentShare(
+  payment: StayPaymentInput,
+  allocations: readonly StayAllocationInput[],
+  stayInvoiceIds: ReadonlySet<string>,
+  scope: StayScope
+): number {
+  const rows = allocations.filter((row) => row.paymentId === payment.id);
+  const onStay = paymentInStay(payment, scope);
+  if (rows.length === 0) return onStay ? money(payment.amount) : 0;
+  const here = rows
+    .filter((row) => stayInvoiceIds.has(row.invoiceId))
+    .reduce((sum, row) => sum + money(row.amount), 0);
+  const allocated = rows.reduce((sum, row) => sum + money(row.amount), 0);
+  const remainder = round2(money(payment.amount) - allocated);
+  const extra = onStay && remainder > 0 ? remainder : 0;
+  return round2(here + extra);
 }
 
 /** A unit expense inside the stay. A building expense with no unit is left out. */
@@ -373,13 +467,173 @@ export function expenseInStay(expense: StayExpenseInput, scope: StayScope): bool
 
 /**
  * A document for this tenant dated inside the stay, tagged to this unit or to no unit.
- * A file tagged to a different unit is left out. A lease agreement with no unit is included.
+ * A file tagged to a different unit is left out. A lease with no unit stays with the
+ * lease that owns that day when the person has another stay then.
  */
-export function documentInStay(document: StayDocumentInput, scope: StayScope): boolean {
+export function documentInStay(
+  document: StayDocumentInput,
+  scope: StayScope,
+  neighbors?: StayNeighbor[]
+): boolean {
   if (document.tenantId !== scope.tenantId) return false;
-  if (!dateInWindow(document.createdAt, scope.window)) return false;
-  if (blankId(document.roomId)) return true;
-  return document.roomId === scope.roomId;
+  const day = isoDay(document.createdAt);
+  if (!day || !dateInWindow(day, scope.window)) return false;
+  if (!blankId(document.roomId) && document.roomId !== scope.roomId) return false;
+  if (!neighbors) return true;
+  return stayOwnsDate(day, scope, neighbors, blankId(document.roomId) ? 'tenant' : 'room');
+}
+
+/**
+ * True when this stay is the one that should keep a record dated `day`.
+ * A later lease that also covers the day wins. Same start date: the smaller id wins,
+ * so the row is not copied onto both stays.
+ */
+export function stayOwnsDate(
+  day: string,
+  scope: StayScope,
+  neighbors: StayNeighbor[],
+  match: 'tenant' | 'room'
+): boolean {
+  if (!dateInWindow(day, scope.window)) return false;
+  for (const other of neighbors) {
+    if (other.assignmentId === scope.assignmentId) continue;
+    if (match === 'tenant' && other.tenantId !== scope.tenantId) continue;
+    if (match === 'room' && other.roomId !== scope.roomId) continue;
+    if (!dateInWindow(day, other.window)) continue;
+    const later = other.window.start > scope.window.start;
+    const sameDaySmallerId =
+      other.window.start === scope.window.start && other.assignmentId < scope.assignmentId;
+    if (later || sameDaySmallerId) return false;
+  }
+  return true;
+}
+
+function chargeAnchor(invoice: StayInvoiceInput): string | null {
+  return isoDay(invoice.billingPeriodStart) || isoDay(invoice.issueDate) || isoDay(invoice.dueDate);
+}
+
+/**
+ * An invoice has no unit. It stays with the lease that was open on the day the bill started.
+ * A bill that only runs into this stay after move-in belongs to the previous stay.
+ */
+export function invoiceInStay(
+  invoice: StayInvoiceInput,
+  scope: StayScope,
+  neighbors?: StayNeighbor[]
+): boolean {
+  if (String(invoice.status || '').toLowerCase() === 'cancelled') return false;
+  const anchor = chargeAnchor(invoice);
+  if (!anchor) return false;
+  return stayOwnsDate(anchor, scope, neighbors ?? [], 'tenant');
+}
+
+/**
+ * A meter bill stays with the occupant who was in the unit when the bill started.
+ * It is not copied onto the next stay when the period crosses move-out.
+ * Inside one stay it can still sit on every cycle the period touches.
+ */
+export function utilityInStay(
+  bill: StayUtilityInput,
+  scope: StayScope,
+  neighbors?: StayNeighbor[]
+): boolean {
+  if (String(bill.billStatus || '').toLowerCase() === 'cancelled') return false;
+  const start = isoDay(bill.billingPeriodStart);
+  if (!start) return false;
+  return stayOwnsDate(start, scope, neighbors ?? [], 'room');
+}
+
+/**
+ * A deposit ledger row or a credit belongs here when its payment is this lease,
+ * or the payment never got a lease id and the person and unit match,
+ * or there is no payment and the row names an invoice that belongs to this stay.
+ * A row with neither a payment nor an invoice is left out.
+ */
+export function settlementInStay(
+  row: StaySettlementInput,
+  scope: StayScope,
+  invoiceIds: ReadonlySet<string>,
+  neighbors: StayNeighbor[] = []
+): boolean {
+  if (row.reservationAssignmentId && row.reservationAssignmentId === scope.assignmentId) return true;
+  if (!dateInWindow(row.transactionDate, scope.window)) return false;
+  if (row.assignmentId) return row.assignmentId === scope.assignmentId;
+  if (row.paymentId) {
+    return row.tenantId === scope.tenantId && row.roomId === scope.roomId;
+  }
+  if (row.invoiceId) return invoiceIds.has(row.invoiceId);
+  const day = isoDay(row.transactionDate);
+  if (!day) return false;
+  return stayOwnsDate(day, scope, neighbors, 'tenant');
+}
+
+/** A child bill is the unit charge. A parent that still has children is the building total. */
+export function utilityBillIsUnitCharge(
+  parentBillId: string | null | undefined,
+  hasChildren: boolean
+): boolean {
+  if (!blankId(parentBillId)) return true;
+  return !hasChildren;
+}
+
+/**
+ * A repair, roommate, or appliance. Both the person and the unit name this stay,
+ * or the missing side is filled by whoever owns that day.
+ */
+export function recordInStay(
+  row: { tenantId?: string | null; roomId?: string | null; day?: string | null },
+  scope: StayScope,
+  neighbors: StayNeighbor[] = []
+): boolean {
+  const day = isoDay(row.day);
+  if (!day || !dateInWindow(day, scope.window)) return false;
+  const tenantId = text(row.tenantId);
+  const roomId = text(row.roomId);
+  if (tenantId && tenantId !== scope.tenantId) return false;
+  if (roomId && roomId !== scope.roomId) return false;
+  if (!tenantId && !roomId) return false;
+  if (tenantId && roomId) return true;
+  return stayOwnsDate(day, scope, neighbors, roomId ? 'room' : 'tenant');
+}
+
+/** A follow-up counts when its due date, or the day it was opened, falls in the stay. */
+export function taskInStay(
+  task: {
+    assignmentId?: string | null;
+    tenantId?: string | null;
+    roomId?: string | null;
+    dueDate?: string | null;
+    createdAt?: string | null;
+  },
+  scope: StayScope,
+  neighbors: StayNeighbor[] = []
+): boolean {
+  const day = isoDay(task.dueDate) || isoDay(task.createdAt);
+  if (!day || !dateInWindow(day, scope.window)) return false;
+  if (task.assignmentId && task.assignmentId === scope.assignmentId) return true;
+  if (task.assignmentId) return false;
+  return recordInStay({ tenantId: task.tenantId, roomId: task.roomId, day }, scope, neighbors);
+}
+
+/**
+ * Apartment-records history follows the cycle it names. Other rows were already
+ * limited to this lease by the query.
+ */
+export function activityInStay(
+  row: { createdAt?: string | null; metadata?: Record<string, unknown> | null },
+  scope: StayScope,
+  neighbors: StayNeighbor[] = []
+): boolean {
+  const metadata = row.metadata ?? {};
+  const source = String(metadata.source || '');
+  if (!source.startsWith('apartment-records')) return true;
+  const roomId = text(metadata.roomId);
+  const tenantMeta = text(metadata.tenantId) || text(metadata.tenant_id);
+  if (roomId && roomId !== scope.roomId) return false;
+  if (tenantMeta && tenantMeta !== scope.tenantId) return false;
+  const day = isoDay(metadata.periodStart) || isoDay(row.createdAt);
+  if (!day) return false;
+  return stayOwnsDate(day, scope, neighbors, roomId ? 'room' : 'tenant');
 }
 
 function money(value: unknown): number {
@@ -388,9 +642,10 @@ function money(value: unknown): number {
   return round2(n);
 }
 
-function collectedStatus(status: string | null | undefined): boolean {
+/** Cash the office has received. A partial payment is money in, not a promise. */
+function moneyReceived(status: string | null | undefined): boolean {
   const s = String(status || '').toLowerCase();
-  return s === 'paid' || s === 'completed' || s === 'confirmed';
+  return s === 'paid' || s === 'completed' || s === 'confirmed' || s === 'partial';
 }
 
 function isCheque(method: string | null | undefined): boolean {
@@ -493,27 +748,35 @@ function line(label: string, amount: number, kind: StayLineKind = 'line'): StayS
  */
 export function assembleStayStatement(input: StayAssemblyInput): AssembledStay {
   const { scope } = input;
-  const payments = input.payments.filter((payment) => paymentInStay(payment, scope));
-  const expenses = input.expenses.filter(
-    (expense) => expenseInStay(expense, scope) && !isCashAllowanceCategory(expense.category)
-  );
-  const documents = input.documents.filter((document) => documentInStay(document, scope));
-  const invoices = input.invoices.filter(
-    (invoice) => String(invoice.status || '').toLowerCase() !== 'cancelled' && invoiceOverlaps(invoice, scope.window)
-  );
-  const utilities = input.utilities.filter(
-    (bill) => String(bill.billStatus || '').toLowerCase() !== 'cancelled' && utilityOverlaps(bill, scope.window)
-  );
-  const deposits = input.deposits.filter((deposit) => dateInWindow(deposit.transactionDate, scope.window));
+  const neighbors = input.neighbors;
+  const invoices = input.invoices.filter((invoice) => invoiceInStay(invoice, scope, neighbors));
   const invoiceIds = new Set(invoices.map((invoice) => invoice.id));
+  const payments = input.payments.flatMap((payment) => {
+    const share = paymentShare(payment, input.allocations ?? [], invoiceIds, scope);
+    if (!(share > 0)) return [];
+    return [{ ...payment, amount: share, recordedAmount: money(payment.amount) }];
+  });
+  const expenses = input.expenses.filter((expense) => expenseInStay(expense, scope));
+  const operating = expenses.filter((expense) => !isCashAllowanceCategory(expense.category));
+  const allowanceRows = expenses.filter((expense) => isCashAllowanceCategory(expense.category));
+  const documents = input.documents.filter((document) => documentInStay(document, scope, neighbors));
+  const utilities = input.utilities.filter((bill) => utilityInStay(bill, scope, neighbors));
+  const deposits = input.deposits.filter(
+    (deposit) => deposit.pinned || dateInWindow(deposit.transactionDate, scope.window)
+  );
   const lateFees = input.lateFees.filter((fee) => invoiceIds.has(fee.invoiceId));
   const feeInvoiceIds = new Set(
     lateFees.map((fee) => fee.feeInvoiceId).filter((id): id is string => Boolean(id))
   );
 
   const received = { rent: 0, electric: 0, water: 0, advance: 0, deposit: 0, utility: 0 };
+  let cheque = 0;
   for (const payment of payments) {
-    if (!collectedStatus(payment.paymentStatus) || isCheque(payment.paymentMethod)) continue;
+    if (!moneyReceived(payment.paymentStatus)) continue;
+    if (isCheque(payment.paymentMethod)) {
+      cheque = round2(cheque + money(payment.amount));
+      continue;
+    }
     const bucket = receiptBucket(payment.paymentType, payment.notes);
     if (bucket === 'other') continue;
     received[bucket] = round2(received[bucket] + money(payment.amount));
@@ -521,7 +784,8 @@ export function assembleStayStatement(input: StayAssemblyInput): AssembledStay {
   const collection = round2(
     received.rent + received.electric + received.water + received.advance + received.deposit + received.utility
   );
-  const expenseTotal = round2(expenses.reduce((sum, expense) => sum + money(expense.amount), 0));
+  const expenseTotal = round2(operating.reduce((sum, expense) => sum + money(expense.amount), 0));
+  const allowanceTotal = round2(allowanceRows.reduce((sum, expense) => sum + money(expense.amount), 0));
 
   let rentCharged = 0;
   let pending = 0;
@@ -577,10 +841,21 @@ export function assembleStayStatement(input: StayAssemblyInput): AssembledStay {
     line('Deposits received', received.deposit),
   ];
   if (received.utility !== 0) lines.push(line('Utilities received', received.utility));
+  const net = round2(collection - expenseTotal);
+  const cashForDeposit = round2(net - allowanceTotal);
+  const grandTotal = round2(cashForDeposit + cheque);
+  const splitCash = allowanceTotal !== 0 || cheque !== 0;
+  lines.push(line('Collection', collection), line('Less expenses', expenseTotal, 'deduct'));
+  if (!splitCash) {
+    lines.push(line('Net', net, 'total'));
+  } else {
+    lines.push(line('Net', net, 'subtotal'));
+    if (allowanceTotal !== 0) lines.push(line('Less cash allowance', allowanceTotal, 'deduct'));
+    lines.push(line('Cash for deposit', cashForDeposit, 'subtotal'));
+    if (cheque !== 0) lines.push(line('Plus cheque', cheque));
+    lines.push(line('Grand total', grandTotal, 'total'));
+  }
   lines.push(
-    line('Collection', collection),
-    line('Less expenses', expenseTotal, 'deduct'),
-    line('Net', round2(collection - expenseTotal), 'total'),
     line('Rent charged', rentCharged),
     line('Electric charged', electricCharged),
     line('Water charged', waterCharged)
@@ -619,7 +894,7 @@ export function assembleStayStatement(input: StayAssemblyInput): AssembledStay {
     const rentPayments = payments.filter(
       (payment) =>
         receiptBucket(payment.paymentType, payment.notes) === 'rent' &&
-        collectedStatus(payment.paymentStatus) &&
+        moneyReceived(payment.paymentStatus) &&
         !isCheque(payment.paymentMethod) &&
         dateInWindow(payment.paymentDate, cycleWindow)
     );
@@ -676,6 +951,7 @@ interface AssignmentRow {
   room_id: string;
   start_date: string | Date | null;
   end_date: string | Date | null;
+  planned_move_out_date: string | Date | null;
   monthly_rate: unknown;
   deposit_paid: unknown;
   assignment_status: string | null;
@@ -695,6 +971,7 @@ const ASSIGNMENT_SQL = `
     tra.room_id::text,
     tra.start_date,
     tra.end_date,
+    tra.planned_move_out_date,
     tra.monthly_rate,
     tra.deposit_paid,
     tra.assignment_status,
@@ -760,17 +1037,23 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
   const lease = found.rows[0];
   if (!lease) return null;
 
-  const window = stayWindow(lease.start_date, lease.end_date, manilaToday());
+  const window = leaseWindow(
+    lease.start_date,
+    lease.end_date,
+    lease.planned_move_out_date,
+    manilaToday()
+  );
   const scope: StayScope = {
     assignmentId: lease.id,
     tenantId: lease.tenant_id,
     roomId: lease.room_id,
     window,
   };
-  // One parameter list for every module query. Postgres refuses a bound value the
-  // statement never mentions, so a query that does not filter on the lease, the
-  // person, or the unit still names that value (`IS NOT DISTINCT FROM` itself).
-  const args = [scope.assignmentId, scope.tenantId, scope.roomId, window.start, window.end];
+  // Each query binds only the values it mentions. Postgres rejects a parameter the statement never uses.
+  const leaseId = scope.assignmentId;
+  const tenantId = scope.tenantId;
+  const roomId = scope.roomId;
+  const stayArgs = [leaseId, tenantId, roomId, window.start, window.end];
 
   const [
     siblingRows,
@@ -795,77 +1078,105 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
     reservationRows,
     renewalRows,
     changeRows,
+    readingRows,
   ] = await Promise.all([
     pool.query(
-      `SELECT tra.id::text, tra.tenant_id::text, tra.start_date, tra.end_date, tra.assignment_status,
+      `SELECT tra.id::text, tra.tenant_id::text, tra.room_id::text, tra.start_date, tra.end_date,
+              tra.planned_move_out_date, tra.assignment_status,
               COALESCE(
                 NULLIF(tra.tenant_name_snapshot, ''),
                 TRIM(CONCAT(COALESCE(t.first_name, ''), ' ', COALESCE(t.last_name, '')))
               ) AS tenant_name
        FROM tenant_room_assignments tra
        LEFT JOIN tenants t ON t.id = tra.tenant_id
-       WHERE tra.room_id = $1::uuid`,
-      [scope.roomId]
+       WHERE tra.room_id = $1::uuid
+          OR ($2::uuid IS NOT NULL AND tra.tenant_id = $2::uuid)`,
+      [roomId, tenantId]
     ),
     pool.query(
       `SELECT p.id::text, p.assignment_id::text, p.tenant_id::text, p.room_id::text,
               p.amount, p.payment_type, p.payment_method, p.payment_status,
-              p.payment_date, p.notes, p.reference_number
+              p.payment_date, p.notes, p.reference_number, p.receipt_file_path
        FROM payments p
-       WHERE p.payment_date BETWEEN $4::date AND $5::date
-         AND (
-           p.assignment_id = $1::uuid
-           OR (
-             p.assignment_id IS NULL
-             AND p.tenant_id = $2::uuid
-             AND p.room_id = $3::uuid
+       WHERE (
+           p.payment_date BETWEEN $4::date AND $5::date
+           AND (
+             p.assignment_id = $1::uuid
+             OR (
+               p.assignment_id IS NULL
+               AND p.tenant_id = $2::uuid
+               AND p.room_id = $3::uuid
+             )
            )
          )
+         OR p.id IN (
+           SELECT r.deposit_payment_id FROM reservations r
+           WHERE r.converted_to_assignment_id = $1::uuid
+             AND r.deposit_payment_id IS NOT NULL
+         )
+         OR p.id IN (
+           SELECT pa.payment_id
+           FROM payment_allocations pa
+           JOIN invoices i ON i.id = pa.invoice_id
+           WHERE i.tenant_id = $2::uuid
+             AND COALESCE(i.billing_period_start, i.issue_date, i.due_date) BETWEEN $4::date AND $5::date
+         )
        ORDER BY p.payment_date, p.id`,
-      args
+      stayArgs
     ),
     pool.query(
-      `SELECT dl.id::text, dl.amount, dl.transaction_type, dl.transaction_date, dl.description
+      `SELECT dl.id::text, dl.amount, dl.transaction_type, dl.transaction_date, dl.description,
+              dl.payment_id::text AS payment_id,
+              dl.applied_to_invoice_id::text AS invoice_id,
+              p.assignment_id::text AS assignment_id,
+              p.room_id::text AS payment_room_id,
+              p.payment_date
        FROM deposit_ledger dl
        LEFT JOIN payments p ON p.id = dl.payment_id
-       WHERE dl.tenant_id = $2::uuid
-         AND dl.transaction_date BETWEEN $4::date AND $5::date
+       WHERE (
+           dl.tenant_id = $1::uuid
+           AND dl.transaction_date BETWEEN $2::date AND $3::date
+         )
+         OR dl.payment_id IN (
+           SELECT r.deposit_payment_id FROM reservations r
+           WHERE r.converted_to_assignment_id = $4::uuid
+             AND r.deposit_payment_id IS NOT NULL
+         )
+       ORDER BY dl.transaction_date, dl.id`,
+      [tenantId, window.start, window.end, leaseId]
+    ),
+    pool.query(
+      `SELECT tc.id::text, tc.amount, tc.source, tc.description, tc.status, tc.created_at,
+              tc.payment_id::text AS payment_id,
+              tc.applied_to_invoice_id::text AS invoice_id,
+              p.assignment_id::text AS assignment_id,
+              p.room_id::text AS payment_room_id,
+              p.payment_date
+       FROM tenant_credits tc
+       LEFT JOIN payments p ON p.id = tc.payment_id
+       WHERE tc.tenant_id = $1::uuid
          AND (
-           p.assignment_id = $1::uuid
+           p.assignment_id = $2::uuid
            OR (
              p.id IS NOT NULL
              AND p.assignment_id IS NULL
-             AND p.tenant_id = $2::uuid
-             AND p.room_id = $3::uuid
-           )
-           OR (
-             p.id IS NULL
-             AND dl.transaction_type IN ('applied', 'refund', 'adjustment')
-           )
-         )
-       ORDER BY dl.transaction_date, dl.id`,
-      args
-    ),
-    pool.query(
-      `SELECT tc.id::text, tc.amount, tc.source, tc.description, tc.status, tc.created_at
-       FROM tenant_credits tc
-       LEFT JOIN payments p ON p.id = tc.payment_id
-       WHERE tc.tenant_id = $2::uuid
-         AND (
-           p.assignment_id = $1::uuid
-           OR (
-             p.assignment_id IS NULL
-             AND p.tenant_id = $2::uuid
+             AND p.tenant_id = $1::uuid
              AND p.room_id = $3::uuid
              AND p.payment_date BETWEEN $4::date AND $5::date
            )
            OR (
              tc.payment_id IS NULL
+             AND tc.applied_to_invoice_id IS NOT NULL
+             AND tc.created_at::date BETWEEN $4::date AND $5::date
+           )
+           OR (
+             tc.payment_id IS NULL
+             AND tc.applied_to_invoice_id IS NULL
              AND tc.created_at::date BETWEEN $4::date AND $5::date
            )
          )
        ORDER BY tc.created_at, tc.id`,
-      args
+      [tenantId, leaseId, roomId, window.start, window.end]
     ),
     pool.query(
       `SELECT i.id::text, i.invoice_number, i.issue_date, i.due_date,
@@ -879,126 +1190,127 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
                 LIMIT 1
               ) AS item_type
        FROM invoices i
-       WHERE $1::uuid IS NOT NULL
-         AND $3::uuid IS NOT DISTINCT FROM $3::uuid
-         AND i.tenant_id = $2::uuid
+       WHERE i.tenant_id = $1::uuid
          AND i.invoice_status IS DISTINCT FROM 'cancelled'
-         AND COALESCE(i.billing_period_start, i.issue_date, i.due_date) <= $5::date
-         AND COALESCE(i.billing_period_end, i.due_date, i.issue_date) >= $4::date
+         AND COALESCE(i.billing_period_start, i.issue_date, i.due_date) BETWEEN $2::date AND $3::date
        ORDER BY i.due_date, i.id`,
-      args
+      [tenantId, window.start, window.end]
     ),
     pool.query(
-      `SELECT d.id::text, d.tenant_id::text, d.room_id::text, d.document_name, d.document_type, d.created_at
+      `SELECT d.id::text, d.tenant_id::text, d.room_id::text, d.document_name, d.document_type,
+              d.file_path, d.created_at
        FROM documents d
-       WHERE $1::uuid IS NOT NULL
-         AND d.tenant_id = $2::uuid
-         AND (d.room_id = $3::uuid OR d.room_id IS NULL)
-         AND d.created_at::date BETWEEN $4::date AND $5::date
+       WHERE d.tenant_id = $1::uuid
+         AND (d.room_id = $2::uuid OR d.room_id IS NULL)
+         AND d.created_at::date BETWEEN $3::date AND $4::date
        ORDER BY d.created_at, d.id`,
-      args
+      [tenantId, roomId, window.start, window.end]
     ),
     pool.query(
       `SELECT e.id::text, e.document_id::text, e.signer_role, e.signer_name, e.signed_at, d.document_name
        FROM lease_signature_events e
        JOIN documents d ON d.id = e.document_id
-       WHERE $1::uuid IS NOT NULL
-         AND d.tenant_id = $2::uuid
-         AND (d.room_id = $3::uuid OR d.room_id IS NULL)
-         AND d.created_at::date BETWEEN $4::date AND $5::date
+       WHERE d.tenant_id = $1::uuid
+         AND (d.room_id = $2::uuid OR d.room_id IS NULL)
+         AND d.created_at::date BETWEEN $3::date AND $4::date
        ORDER BY e.signed_at, e.id`,
-      args
+      [tenantId, roomId, window.start, window.end]
     ),
     pool.query(
       `SELECT ub.id::text, ub.utility_type, ub.amount, ub.due_date,
-              ub.billing_period_start, ub.billing_period_end, ub.bill_status
+              ub.billing_period_start, ub.billing_period_end, ub.bill_status,
+              ub.meter_reading_previous, ub.meter_reading_current, ub.parent_bill_id::text
        FROM utility_bills ub
-       WHERE $1::uuid IS NOT NULL
-         AND $2::uuid IS NOT DISTINCT FROM $2::uuid
-         AND ub.room_id = $3::uuid
-         AND ub.parent_bill_id IS NULL
-         AND ub.billing_period_start <= $5::date
-         AND ub.billing_period_end >= $4::date
+       WHERE ub.room_id = $1::uuid
+         AND (
+           ub.parent_bill_id IS NOT NULL
+           OR NOT EXISTS (
+             SELECT 1 FROM utility_bills child WHERE child.parent_bill_id = ub.id
+           )
+         )
+         AND ub.billing_period_start BETWEEN $2::date AND $3::date
          AND ${UTILITY_LIVE}
        ORDER BY ub.billing_period_start, ub.id`,
-      args
+      [roomId, window.start, window.end]
     ),
     pool.query(
       `SELECT e.id::text, e.room_id::text, e.amount, e.expense_date, e.category, e.description
        FROM expenses e
-       WHERE $1::uuid IS NOT NULL
-         AND $2::uuid IS NOT DISTINCT FROM $2::uuid
-         AND e.room_id = $3::uuid
-         AND e.expense_date BETWEEN $4::date AND $5::date
+       WHERE e.room_id = $1::uuid
+         AND e.expense_date BETWEEN $2::date AND $3::date
          AND ${EXPENSE_LIVE}
        ORDER BY e.expense_date, e.id`,
-      args
+      [roomId, window.start, window.end]
     ),
     pool.query(
-      `SELECT id::text, title, status, priority, request_date
+      `SELECT id::text, tenant_id::text, room_id::text, title, status, priority, request_date
        FROM maintenance_requests
-       WHERE $1::uuid IS NOT NULL
-         AND tenant_id = $2::uuid
-         AND room_id = $3::uuid
-         AND request_date::date BETWEEN $4::date AND $5::date
+       WHERE request_date::date BETWEEN $3::date AND $4::date
+         AND (
+           (tenant_id = $1::uuid AND (room_id = $2::uuid OR room_id IS NULL))
+           OR (room_id = $2::uuid AND tenant_id IS NULL)
+         )
        ORDER BY request_date, id`,
-      args
+      [tenantId, roomId, window.start, window.end]
     ),
     pool.query(
-      `SELECT id::text, first_name, last_name, relationship_to_tenant, move_in_date, move_out_date
+      `SELECT id::text, tenant_id::text, room_id::text, first_name, last_name, relationship_to_tenant,
+              move_in_date, move_out_date
        FROM occupants
-       WHERE $1::uuid IS NOT NULL
-         AND tenant_id = $2::uuid
-         AND room_id = $3::uuid
-         AND COALESCE(move_in_date, $4::date) <= $5::date
-         AND COALESCE(move_out_date, $5::date) >= $4::date
+       WHERE room_id = $2::uuid
+         AND (tenant_id = $1::uuid OR tenant_id IS NULL)
+         AND COALESCE(move_in_date, $3::date) <= $4::date
+         AND COALESCE(move_out_date, $4::date) >= $3::date
        ORDER BY move_in_date NULLS LAST, first_name`,
-      args
+      [tenantId, roomId, window.start, window.end]
     ),
     pool.query(
-      `SELECT aa.id::text, a.asset_name, a.asset_type, aa.assignment_date, aa.return_date, aa.assignment_status
+      `SELECT aa.id::text, aa.tenant_id::text, aa.room_id::text, a.asset_name, a.asset_type,
+              aa.assignment_date, aa.return_date, aa.assignment_status
        FROM asset_assignments aa
        JOIN assets a ON a.id = aa.asset_id
-       WHERE $1::uuid IS NOT NULL
-         AND aa.tenant_id = $2::uuid
-         AND aa.room_id = $3::uuid
-         AND aa.assignment_date <= $5::date
-         AND COALESCE(aa.return_date, $5::date) >= $4::date
+       WHERE aa.assignment_date <= $4::date
+         AND COALESCE(aa.return_date, $4::date) >= $3::date
+         AND (
+           (aa.tenant_id = $1::uuid AND (aa.room_id = $2::uuid OR aa.room_id IS NULL))
+           OR (aa.room_id = $2::uuid AND aa.tenant_id IS NULL)
+         )
        ORDER BY aa.assignment_date, a.asset_name`,
-      args
+      [tenantId, roomId, window.start, window.end]
     ),
     pool.query(
-      `SELECT c.id::text, c.title, c.card_status, c.due_at
+      `SELECT c.id::text, c.title, c.card_status, c.due_at, c.created_at,
+              c.assignment_id::text, c.tenant_id::text, c.room_id::text
        FROM pipeline_cards c
-       WHERE c.assignment_id = $1::uuid
+       WHERE COALESCE(c.due_at::date, c.created_at::date) BETWEEN $4::date AND $5::date
+         AND (
+           c.assignment_id = $1::uuid
+           OR c.room_id = $3::uuid
+           OR (c.tenant_id = $2::uuid AND c.room_id IS NULL)
+         )
        ORDER BY c.created_at, c.id`,
-      [scope.assignmentId]
+      stayArgs
     ),
     pool.query(
       `SELECT id::text, period_start, period_end, body, created_at
        FROM apartment_period_notes
-       WHERE $1::uuid IS NOT NULL
-         AND $2::uuid IS NOT DISTINCT FROM $2::uuid
-         AND room_id = $3::uuid
-         AND period_start <= $5::date
-         AND period_end >= $4::date
+       WHERE room_id = $1::uuid
+         AND period_start BETWEEN $2::date AND $3::date
        ORDER BY period_start, id`,
-      args
+      [roomId, window.start, window.end]
     ),
     pool.query(
       `SELECT id::text, communication_type, subject, message, direction, communication_date
        FROM communications
-       WHERE $1::uuid IS NOT NULL
-         AND $3::uuid IS NOT DISTINCT FROM $3::uuid
-         AND tenant_id = $2::uuid
-         AND communication_date::date BETWEEN $4::date AND $5::date
+       WHERE tenant_id = $1::uuid
+         AND communication_date::date BETWEEN $2::date AND $3::date
        ORDER BY communication_date, id`,
-      args
+      [tenantId, window.start, window.end]
     ),
     pool.query(
       `SELECT n.id::text, n.entity_type, n.body, n.created_at
        FROM entity_notes n
-       WHERE (n.entity_type = 'tenant' AND n.entity_id = $2::uuid)
+       WHERE (n.entity_type = 'tenant' AND n.entity_id = $2::uuid AND n.created_at::date BETWEEN $4::date AND $5::date)
           OR (n.entity_type = 'lease' AND n.entity_id = $1::uuid)
           OR (
             n.entity_type = 'payment'
@@ -1016,25 +1328,38 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
             AND n.entity_id IN (
               SELECT d.id FROM documents d
               WHERE d.tenant_id = $2::uuid
-                AND (d.room_id = $3::uuid OR d.room_id IS NULL)
                 AND d.created_at::date BETWEEN $4::date AND $5::date
+                AND (
+                  d.room_id = $3::uuid
+                  OR (
+                    d.room_id IS NULL
+                    AND NOT EXISTS (
+                      SELECT 1 FROM tenant_room_assignments other
+                      WHERE other.tenant_id = d.tenant_id
+                        AND other.id <> $1::uuid
+                        AND other.start_date <= d.created_at::date
+                        AND COALESCE(other.end_date, DATE '9999-12-31') >= d.created_at::date
+                        AND (
+                          other.start_date > $4::date
+                          OR (other.start_date = $4::date AND other.id::text < $1::text)
+                        )
+                    )
+                  )
+                )
             )
           )
        ORDER BY n.created_at, n.id`,
-      args
+      stayArgs
     ),
     pool.query(
       `SELECT lfa.id::text, lfa.invoice_id::text, lfa.late_fee_invoice_id::text, lfa.fee_amount, lfa.status, lfa.waived_reason
        FROM late_fee_applications lfa
        JOIN invoices i ON i.id = lfa.invoice_id
-       WHERE $1::uuid IS NOT NULL
-         AND $3::uuid IS NOT DISTINCT FROM $3::uuid
-         AND lfa.tenant_id = $2::uuid
+       WHERE lfa.tenant_id = $1::uuid
          AND i.invoice_status IS DISTINCT FROM 'cancelled'
-         AND COALESCE(i.billing_period_start, i.issue_date, i.due_date) <= $5::date
-         AND COALESCE(i.billing_period_end, i.due_date, i.issue_date) >= $4::date
+         AND COALESCE(i.billing_period_start, i.issue_date, i.due_date) BETWEEN $2::date AND $3::date
        ORDER BY lfa.created_at, lfa.id`,
-      args
+      [tenantId, window.start, window.end]
     ),
     pool.query(
       `SELECT id::text, moveout_date, actual_moveout_date, status, inspection_passed,
@@ -1053,7 +1378,8 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
       [scope.assignmentId]
     ),
     pool.query(
-      `SELECT id::text, reservation_date, reservation_status, monthly_rate, notes
+      `SELECT id::text, reservation_date, reservation_status, monthly_rate, notes,
+              deposit_payment_id::text
        FROM reservations
        WHERE converted_to_assignment_id = $1::uuid
        ORDER BY reservation_date DESC
@@ -1073,23 +1399,66 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
               al.actor_role, al.actor_user_id, u.first_name, u.last_name, u.email
        FROM activity_log al
        LEFT JOIN users u ON u.id = al.actor_user_id
-       WHERE $2::uuid IS NOT DISTINCT FROM $2::uuid
-         AND al.created_at::date BETWEEN $4::date AND $5::date
-         AND (
-           al.metadata->>'roomId' = $3::text
-           OR (al.entity_type = 'room' AND al.entity_id::text = $3::text)
-           OR (
-             al.action_type IN ('tenant.assigned', 'tenant.unassigned')
-             AND al.entity_type = 'lease'
-             AND al.entity_id::text = $1::text
+       WHERE (
+           al.created_at::date BETWEEN $4::date AND $5::date
+           AND (
+             (
+               al.action_type IN ('tenant.assigned', 'tenant.unassigned')
+               AND al.entity_type = 'lease'
+               AND al.entity_id::text = $1::text
+             )
+             OR (
+               (
+                 al.metadata->>'roomId' = $3::text
+                 OR (al.entity_type = 'room' AND al.entity_id::text = $3::text)
+               )
+               AND (
+                 COALESCE(NULLIF(al.metadata->>'tenantId', ''), NULLIF(al.metadata->>'tenant_id', '')) = $2::text
+                 OR (
+                   COALESCE(NULLIF(al.metadata->>'tenantId', ''), NULLIF(al.metadata->>'tenant_id', '')) IS NULL
+                   AND NOT EXISTS (
+                     SELECT 1 FROM tenant_room_assignments other
+                     WHERE other.room_id = $3::uuid
+                       AND other.id <> $1::uuid
+                       AND other.start_date <= al.created_at::date
+                       AND COALESCE(other.end_date, DATE '9999-12-31') >= al.created_at::date
+                       AND (
+                         other.start_date > $4::date
+                         OR (other.start_date = $4::date AND other.id::text < $1::text)
+                       )
+                   )
+                 )
+               )
+             )
            )
+         )
+         OR (
+           COALESCE(al.metadata->>'source', '') LIKE 'apartment-records%'
+           AND al.metadata->>'roomId' = $3::text
+           AND COALESCE(
+             NULLIF(al.metadata->>'periodStart', ''),
+             al.created_at::date::text
+           )::date BETWEEN $4::date AND $5::date
          )
        ORDER BY al.created_at DESC
        LIMIT $6::int`,
-      [...args, STAY_CHANGE_LIMIT + 1]
+      [...stayArgs, STAY_CHANGE_LIMIT + 1]
+    ),
+    pool.query(
+      `SELECT id::text, utility_type, reading_date, previous_reading, reading_value, usage_calculated
+       FROM utility_meter_readings
+       WHERE room_id = $1::uuid
+         AND reading_date BETWEEN $2::date AND $3::date
+       ORDER BY reading_date, id`,
+      [roomId, window.start, window.end]
     ),
   ]);
 
+  const reservationPaymentIds = new Set(
+    reservationRows.rows
+      .map((row) => text(row.deposit_payment_id))
+      .filter((value): value is string => Boolean(value))
+  );
   const payments = paymentRows.rows.map((row) => ({
     id: String(row.id),
     assignmentId: text(row.assignment_id),
@@ -1102,6 +1471,8 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
     paymentMethod: text(row.payment_method),
     notes: text(row.notes),
     reference: text(row.reference_number),
+    receiptHref: text(row.receipt_file_path) ? `/api/payments/${String(row.id)}/receipt` : null,
+    reservationAssignmentId: reservationPaymentIds.has(String(row.id)) ? lease.id : null,
   }));
   const expenses = expenseRows.rows.map((row) => ({
     id: String(row.id),
@@ -1118,6 +1489,7 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
     createdAt: isoDay(row.created_at),
     documentType: text(row.document_type),
     documentName: text(row.document_name),
+    filePath: text(row.file_path),
   }));
   const invoices = invoiceRows.rows.map((row) => ({
     id: String(row.id),
@@ -1140,15 +1512,53 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
     billingPeriodStart: isoDay(row.billing_period_start),
     billingPeriodEnd: isoDay(row.billing_period_end),
     billStatus: text(row.bill_status),
+    previousReading: row.meter_reading_previous == null ? null : money(row.meter_reading_previous),
+    currentReading: row.meter_reading_current == null ? null : money(row.meter_reading_current),
   }));
-  const deposits = depositRows.rows.map((row) => ({
-    id: String(row.id),
-    amount: money(row.amount),
-    transactionType: String(row.transaction_type || ''),
-    transactionDate: isoDay(row.transaction_date),
-    description: text(row.description),
+  const neighbors: StayNeighbor[] = siblingRows.rows.map((row) => ({
+    assignmentId: String(row.id),
+    tenantId: text(row.tenant_id) || '',
+    roomId: text(row.room_id) || '',
+    window: leaseWindow(
+      row.start_date as string | Date | null,
+      row.end_date as string | Date | null,
+      row.planned_move_out_date as string | Date | null,
+      manilaToday()
+    ),
   }));
-  const lateFees = lateFeeRows.rows.map((row) => ({
+  const stayInvoices = invoices.filter((invoice) => invoiceInStay(invoice, scope, neighbors));
+  const stayUtilities = utilities.filter((bill) => utilityInStay(bill, scope, neighbors));
+  const stayInvoiceIds = new Set(stayInvoices.map((invoice) => invoice.id));
+  const deposits = depositRows.rows
+    .filter((row) =>
+      settlementInStay(
+        {
+          transactionDate: isoDay(row.transaction_date),
+          assignmentId: text(row.assignment_id),
+          paymentId: text(row.payment_id),
+          tenantId: scope.tenantId,
+          roomId: text(row.payment_room_id),
+          invoiceId: text(row.invoice_id),
+          reservationAssignmentId: reservationPaymentIds.has(text(row.payment_id) || '')
+            ? scope.assignmentId
+            : null,
+        },
+          scope,
+          stayInvoiceIds,
+          neighbors
+        )
+      )
+    .map((row) => ({
+      id: String(row.id),
+      amount: money(row.amount),
+      transactionType: String(row.transaction_type || ''),
+      transactionDate: isoDay(row.transaction_date),
+      description: text(row.description),
+      pinned: reservationPaymentIds.has(text(row.payment_id) || ''),
+    }));
+  const lateFees = lateFeeRows.rows
+    .filter((row) => stayInvoiceIds.has(String(row.invoice_id)))
+    .map((row) => ({
     id: String(row.id),
     invoiceId: String(row.invoice_id),
     feeInvoiceId: text(row.late_fee_invoice_id),
@@ -1185,13 +1595,30 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
   );
   const returnTotal = round2(moveOuts.reduce((sum, item) => sum + money(item.depositReturned), 0));
 
+  const allocationRows =
+    payments.length === 0
+      ? { rows: [] as Array<Record<string, unknown>> }
+      : await pool.query(
+          `SELECT payment_id::text, invoice_id::text, allocated_amount
+           FROM payment_allocations
+           WHERE payment_id = ANY($1::uuid[])`,
+          [payments.map((payment) => payment.id)]
+        );
+  const allocations = allocationRows.rows.map((row) => ({
+    paymentId: String(row.payment_id),
+    invoiceId: String(row.invoice_id),
+    amount: money(row.allocated_amount),
+  }));
+
   const assembled = assembleStayStatement({
     scope,
+    neighbors,
     payments,
+    allocations,
     expenses,
     documents: documentsIn,
-    invoices,
-    utilities,
+    invoices: stayInvoices,
+    utilities: stayUtilities,
     deposits,
     lateFees,
     moveOut:
@@ -1201,7 +1628,7 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
   });
 
   const badged = withOccupancyHistoryBadges(
-    siblingRows.rows.map((row) => ({
+    siblingRows.rows.filter((row) => text(row.room_id) === scope.roomId).map((row) => ({
       id: String(row.id),
       tenantId: text(row.tenant_id),
       tenantName: text(row.tenant_name),
@@ -1218,7 +1645,9 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
     name: document.documentName || 'Document',
     type: document.documentType ?? null,
     date: isoDay(document.createdAt),
-    href: `/admin/documents/${document.id}/edit`,
+    href: document.filePath
+      ? `/api/documents/${document.id}/download`
+      : `/admin/documents/${document.id}/edit`,
   }));
 
   const leaseEvents: StayLeaseEvent[] = [];
@@ -1261,21 +1690,35 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
   }
 
   const notes: StayNote[] = [
-    ...noteRows.rows.map((row) => ({
+    ...noteRows.rows
+      .filter((row) => {
+        const day = isoDay(row.period_start);
+        return day != null && stayOwnsDate(day, scope, neighbors, 'room');
+      })
+      .map((row) => ({
       id: String(row.id),
       kind: 'unit' as const,
       date: isoDay(row.period_start),
       title: 'Unit note',
       body: String(row.body || '').trim(),
     })),
-    ...communicationRows.rows.map((row) => ({
+    ...communicationRows.rows
+      .filter((row) => {
+        const day = isoDay(row.communication_date);
+        return day != null && stayOwnsDate(day, scope, neighbors, 'tenant');
+      })
+      .map((row) => ({
       id: String(row.id),
       kind: 'communication' as const,
       date: isoDay(row.communication_date),
       title: text(row.subject) || text(row.communication_type) || 'Message',
       body: String(row.message || '').trim(),
     })),
-    ...entityRows.rows.map((row) => ({
+    ...entityRows.rows.filter((row) => {
+      if (text(row.entity_type) !== 'tenant') return true;
+      const day = isoDay(row.created_at);
+      return day != null && stayOwnsDate(day, scope, neighbors, 'tenant');
+    }).map((row) => ({
       id: String(row.id),
       kind: 'entity' as const,
       date: isoDay(row.created_at),
@@ -1284,7 +1727,14 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
     })),
   ].filter((note) => note.body);
 
-  const changeSlice = changeRows.rows.slice(0, STAY_CHANGE_LIMIT);
+  const ownedChanges = changeRows.rows.filter((row) =>
+    activityInStay(
+      { createdAt: isoDay(row.created_at), metadata: asRecord(row.metadata) },
+      scope,
+      neighbors
+    )
+  );
+  const changeSlice = ownedChanges.slice(0, STAY_CHANGE_LIMIT);
   const changes: StayChange[] = changeSlice.map((row) => {
     const metadata = asRecord(row.metadata);
     const actorName =
@@ -1325,40 +1775,119 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
     window,
     monthlyRent: money(lease.monthly_rate),
     leaseNote: text(lease.notes),
+    noticeDate: isoDay(lease.planned_move_out_date),
     badge,
     statement: assembled.lines,
     cycles: assembled.cycles,
     payments: assembled.payments,
-    deposits: deposits.filter((deposit) => dateInWindow(deposit.transactionDate, window)),
-    credits: creditRows.rows.map((row) => ({
-      id: String(row.id),
-      amount: money(row.amount),
-      source: text(row.source),
-      description: text(row.description),
-      status: text(row.status),
-      date: isoDay(row.created_at),
-    })),
-    invoices,
-    utilities,
+    deposits,
+    credits: creditRows.rows
+      .filter((row) =>
+        settlementInStay(
+          {
+            transactionDate: isoDay(row.created_at),
+            assignmentId: text(row.assignment_id),
+            paymentId: text(row.payment_id),
+            tenantId: scope.tenantId,
+            roomId: text(row.payment_room_id),
+            invoiceId: text(row.invoice_id),
+          },
+          scope,
+          stayInvoiceIds,
+          neighbors
+        )
+      )
+      .map((row) => ({
+        id: String(row.id),
+        amount: money(row.amount),
+        source: text(row.source),
+        description: text(row.description),
+        status: text(row.status),
+        date: isoDay(row.created_at),
+      })),
+    invoices: stayInvoices,
+    utilities: stayUtilities,
+    readings: [
+      ...stayUtilities
+        .filter((bill) => bill.previousReading != null || bill.currentReading != null)
+        .map((bill) => ({
+          id: `bill-${bill.id}`,
+          utilityType: bill.utilityType,
+          date: bill.billingPeriodStart ?? null,
+          previous: bill.previousReading ?? null,
+          current: bill.currentReading ?? null,
+          usage:
+            bill.previousReading != null && bill.currentReading != null
+              ? round2(bill.currentReading - bill.previousReading)
+              : null,
+        })),
+      ...readingRows.rows
+        .filter((row) => {
+          const day = isoDay(row.reading_date);
+          return day != null && stayOwnsDate(day, scope, neighbors, 'room');
+        })
+        .map((row) => ({
+          id: String(row.id),
+          utilityType: String(row.utility_type || ''),
+          date: isoDay(row.reading_date),
+          previous: row.previous_reading == null ? null : money(row.previous_reading),
+          current: row.reading_value == null ? null : money(row.reading_value),
+          usage: row.usage_calculated == null ? null : money(row.usage_calculated),
+        })),
+    ],
     expenses: assembled.expenses,
     documents,
     leaseEvents,
     moveOut,
-    maintenance: maintenanceRows.rows.map((row) => ({
+    maintenance: maintenanceRows.rows
+      .filter((row) =>
+        recordInStay(
+          {
+            tenantId: text(row.tenant_id),
+            roomId: text(row.room_id),
+            day: isoDay(row.request_date),
+          },
+          scope,
+          neighbors
+        )
+      )
+      .map((row) => ({
       id: String(row.id),
       title: text(row.title) || 'Maintenance',
       status: String(row.status || ''),
       priority: text(row.priority),
       requestDate: isoDay(row.request_date),
     })),
-    people: peopleRows.rows.map((row) => ({
+    people: peopleRows.rows
+      .filter((row) => {
+        const tenantId = text(row.tenant_id);
+        const roomId = text(row.room_id);
+        if (tenantId === scope.tenantId && roomId === scope.roomId) return true;
+        return recordInStay(
+          { tenantId, roomId, day: isoDay(row.move_in_date) },
+          scope,
+          neighbors
+        );
+      })
+      .map((row) => ({
       id: String(row.id),
       name: `${text(row.first_name) || ''} ${text(row.last_name) || ''}`.trim() || 'Person',
       relationship: text(row.relationship_to_tenant),
       moveIn: isoDay(row.move_in_date),
       moveOut: isoDay(row.move_out_date),
     })),
-    assets: assetRows.rows.map((row) => ({
+    assets: assetRows.rows
+      .filter((row) => {
+        const tenantId = text(row.tenant_id);
+        const roomId = text(row.room_id);
+        if (tenantId === scope.tenantId && roomId === scope.roomId) return true;
+        return recordInStay(
+          { tenantId, roomId, day: isoDay(row.assignment_date) },
+          scope,
+          neighbors
+        );
+      })
+      .map((row) => ({
       id: String(row.id),
       name: text(row.asset_name) || 'Asset',
       type: text(row.asset_type),
@@ -1366,14 +1895,28 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
       returnedOn: isoDay(row.return_date),
       status: text(row.assignment_status),
     })),
-    tasks: taskRows.rows.map((row) => ({
+    tasks: taskRows.rows
+      .filter((row) =>
+        taskInStay(
+          {
+            assignmentId: text(row.assignment_id),
+            tenantId: text(row.tenant_id),
+            roomId: text(row.room_id),
+            dueDate: isoDay(row.due_at),
+            createdAt: isoDay(row.created_at),
+          },
+          scope,
+          neighbors
+        )
+      )
+      .map((row) => ({
       id: String(row.id),
       title: text(row.title) || 'Task',
       status: String(row.card_status || ''),
-      dueDate: isoDay(row.due_at),
+      dueDate: isoDay(row.due_at) ?? isoDay(row.created_at),
     })),
     notes,
     changes,
-    changesTruncated: changeRows.rows.length > STAY_CHANGE_LIMIT,
+    changesTruncated: ownedChanges.length > STAY_CHANGE_LIMIT,
   };
 }

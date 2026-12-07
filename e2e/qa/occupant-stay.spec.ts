@@ -35,8 +35,19 @@ test('admin opens a unit, then a stay, without changing any record', async ({ pa
   await expect(dialog.getByText('Less expenses', { exact: true })).toBeVisible();
   await expect(dialog.getByText('Deposit collected', { exact: true })).toBeVisible();
   await expect(dialog.getByRole('heading', { name: 'Billing cycles' })).toBeVisible();
-  await expect(dialog.getByRole('link', { name: 'Export' })).toBeVisible();
-  await expect(dialog.getByRole('link', { name: 'Extract' })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Payments' })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Invoices' })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Credits' })).toBeVisible();
+  const exportLink = dialog.getByRole('link', { name: 'Export' });
+  const extractLink = dialog.getByRole('link', { name: 'Extract' });
+  await expect(exportLink).toBeVisible();
+  await expect(extractLink).toBeVisible();
+  const pdf = await page.request.get((await exportLink.getAttribute('href')) || '');
+  expect(pdf.status()).toBe(200);
+  expect((await pdf.body()).subarray(0, 5).toString()).toBe('%PDF-');
+  const excel = await page.request.get((await extractLink.getAttribute('href')) || '');
+  expect(excel.status()).toBe(200);
+  expect((await excel.body()).subarray(0, 2).toString()).toBe('PK');
 
   await dialog.getByRole('button', { name: 'Unit 1' }).click();
   await expect(dialog.getByRole('heading', { name: 'Occupants' })).toBeVisible();

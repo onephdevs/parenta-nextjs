@@ -1,8 +1,9 @@
 /**
- * Read-only pass over real leases. Skipped unless OCCUPANT_STAY_LIVE=1.
- * It does not insert, update, or delete.
+ * Read-only pass over leases. Skipped unless OCCUPANT_STAY_LIVE=1 and the
+ * database host is this machine. A remote host is refused so this file cannot
+ * run against production. The local history database is scripts/local-history-db.sh.
  *
- *   OCCUPANT_STAY_LIVE=1 npx vitest run test/unit/lib/services/apartment-occupant-stay-live.test.ts
+ *   npm run test:stay-history
  */
 import { config } from 'dotenv';
 import path from 'node:path';
@@ -11,7 +12,24 @@ import { describe, expect, it } from 'vitest';
 config({ path: path.resolve(process.cwd(), '.env.local') });
 config({ path: path.resolve(process.cwd(), '.env') });
 
-const live = process.env.OCCUPANT_STAY_LIVE === '1' && Boolean(process.env.DATABASE_URL);
+function databaseHost(url: string): string {
+  try {
+    return new URL(url.replace(/^postgres(?:ql)?:\/\//, 'http://')).hostname;
+  } catch {
+    return '';
+  }
+}
+
+const host = databaseHost(process.env.DATABASE_URL || '');
+const localHost = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+const remoteAllowed = process.env.OCCUPANT_STAY_ALLOW_REMOTE === '1';
+if (process.env.OCCUPANT_STAY_LIVE === '1' && process.env.DATABASE_URL && !localHost && !remoteAllowed) {
+  console.error(
+    `Occupant stay live test skipped: database host "${host || 'unknown'}" is not local. Refusing to use a remote database.`
+  );
+}
+const live =
+  process.env.OCCUPANT_STAY_LIVE === '1' && Boolean(process.env.DATABASE_URL) && (localHost || remoteAllowed);
 
 type Stay = import('@/lib/services/apartment-occupant-stay').OccupantStay;
 
@@ -32,17 +50,24 @@ function assertStay(stay: Stay) {
   if (stay.changesTruncated) expect(stay.changes.length).toBe(200);
 
   for (const payment of stay.payments) {
-    expect(inWindow(payment.paymentDate, stay)).toBe(true);
+    const held =
+      payment.reservationAssignmentId != null && payment.reservationAssignmentId === stay.assignmentId;
+    if (!held) expect(inWindow(payment.paymentDate, stay)).toBe(true);
     const sameLease = payment.assignmentId === stay.assignmentId;
     const unlinked =
       !payment.assignmentId && payment.tenantId === stay.tenantId && payment.roomId === stay.roomId;
-    expect(sameLease || unlinked).toBe(true);
+    expect(sameLease || unlinked || held).toBe(true);
   }
+  let operating = 0;
+  let allowance = 0;
   for (const expense of stay.expenses) {
     expect(expense.roomId).toBe(stay.roomId);
     expect(inWindow(expense.expenseDate, stay)).toBe(true);
-    expect(expense.category === 'cash_allowance' || expense.category === 'owner_draw').toBe(false);
+    if (expense.category === 'cash_allowance' || expense.category === 'owner_draw') allowance += expense.amount;
+    else operating += expense.amount;
   }
+  expect(amount(stay, 'Less expenses')).toBeCloseTo(operating, 2);
+  if (allowance !== 0) expect(amount(stay, 'Less cash allowance')).toBeCloseTo(allowance, 2);
   for (const document of stay.documents) {
     expect(document.href).toContain(document.id);
     expect(inWindow(document.date, stay)).toBe(true);
@@ -62,6 +87,17 @@ function assertStay(stay: Stay) {
     expect(stay.statement.filter((row) => row.label === label)).toHaveLength(1);
   }
   expect(amount(stay, 'Net')).toBeCloseTo(amount(stay, 'Collection') - amount(stay, 'Less expenses'), 2);
+  const grand = stay.statement.find((row) => row.label === 'Grand total');
+  if (grand) {
+    expect(grand.kind).toBe('total');
+    expect(amount(stay, 'Grand total')).toBeCloseTo(
+      amount(stay, 'Collection') -
+        amount(stay, 'Less expenses') -
+        amount(stay, 'Less cash allowance') +
+        amount(stay, 'Plus cheque'),
+      2
+    );
+  }
   const rent = amount(stay, 'Rent charged');
   const electric = amount(stay, 'Electric charged');
   const water = amount(stay, 'Water charged');
@@ -70,10 +106,8 @@ function assertStay(stay: Stay) {
   const deducted = stay.statement.filter((row) => row.label === 'Deposit deducted');
   expect(deducted.length).toBeLessThanOrEqual(1);
   if (deducted[0]) expect(deducted[0].kind).toBe('note');
-  expect(stay.statement.filter((row) => row.kind === 'total').map((row) => row.label)).toEqual([
-    'Net',
-    'Deposit balance',
-  ]);
+  const totals = stay.statement.filter((row) => row.kind === 'total').map((row) => row.label);
+  expect(totals).toEqual(grand ? ['Grand total', 'Deposit balance'] : ['Net', 'Deposit balance']);
 }
 
 describe.skipIf(!live)('live occupant stays', () => {
@@ -146,18 +180,19 @@ describe.skipIf(!live)('live occupant stays', () => {
         {
           kind: 'with-documents',
           sql: `SELECT tra.id::text AS id FROM tenant_room_assignments tra
-            WHERE tra.room_id IN (${apt}) AND EXISTS (
-              SELECT 1 FROM documents d
-              WHERE d.tenant_id = tra.tenant_id AND (d.room_id = tra.room_id OR d.room_id IS NULL)
-            ) LIMIT 1`,
+            JOIN documents d ON d.tenant_id = tra.tenant_id
+              AND (d.room_id = tra.room_id OR d.room_id IS NULL)
+              AND d.created_at::date BETWEEN tra.start_date AND COALESCE(tra.end_date, CURRENT_DATE)
+            WHERE tra.room_id IN (${apt})
+            LIMIT 1`,
         },
         {
           kind: 'with-maintenance',
           sql: `SELECT tra.id::text AS id FROM tenant_room_assignments tra
-            WHERE tra.room_id IN (${apt}) AND EXISTS (
-              SELECT 1 FROM maintenance_requests m
-              WHERE m.tenant_id = tra.tenant_id AND m.room_id = tra.room_id
-            ) LIMIT 1`,
+            JOIN maintenance_requests m ON m.tenant_id = tra.tenant_id AND m.room_id = tra.room_id
+              AND m.request_date::date BETWEEN tra.start_date AND COALESCE(tra.end_date, CURRENT_DATE)
+            WHERE tra.room_id IN (${apt})
+            LIMIT 1`,
         },
         {
           kind: 'move-out',
@@ -220,6 +255,8 @@ describe.skipIf(!live)('live occupant stays', () => {
             expect(['current', 'renewed']).toContain(stay.badge);
           }
           if (row.kind === 'move-out') expect(stay.moveOut).not.toBeNull();
+          if (row.kind === 'with-documents') expect(stay.documents.length).toBeGreaterThan(0);
+          if (row.kind === 'with-maintenance') expect(stay.maintenance.length).toBeGreaterThan(0);
           const weight =
             stay.payments.length +
             stay.invoices.length +

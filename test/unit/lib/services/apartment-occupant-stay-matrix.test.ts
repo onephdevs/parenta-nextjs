@@ -5,12 +5,22 @@ import {
   dateInWindow,
   documentInStay,
   expenseInStay,
+  activityInStay,
+  invoiceInStay,
+  leaseWindow,
   paymentInStay,
+  paymentShare,
   rangesOverlap,
+  recordInStay,
+  settlementInStay,
   stayWindow,
+  taskInStay,
+  utilityBillIsUnitCharge,
+  utilityInStay,
   type StayAssemblyInput,
   type StayExpenseInput,
   type StayInvoiceInput,
+  type StayNeighbor,
   type StayPaymentInput,
   type StayScope,
   type StayUtilityInput,
@@ -190,17 +200,22 @@ describe('which payment belongs to this tenant', () => {
     expect(stay.payments.map((row) => row.id).sort()).toEqual(
       ['advance', 'cheque', 'deposit', 'electric', 'other', 'partial', 'pending', 'refunded', 'rent', 'water'].sort()
     );
-    expect(lineAmount(stay.lines, 'Rent received')).toBe(5000);
+    expect(lineAmount(stay.lines, 'Rent received')).toBe(7000);
     expect(lineAmount(stay.lines, 'Advance received')).toBe(5000);
     expect(lineAmount(stay.lines, 'Deposits received')).toBe(10000);
     expect(lineAmount(stay.lines, 'Electric received')).toBe(300);
     expect(lineAmount(stay.lines, 'Water received')).toBe(80);
-    expect(lineAmount(stay.lines, 'Collection')).toBe(20380);
+    expect(lineAmount(stay.lines, 'Collection')).toBe(22380);
+    expect(lineAmount(stay.lines, 'Plus cheque')).toBe(5000);
+    expect(lineAmount(stay.lines, 'Net')).toBe(22380);
+    expect(stay.lines.find((row) => row.label === 'Net')?.kind).toBe('subtotal');
+    expect(lineAmount(stay.lines, 'Cash for deposit')).toBe(22380);
+    expect(lineAmount(stay.lines, 'Grand total')).toBe(27380);
   });
 });
 
 describe('expenses, documents, and charges', () => {
-  it('drops cash allowance and an expense on the day after move-out', () => {
+  it('puts cash allowance under its own line and leaves out an expense after move-out', () => {
     expect(expenseInStay(expense({ category: 'cash_allowance' }), scope)).toBe(true);
     expect(expenseInStay(expense({ category: 'owner_draw' }), scope)).toBe(true);
     const stay = assemble({
@@ -212,9 +227,13 @@ describe('expenses, documents, and charges', () => {
         expense({ id: 'blank-room', roomId: '' }),
       ],
     });
-    expect(stay.expenses.map((row) => row.id)).toEqual(['repair']);
+    expect(stay.expenses.map((row) => row.id)).toEqual(['repair', 'allowance', 'draw']);
     expect(lineAmount(stay.lines, 'Less expenses')).toBe(800);
+    expect(lineAmount(stay.lines, 'Less cash allowance')).toBe(25000);
     expect(lineAmount(stay.lines, 'Net')).toBe(-800);
+    expect(lineAmount(stay.lines, 'Cash for deposit')).toBe(-25800);
+    expect(lineAmount(stay.lines, 'Grand total')).toBe(-25800);
+    expect(lineAmount(stay.lines, 'Plus cheque')).toBeUndefined();
   });
 
   it('keeps this unit’s file and a lease with no unit, and drops the wrong person or the wrong dates', () => {
@@ -352,5 +371,150 @@ describe('deposit held for this stay', () => {
     expect(stay.lines.find((row) => row.label === 'Deposit deducted')?.kind).toBe('note');
     expect(stay.lines.find((row) => row.label === 'Deposit returned')?.amount).toBe(4500);
     expect(lineAmount(stay.lines, 'Collection')).toBe(0);
+  });
+});
+
+describe('a record that could belong to two stays', () => {
+  const later: StayNeighbor = {
+    assignmentId: 'lease-b',
+    tenantId: scope.tenantId,
+    roomId: 'room-b',
+    window: stayWindow('2026-07-01', '2026-08-15'),
+  };
+  const nextOccupant: StayNeighbor = {
+    assignmentId: 'lease-c',
+    tenantId: 'tenant-b',
+    roomId: scope.roomId,
+    window: stayWindow('2026-07-01', '2026-08-15'),
+  };
+
+  it('keeps an invoice with the stay that was open when the bill started', () => {
+    const carriedIn = invoice({
+      id: 'carried',
+      billingPeriodStart: '2026-05-16',
+      billingPeriodEnd: '2026-06-15',
+      totalAmount: 4800,
+    });
+    const own = invoice({ id: 'own', billingPeriodStart: '2026-06-16', billingPeriodEnd: '2026-07-15' });
+    const sharedDay = invoice({ id: 'shared', billingPeriodStart: '2026-07-01', billingPeriodEnd: '2026-07-15' });
+    expect(invoiceInStay(carriedIn, scope)).toBe(false);
+    expect(invoiceInStay(own, scope, [later])).toBe(true);
+    expect(invoiceInStay(sharedDay, scope, [later])).toBe(false);
+    const stay = assemble({ invoices: [carriedIn, own, sharedDay], neighbors: [later] });
+    expect(stay.lines.find((row) => row.label === 'Rent charged')?.amount).toBe(5000);
+  });
+
+  it('does not copy a meter bill onto the next occupant when the period crosses move-out', () => {
+    const startedHere = bill({
+      id: 'here',
+      billingPeriodStart: '2026-06-16',
+      billingPeriodEnd: '2026-07-20',
+      amount: 410,
+    });
+    const startedNext = bill({
+      id: 'next',
+      billingPeriodStart: '2026-07-01',
+      billingPeriodEnd: '2026-07-15',
+      amount: 90,
+    });
+    expect(utilityInStay(startedHere, scope, [nextOccupant])).toBe(true);
+    expect(utilityInStay(startedNext, scope, [nextOccupant])).toBe(false);
+    const stay = assemble({ utilities: [startedHere, startedNext], neighbors: [nextOccupant] });
+    expect(lineAmount(stay.lines, 'Electric charged')).toBe(410);
+  });
+
+  it('leaves a file with no unit on the later stay that also covers that day', () => {
+    const doc = {
+      tenantId: scope.tenantId,
+      roomId: null as string | null,
+      createdAt: '2026-07-01',
+      documentType: 'lease',
+      documentName: 'Lease',
+    };
+    expect(documentInStay({ ...doc, id: 'shared' }, scope, [later])).toBe(false);
+    expect(documentInStay({ ...doc, id: 'early', createdAt: '2026-06-02' }, scope, [later])).toBe(true);
+  });
+
+  it('keeps a deposit or credit with the stay that owns that day', () => {
+    const invoices = new Set(['inv-1']);
+    expect(
+      settlementInStay({ transactionDate: '2026-06-02', assignmentId: scope.assignmentId }, scope, invoices)
+    ).toBe(true);
+    expect(
+      settlementInStay({ transactionDate: '2026-06-02', assignmentId: 'lease-b' }, scope, invoices)
+    ).toBe(false);
+    expect(
+      settlementInStay(
+        { transactionDate: '2026-06-02', paymentId: 'pay-1', tenantId: scope.tenantId, roomId: scope.roomId },
+        scope,
+        invoices
+      )
+    ).toBe(true);
+    expect(settlementInStay({ transactionDate: '2026-06-02' }, scope, invoices)).toBe(true);
+    expect(settlementInStay({ transactionDate: '2026-07-01' }, scope, invoices, [later])).toBe(false);
+    expect(settlementInStay({ transactionDate: '2026-06-02', invoiceId: 'inv-1' }, scope, invoices)).toBe(true);
+    expect(settlementInStay({ transactionDate: '2026-06-02', invoiceId: 'other' }, scope, invoices)).toBe(false);
+  });
+
+  it('counts only the part of a receipt that was allocated to this stay', () => {
+    const stay = assemble({
+      payments: [pay({ id: 'split', amount: 3000, paymentDate: '2026-06-20' })],
+      invoices: [invoice({ id: 'inv-1', billingPeriodStart: '2026-06-16' })],
+      allocations: [
+        { paymentId: 'split', invoiceId: 'inv-1', amount: 1000 },
+        { paymentId: 'split', invoiceId: 'other', amount: 2000 },
+      ],
+    });
+    expect(lineAmount(stay.lines, 'Rent received')).toBe(1000);
+    expect(stay.payments[0]?.recordedAmount).toBe(3000);
+    expect(
+      paymentShare(
+        pay({ id: 'split', amount: 3000 }),
+        [
+          { paymentId: 'split', invoiceId: 'inv-1', amount: 1000 },
+          { paymentId: 'split', invoiceId: 'other', amount: 2000 },
+        ],
+        new Set(['inv-1']),
+        scope
+      )
+    ).toBe(1000);
+  });
+
+  it('ends an open stay on the notice date', () => {
+    expect(leaseWindow('2026-06-01', null, '2026-06-30', '2026-12-07')).toEqual({
+      start: '2026-06-01',
+      end: '2026-06-30',
+    });
+    expect(leaseWindow('2026-06-01', '2026-08-01', '2026-06-30', '2026-12-07').end).toBe('2026-08-01');
+  });
+
+  it('keeps a unit slice and leaves the building total off the stay', () => {
+    expect(utilityBillIsUnitCharge('parent', false)).toBe(true);
+    expect(utilityBillIsUnitCharge(null, true)).toBe(false);
+    expect(utilityBillIsUnitCharge(null, false)).toBe(true);
+  });
+
+  it('keeps a unit-only repair with the occupant who owns that day', () => {
+    expect(recordInStay({ roomId: scope.roomId, day: '2026-06-20' }, scope, [nextOccupant])).toBe(true);
+    expect(recordInStay({ roomId: scope.roomId, day: '2026-07-10' }, scope, [nextOccupant])).toBe(false);
+    expect(taskInStay({ assignmentId: scope.assignmentId, dueDate: '2026-08-01' }, scope)).toBe(false);
+    expect(taskInStay({ assignmentId: scope.assignmentId, dueDate: '2026-06-20' }, scope)).toBe(true);
+  });
+
+  it('follows the cycle named on an apartment-records change', () => {
+    expect(
+      activityInStay(
+        { createdAt: '2026-08-01', metadata: { source: 'apartment-records', roomId: scope.roomId, periodStart: '2026-06-16' } },
+        scope,
+        [nextOccupant]
+      )
+    ).toBe(true);
+    expect(
+      activityInStay(
+        { createdAt: '2026-06-20', metadata: { source: 'apartment-records', roomId: scope.roomId, periodStart: '2026-07-16' } },
+        scope,
+        [nextOccupant]
+      )
+    ).toBe(false);
   });
 });

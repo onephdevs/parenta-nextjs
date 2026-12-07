@@ -21,6 +21,8 @@
     "purge:tenants": "node scripts/purge-tenants.mjs",
     "test:occupancy": "node scripts/test-occupancy-reconcile.mjs",
     "test:unit": "vitest run",
+    "db:history": "bash scripts/local-history-db.sh",
+    "test:stay-history": "DATABASE_URL=postgresql://127.0.0.1:5433/parenta_history LOCAL_HISTORY=1 OCCUPANT_STAY_LIVE=1 vitest run test/unit/lib/services/apartment-occupant-stay-local.test.ts test/unit/lib/services/apartment-occupant-stay-live.test.ts",
     "test:training-recordings": "playwright test e2e/training-recordings --project=chromium",
     "test:qa": "playwright test e2e/qa --project=chromium",
     "wipe:app-data": "npx tsx --env-file=.env.local scripts/wipe-app-data.ts",

@@ -4019,6 +4019,7 @@ function StayStatementRows({ lines }: { lines: StayStatementLine[] }) {
             ? `(${formatCurrency(Math.abs(line.amount ?? 0))})`
             : formatCurrency(line.amount ?? 0);
         const total = line.kind === 'total';
+        const subtotal = line.kind === 'subtotal';
         const note = line.kind === 'note';
         return (
           <div
@@ -4026,20 +4027,20 @@ function StayStatementRows({ lines }: { lines: StayStatementLine[] }) {
             className={
               total
                 ? 'flex items-baseline justify-between gap-4 border-t-2 border-gray-900 bg-gray-50 px-5 py-3'
-                : note
-                  ? 'flex items-center justify-between gap-4 py-1.5 pl-8 pr-5'
-                  : 'flex items-center justify-between gap-4 px-5 py-2'
+                : subtotal
+                  ? 'flex items-center justify-between gap-4 border-t border-gray-300 px-5 py-2.5'
+                  : note
+                    ? 'flex items-center justify-between gap-4 py-1.5 pl-8 pr-5'
+                    : 'flex items-center justify-between gap-4 px-5 py-2'
             }
           >
             <span
               className={
-                total
+                total || subtotal
                   ? 'text-sm font-semibold text-gray-900'
                   : note
                     ? 'text-xs text-gray-500'
-                    : line.kind === 'deduct'
-                      ? 'text-sm text-gray-600'
-                      : 'text-sm text-gray-600'
+                    : 'text-sm text-gray-600'
               }
             >
               {line.label}
@@ -4048,6 +4049,8 @@ function StayStatementRows({ lines }: { lines: StayStatementLine[] }) {
               className={
                 total
                   ? 'text-lg font-semibold tabular-nums text-gray-900'
+                  : subtotal
+                    ? 'text-sm font-semibold tabular-nums text-gray-900'
                   : line.kind === 'deduct'
                     ? 'text-sm tabular-nums text-rose-700'
                     : note
@@ -4064,21 +4067,27 @@ function StayStatementRows({ lines }: { lines: StayStatementLine[] }) {
   );
 }
 
+const STAY_CYCLE_GRID =
+  'grid grid-cols-[minmax(0,1.4fr)_5.5rem_4.75rem_4.75rem_5.5rem] items-center gap-x-3';
+
 function StayCycles({ stay }: { stay: OccupantStay }) {
   return (
     <section>
       <h3 className="text-sm font-semibold text-gray-900">Billing cycles</h3>
       <p className="mt-0.5 text-xs text-gray-500">
         {formatPanelDate(stay.window.start)} – {formatPanelDate(stay.endDate ?? stay.window.end)}
-        {stay.endDate ? '' : ' · through today'}
+        {stay.endDate ? '' : stay.noticeDate ? '' : ' · through today'}
       </p>
-      <div className="mt-2 overflow-x-auto">
-        <div className="flex min-w-[36rem] items-center gap-2 border-b border-gray-200 py-2 text-xs font-medium text-gray-500">
-          <span className="min-w-0 flex-1">Period</span>
-          <span className={`${DATE_COL} text-right`}>Due date</span>
-          <span className={`${UTILITY_COL} text-right`}>Electric</span>
-          <span className={`${UTILITY_COL} text-right`}>Water</span>
-          <span className={`${RENT_COL} text-right`}>Rent</span>
+      {stay.noticeDate ? (
+        <p className="text-xs text-gray-500">Notice given {formatPanelDate(stay.noticeDate)}</p>
+      ) : null}
+      <div className="mt-2">
+        <div className={`${STAY_CYCLE_GRID} border-b border-gray-200 py-2 text-xs font-medium text-gray-500`}>
+          <span>Period</span>
+          <span className="text-right">Due date</span>
+          <span className="text-right">Electric</span>
+          <span className="text-right">Water</span>
+          <span className="text-right">Rent</span>
         </div>
         {stay.cycles.length === 0 ? (
           <p className="py-3 text-sm text-gray-500">None</p>
@@ -4086,21 +4095,15 @@ function StayCycles({ stay }: { stay: OccupantStay }) {
           stay.cycles.map((cycle) => (
             <div
               key={cycle.monthKey}
-              className="flex min-w-[36rem] items-center gap-2 border-b border-gray-100 py-2 text-sm"
+              className={`${STAY_CYCLE_GRID} border-b border-gray-100 py-2 text-sm`}
             >
-              <span className="min-w-0 flex-1 truncate text-gray-700">{cycle.periodLabel}</span>
-              <span className={`${DATE_COL} text-right tabular-nums text-gray-900`}>
+              <span className="truncate text-gray-700">{cycle.periodLabel}</span>
+              <span className="text-right tabular-nums text-gray-900">
                 {cycle.dueDate ? formatPanelDate(cycle.dueDate) : '—'}
               </span>
-              <span className={`${UTILITY_COL} text-right tabular-nums text-gray-900`}>
-                {stayMoney(cycle.electric)}
-              </span>
-              <span className={`${UTILITY_COL} text-right tabular-nums text-gray-900`}>
-                {stayMoney(cycle.water)}
-              </span>
-              <span className={`${RENT_COL} text-right tabular-nums text-gray-900`}>
-                {stayMoney(cycle.rent)}
-              </span>
+              <span className="text-right tabular-nums text-gray-900">{stayMoney(cycle.electric)}</span>
+              <span className="text-right tabular-nums text-gray-900">{stayMoney(cycle.water)}</span>
+              <span className="text-right tabular-nums text-gray-900">{stayMoney(cycle.rent)}</span>
             </div>
           ))
         )}
@@ -4187,6 +4190,84 @@ function OccupantStayBody({ stay }: { stay: OccupantStay }) {
         </div>
       </section>
       <StayCycles stay={stay} />
+      <StayBlock title="Payments" empty={stay.payments.length === 0}>
+        {stay.payments.map((payment) => (
+          <p key={payment.id} className="flex items-baseline justify-between gap-3">
+            <span>
+              {payment.paymentType || 'Payment'}
+              <span className="text-gray-500">
+                {' '}
+                · {formatPanelDate(payment.paymentDate)}
+                {payment.paymentMethod ? ` · ${payment.paymentMethod}` : ''}
+                {payment.paymentStatus ? ` · ${payment.paymentStatus}` : ''}
+                {payment.recordedAmount != null && payment.recordedAmount !== payment.amount
+                  ? ` · ${formatCurrency(payment.amount)} of ${formatCurrency(payment.recordedAmount)}`
+                  : ''}
+              </span>
+              {payment.receiptHref ? (
+                <a href={payment.receiptHref} className="block text-xs text-gray-900 underline">
+                  Receipt
+                </a>
+              ) : null}
+            </span>
+            <span className="shrink-0 tabular-nums text-gray-900">{formatCurrency(payment.amount)}</span>
+          </p>
+        ))}
+      </StayBlock>
+      <StayBlock title="Invoices" empty={stay.invoices.length === 0}>
+        {stay.invoices.map((invoice) => (
+          <p key={invoice.id} className="flex items-baseline justify-between gap-3">
+            <span>
+              {invoice.invoiceNumber || 'Invoice'}
+              <span className="text-gray-500">
+                {' '}
+                · {invoice.itemType || 'rent'}
+                {invoice.dueDate ? ` · due ${formatPanelDate(invoice.dueDate)}` : ''}
+                {invoice.status ? ` · ${invoice.status}` : ''}
+              </span>
+            </span>
+            <span className="shrink-0 text-right tabular-nums text-gray-900">
+              {formatCurrency(invoice.totalAmount)}
+              {invoice.balanceDue != null && invoice.balanceDue > 0 ? (
+                <span className="block text-xs font-normal text-gray-500">
+                  {formatCurrency(invoice.balanceDue)} still due
+                </span>
+              ) : null}
+            </span>
+          </p>
+        ))}
+      </StayBlock>
+      <StayBlock title="Credits" empty={stay.credits.length === 0}>
+        {stay.credits.map((credit) => (
+          <p key={credit.id} className="flex items-baseline justify-between gap-3">
+            <span>
+              {credit.source || 'Credit'}
+              <span className="text-gray-500">
+                {credit.date ? ` · ${formatPanelDate(credit.date)}` : ''}
+                {credit.status ? ` · ${credit.status}` : ''}
+              </span>
+              {credit.description ? <span className="block text-xs text-gray-500">{credit.description}</span> : null}
+            </span>
+            <span className="shrink-0 tabular-nums text-gray-900">{formatCurrency(credit.amount)}</span>
+          </p>
+        ))}
+      </StayBlock>
+      <StayBlock title="Readings" empty={stay.readings.length === 0}>
+        {stay.readings.map((reading) => (
+          <p key={reading.id}>
+            {reading.utilityType || 'Meter'}
+            <span className="text-gray-500">
+              {reading.date ? ` · ${formatPanelDate(reading.date)}` : ''}
+              {reading.previous != null && reading.current != null
+                ? ` · ${reading.previous} → ${reading.current}`
+                : reading.current != null
+                  ? ` · ${reading.current}`
+                  : ''}
+              {reading.usage != null ? ` · used ${reading.usage}` : ''}
+            </span>
+          </p>
+        ))}
+      </StayBlock>
       <StayBlock title="Documents" empty={stay.documents.length === 0 && signatures.length === 0}>
         {stay.documents.map((document) => (
           <p key={document.id}>

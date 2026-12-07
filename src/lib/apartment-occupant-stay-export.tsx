@@ -161,7 +161,7 @@ function StayDocumentView({ stay }: { stay: OccupantStay }) {
             key={`${line.label}-${index}`}
             style={[
               styles.row,
-              line.kind === 'total' ? { borderTop: '1.25 solid #111827' } : {},
+              line.kind === 'total' || line.kind === 'subtotal' ? { borderTop: '1 solid #111827' } : {},
             ]}
             wrap={false}
           >
@@ -173,7 +173,7 @@ function StayDocumentView({ stay }: { stay: OccupantStay }) {
                 styles.cell,
                 styles.right,
                 { width: '38%' },
-                line.kind === 'total' ? { fontWeight: 'bold' } : {},
+                line.kind === 'total' || line.kind === 'subtotal' ? { fontWeight: 'bold' } : {},
               ]}
             >
               {statementAmount(line)}
@@ -347,7 +347,15 @@ function paymentRow(payment: StayPaymentInput): string[] {
     payment.paymentMethod ?? '',
     payment.paymentStatus ?? '',
     pdfMoney(payment.amount),
-    payment.notes ?? '',
+    [
+      payment.notes,
+      payment.recordedAmount != null && payment.recordedAmount !== payment.amount
+        ? `of ${payment.recordedAmount}`
+        : null,
+      payment.receiptHref,
+    ]
+      .filter(Boolean)
+      .join(' · '),
   ];
 }
 
@@ -461,10 +469,24 @@ export async function generateOccupantStayExcel(stay: OccupantStay): Promise<Buf
   );
   paintMoney(cycles, [3, 4, 5]);
 
+  const readings = addSheet(
+    workbook,
+    'Readings',
+    ['Date', 'Type', 'Previous', 'Reading', 'Usage'],
+    stay.readings.map((reading) => [
+      reading.date,
+      reading.utilityType,
+      reading.previous,
+      reading.current,
+      reading.usage,
+    ])
+  );
+  paintMoney(readings, [3, 4, 5]);
+
   const payments = addSheet(
     workbook,
     'Payments',
-    ['Date', 'Type', 'Method', 'Status', 'Amount', 'Notes'],
+    ['Date', 'Type', 'Method', 'Status', 'Amount', 'Notes', 'Receipt'],
     stay.payments.map((payment) => [
       payment.paymentDate,
       payment.paymentType,
@@ -472,9 +494,17 @@ export async function generateOccupantStayExcel(stay: OccupantStay): Promise<Buf
       payment.paymentStatus,
       payment.amount,
       payment.notes,
+      payment.receiptHref,
     ])
   );
   paintMoney(payments, [5]);
+  payments.eachRow((row, index) => {
+    if (index === 1) return;
+    const href = stay.payments[index - 2]?.receiptHref;
+    if (!href) return;
+    const cell = row.getCell(7);
+    cell.value = { text: 'Receipt', hyperlink: href };
+  });
 
   const deposits = addSheet(
     workbook,
