@@ -124,7 +124,10 @@ Use this table for the video walkthrough and for day-to-day.
 - A lease only keeps a different rent when you typed an **Agreed rent** for it.
 
 **History**
-- The **History** card (under Period summary) lists who changed what in the cycle on screen, newest first: rent or utilities marked paid or unpaid, utilities saved or imported, notes saved or cleared, expenses added or removed, and the period being opened. Opening a unit shows the same list for that unit only.
+- The **History** card (under Period summary) lists who changed what in the cycle on screen, newest first: rent or utilities marked paid or unpaid, utilities saved or imported, notes saved or cleared, expenses added or removed, and the period being opened. Opening a unit shows the same list for that unit only. That list stays the billing cycle on screen.
+- Under the tenant in the unit panel, **Occupants** lists every stay in that unit, newest first: name, move-in to move-out (or Present), monthly rent, and the same badge as the room page (current, renewed, or moved out).
+- Click a stay to open it. The panel widens. The top is the same order as Period summary: **Collection** (rent, electric, water, advance, and deposits received), **Less expenses**, **Net**, **Billed** (rent, electric, and water charged, what is still pending, and any late fee), and **Held for tenants** (deposit collected, deposit balance, and notes for applied, refunded, kept, or deducted). Under that, one row per billing cycle shows **Due date**, **Electric**, **Water**, and **Rent**.
+- Under the statement: documents (including who signed the lease and when), a renewal, the reservation that became the lease, move-out, maintenance, other people, assets, tasks, notes, and the change log. An empty section says None. **Back** returns to the unit.
 - **All history** opens **Activity** (`/admin/activity?source=apartment-records`) with every change made from this page, across cycles. Each entry shows the person who made it and the time.
 - Entries are a record and cannot be edited or deleted from here.
 
@@ -149,7 +152,8 @@ https://youtu.be/UnoXLo2l17U
 
 ## Export, status report, billing period and move-out notes
 
-- **Export:** the Export menu on Apartment records downloads the period as CSV or PDF, and the status report as CSV or PDF. The records CSV can be imported again with Import CSV.
+- **Export:** the Export menu on Apartment records downloads the period as CSV or PDF, and the status report as CSV or PDF. The records CSV can be imported again with Import CSV. That menu is the whole period, every unit. It does not change when you open one stay.
+- **One stay:** on an open stay, **Export** downloads that person’s stay as a PDF, in the same order as the records PDF (summary, then the cycles). **Extract** downloads an Excel workbook. The Summary sheet is the statement. The Cycles sheet is Period, Electric, Water, and Rent. Further sheets (Payments, Deposits, Invoices, Expenses, Documents, Lease events, Move-out, Maintenance, People, Assets, Tasks, Notes, Changes) hold the rows behind the totals. A sheet with nothing in it still has its header. Document rows are the name, type, and date, with a link. The file covers the dates they occupied the unit. It does not download the stored files.
 - **Status report:** open `/admin/reports/apartment-records/status`. Units are grouped as overdue, unpaid, part paid, paid and vacant, with what is owed and the monthly rent lost to vacant units. The Export menu can also download it as CSV or PDF.
 - **Billing period:** Settings → System → Billing period. Choose "Half-month (16th to 15th)" (December = Nov 16 to Dec 15) or "Per month (calendar month)" (December = Dec 1 to Dec 31). One setting for all properties. After the 16th, "today's period" moves to the next one.
 - **Move-out note:** the Move out dialog writes a note about how the security deposit was applied, refunded or kept. You can edit it. It is saved on the lease and in the unit's history. A last day in the future is not accepted.

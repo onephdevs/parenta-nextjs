@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, useTransition, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -21,6 +21,12 @@ import {
   Zap,
 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
+import { StatusBadge } from '@/components/ui/StatusBadge';
+import type {
+  OccupantStay,
+  StayStatementLine,
+  UnitOccupantSummary,
+} from '@/lib/services/apartment-occupant-stay';
 import { Button } from '@/components/ui/Button';
 import { ApartmentHistoryAllLink, ApartmentHistoryList } from './ApartmentHistory';
 import { ApartmentRecordsExportMenu } from './ApartmentRecordsExportMenu';
@@ -2727,6 +2733,7 @@ export default function ApartmentRecordsView({
       </Dialog>
       {openUnitPanel ? (
         <UnitTenantPanel
+          key={openUnitPanel.unit.roomId}
           unit={openUnitPanel.unit}
           buildingName={openUnitPanel.buildingName}
           periodLabel={data.periodShortLabel}
@@ -3981,6 +3988,353 @@ function panelLineAmount(unit: ApartmentUnitBlock, line: ApartmentLedgerLine): n
   return null;
 }
 
+function stayRange(start: string | null, end: string | null, current: boolean): string {
+  const from = formatPanelDate(start);
+  if (end) return `${from} – ${formatPanelDate(end)}`;
+  return `${from} – ${current ? 'Present' : '—'}`;
+}
+
+function stayMoney(value: number | null): string {
+  if (value == null) return '—';
+  return formatCurrency(value);
+}
+
+function StayStatementRows({ lines }: { lines: StayStatementLine[] }) {
+  return (
+    <div className="-mx-5 border-y border-gray-100">
+      {lines.map((line, index) => {
+        if (line.kind === 'note' && line.amount == null) {
+          return (
+            <div
+              key={`${line.label}-${index}`}
+              className="flex items-center justify-between gap-4 py-1.5 pl-8 pr-5"
+            >
+              <span className="text-xs text-gray-500">{line.label}</span>
+              <span className="text-xs text-gray-400">No charge</span>
+            </div>
+          );
+        }
+        const display =
+          line.kind === 'deduct'
+            ? `(${formatCurrency(Math.abs(line.amount ?? 0))})`
+            : formatCurrency(line.amount ?? 0);
+        const total = line.kind === 'total';
+        const note = line.kind === 'note';
+        return (
+          <div
+            key={`${line.label}-${index}`}
+            className={
+              total
+                ? 'flex items-baseline justify-between gap-4 border-t-2 border-gray-900 bg-gray-50 px-5 py-3'
+                : note
+                  ? 'flex items-center justify-between gap-4 py-1.5 pl-8 pr-5'
+                  : 'flex items-center justify-between gap-4 px-5 py-2'
+            }
+          >
+            <span
+              className={
+                total
+                  ? 'text-sm font-semibold text-gray-900'
+                  : note
+                    ? 'text-xs text-gray-500'
+                    : line.kind === 'deduct'
+                      ? 'text-sm text-gray-600'
+                      : 'text-sm text-gray-600'
+              }
+            >
+              {line.label}
+            </span>
+            <span
+              className={
+                total
+                  ? 'text-lg font-semibold tabular-nums text-gray-900'
+                  : line.kind === 'deduct'
+                    ? 'text-sm tabular-nums text-rose-700'
+                    : note
+                      ? 'text-xs tabular-nums text-gray-500'
+                      : 'text-sm tabular-nums text-gray-900'
+              }
+            >
+              {display}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function StayCycles({ stay }: { stay: OccupantStay }) {
+  return (
+    <section>
+      <h3 className="text-sm font-semibold text-gray-900">Billing cycles</h3>
+      <p className="mt-0.5 text-xs text-gray-500">
+        {formatPanelDate(stay.window.start)} – {formatPanelDate(stay.endDate ?? stay.window.end)}
+        {stay.endDate ? '' : ' · through today'}
+      </p>
+      <div className="mt-2 overflow-x-auto">
+        <div className="flex min-w-[36rem] items-center gap-2 border-b border-gray-200 py-2 text-xs font-medium text-gray-500">
+          <span className="min-w-0 flex-1">Period</span>
+          <span className={`${DATE_COL} text-right`}>Due date</span>
+          <span className={`${UTILITY_COL} text-right`}>Electric</span>
+          <span className={`${UTILITY_COL} text-right`}>Water</span>
+          <span className={`${RENT_COL} text-right`}>Rent</span>
+        </div>
+        {stay.cycles.length === 0 ? (
+          <p className="py-3 text-sm text-gray-500">None</p>
+        ) : (
+          stay.cycles.map((cycle) => (
+            <div
+              key={cycle.monthKey}
+              className="flex min-w-[36rem] items-center gap-2 border-b border-gray-100 py-2 text-sm"
+            >
+              <span className="min-w-0 flex-1 truncate text-gray-700">{cycle.periodLabel}</span>
+              <span className={`${DATE_COL} text-right tabular-nums text-gray-900`}>
+                {cycle.dueDate ? formatPanelDate(cycle.dueDate) : '—'}
+              </span>
+              <span className={`${UTILITY_COL} text-right tabular-nums text-gray-900`}>
+                {stayMoney(cycle.electric)}
+              </span>
+              <span className={`${UTILITY_COL} text-right tabular-nums text-gray-900`}>
+                {stayMoney(cycle.water)}
+              </span>
+              <span className={`${RENT_COL} text-right tabular-nums text-gray-900`}>
+                {stayMoney(cycle.rent)}
+              </span>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
+function StayBlock({ title, empty, children }: { title: string; empty: boolean; children?: ReactNode }) {
+  return (
+    <section>
+      <h3 className="text-sm font-semibold text-gray-900">{title}</h3>
+      {empty ? <p className="mt-1 text-sm text-gray-500">None</p> : <div className="mt-2 space-y-2 text-sm text-gray-700">{children}</div>}
+    </section>
+  );
+}
+
+function OccupantList({
+  occupants,
+  error,
+  onOpen,
+}: {
+  occupants: UnitOccupantSummary[] | null;
+  error: string | null;
+  onOpen: (assignmentId: string) => void;
+}) {
+  return (
+    <section>
+      <h3 className="text-sm font-semibold text-gray-900">Occupants</h3>
+      <p className="mt-0.5 text-xs text-gray-500">Everyone who has lived in this unit, newest first.</p>
+      {occupants == null ? (
+        <p className="mt-3 text-sm text-gray-500">Loading occupants…</p>
+      ) : error ? (
+        <p className="mt-3 text-sm text-rose-600">{error}</p>
+      ) : occupants.length === 0 ? (
+        <p className="mt-3 text-sm text-gray-500">None</p>
+      ) : (
+        <ul className="mt-3 divide-y divide-gray-100 border-y border-gray-100">
+          {occupants.map((person) => {
+            const current = person.badge === 'current';
+            return (
+              <li key={person.assignmentId}>
+                <button
+                  type="button"
+                  onClick={() => onOpen(person.assignmentId)}
+                  className="flex w-full items-start justify-between gap-3 py-2.5 text-left hover:bg-gray-50"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium text-gray-900">{person.name}</span>
+                    <span className="mt-0.5 block text-xs text-gray-500">
+                      {stayRange(person.startDate, person.endDate, current)}
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 flex-col items-end gap-1">
+                    <StatusBadge
+                      status={current ? 'active' : person.badge === 'renewed' ? 'renewed' : 'terminated'}
+                    />
+                    <span className="text-xs tabular-nums text-gray-900">
+                      {person.monthlyRent > 0 ? formatCurrency(person.monthlyRent) : '—'}
+                      <span className="font-normal text-gray-500"> /mo</span>
+                    </span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function OccupantStayBody({ stay }: { stay: OccupantStay }) {
+  const renewals = stay.leaseEvents.filter((event) => event.kind === 'renewal');
+  const reservations = stay.leaseEvents.filter((event) => event.kind === 'reservation');
+  const signatures = stay.leaseEvents.filter((event) => event.kind === 'signature');
+  const moveOut = stay.moveOut;
+  return (
+    <div className="space-y-6">
+      <section>
+        <h3 className="text-sm font-semibold text-gray-900">Period summary</h3>
+        <div className="mt-2">
+          <StayStatementRows lines={stay.statement} />
+        </div>
+      </section>
+      <StayCycles stay={stay} />
+      <StayBlock title="Documents" empty={stay.documents.length === 0 && signatures.length === 0}>
+        {stay.documents.map((document) => (
+          <p key={document.id}>
+            <a href={document.href} className="font-medium text-gray-900 hover:underline">
+              {document.name}
+            </a>
+            <span className="text-gray-500">
+              {' '}
+              · {document.type || 'File'} · {formatPanelDate(document.date)}
+            </span>
+          </p>
+        ))}
+        {signatures.map((event) => (
+          <p key={event.id} className="text-xs text-gray-500">
+            {event.title}
+            {event.date ? ` · ${formatPanelDate(event.date)}` : ''}
+            {event.detail ? ` · ${event.detail}` : ''}
+          </p>
+        ))}
+      </StayBlock>
+      <StayBlock title="Renewal" empty={renewals.length === 0}>
+        {renewals.map((event) => (
+          <p key={event.id}>
+            {event.title}
+            {event.date ? ` · ${formatPanelDate(event.date)}` : ''}
+            {event.detail ? <span className="block text-xs text-gray-500">{event.detail}</span> : null}
+          </p>
+        ))}
+      </StayBlock>
+      <StayBlock title="Reservation" empty={reservations.length === 0}>
+        {reservations.map((event) => (
+          <p key={event.id}>
+            {event.title}
+            {event.date ? ` · ${formatPanelDate(event.date)}` : ''}
+            {event.detail ? <span className="block text-xs text-gray-500">{event.detail}</span> : null}
+          </p>
+        ))}
+      </StayBlock>
+      <StayBlock title="Move-out" empty={!moveOut}>
+        {moveOut ? (
+          <div>
+            <p>
+              {moveOut.lastDay ? `Last day ${formatPanelDate(moveOut.lastDay)}. ` : ''}
+              {moveOut.inspectionResult
+                ? `Inspection ${moveOut.inspectionResult}.`
+                : 'Inspection not recorded.'}
+            </p>
+            {moveOut.depositReturned != null ? (
+              <p className="text-xs text-gray-500">Deposit returned {formatCurrency(moveOut.depositReturned)}</p>
+            ) : null}
+            {moveOut.depositDeducted != null ? (
+              <p className="text-xs text-gray-500">
+                Deposit deducted {formatCurrency(moveOut.depositDeducted)}
+                {moveOut.deductionReason ? ` · ${moveOut.deductionReason}` : ''}
+              </p>
+            ) : null}
+            {moveOut.items.length > 0 ? (
+              <ul className="mt-1 space-y-1 text-xs text-gray-500">
+                {moveOut.items.map((item) => (
+                  <li key={item.id}>
+                    {item.label}
+                    {item.finding ? ` · ${item.finding}` : ''}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
+      </StayBlock>
+      <StayBlock title="Maintenance" empty={stay.maintenance.length === 0}>
+        {stay.maintenance.map((item) => (
+          <p key={item.id}>
+            {item.title}
+            <span className="text-gray-500">
+              {' '}
+              · {item.status}
+              {item.requestDate ? ` · ${formatPanelDate(item.requestDate)}` : ''}
+            </span>
+          </p>
+        ))}
+      </StayBlock>
+      <StayBlock title="People" empty={stay.people.length === 0}>
+        {stay.people.map((person) => (
+          <p key={person.id}>
+            {person.name}
+            <span className="text-gray-500">
+              {person.relationship ? ` · ${person.relationship}` : ''}
+              {person.moveIn ? ` · ${formatPanelDate(person.moveIn)}` : ''}
+              {person.moveOut ? ` – ${formatPanelDate(person.moveOut)}` : ''}
+            </span>
+          </p>
+        ))}
+      </StayBlock>
+      <StayBlock title="Assets" empty={stay.assets.length === 0}>
+        {stay.assets.map((asset) => (
+          <p key={asset.id}>
+            {asset.name}
+            <span className="text-gray-500">
+              {asset.type ? ` · ${asset.type}` : ''}
+              {asset.status ? ` · ${asset.status}` : ''}
+            </span>
+          </p>
+        ))}
+      </StayBlock>
+      <StayBlock title="Tasks" empty={stay.tasks.length === 0}>
+        {stay.tasks.map((task) => (
+          <p key={task.id}>
+            {task.title}
+            <span className="text-gray-500">
+              {' '}
+              · {task.status}
+              {task.dueDate ? ` · ${formatPanelDate(task.dueDate)}` : ''}
+            </span>
+          </p>
+        ))}
+      </StayBlock>
+      <StayBlock title="Notes" empty={stay.notes.length === 0}>
+        {stay.notes.map((note) => (
+          <div key={note.id}>
+            <p className="text-xs text-gray-500">
+              {note.title}
+              {note.date ? ` · ${formatPanelDate(note.date)}` : ''}
+            </p>
+            <p>{note.body}</p>
+          </div>
+        ))}
+      </StayBlock>
+      <StayBlock title="Changes" empty={stay.changes.length === 0 && !stay.changesTruncated}>
+        {stay.changes.map((change) => (
+          <div key={change.id}>
+            <p className="text-sm text-gray-900">{change.title}</p>
+            <p className="text-xs text-gray-500">
+              {change.actorName} · {formatPanelDate(change.createdAt)}
+            </p>
+            <p className="text-xs text-gray-600">{change.description}</p>
+            {change.detail ? <p className="text-xs text-gray-500">{change.detail}</p> : null}
+          </div>
+        ))}
+        {stay.changesTruncated ? (
+          <p className="text-xs text-gray-500">
+            Showing the {stay.changes.length} most recent changes.
+          </p>
+        ) : null}
+      </StayBlock>
+    </div>
+  );
+}
+
 function UnitTenantPanel({
   unit,
   buildingName,
@@ -4035,7 +4389,7 @@ function UnitTenantPanel({
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => setSlidIn(true));
-    const onKeyDown = (event: KeyboardEvent) => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') onCloseRef.current();
     };
     const previousOverflow = document.body.style.overflow;
@@ -4074,7 +4428,70 @@ function UnitTenantPanel({
     return () => window.removeEventListener('resize', measure);
   }, [mounted, unit.roomId]);
 
+  const [occupants, setOccupants] = useState<UnitOccupantSummary[] | null>(null);
+  const [occupantsError, setOccupantsError] = useState<string | null>(null);
+  const [stayId, setStayId] = useState<string | null>(null);
+  const [stays, setStays] = useState<Record<string, OccupantStay>>({});
+  const [stayLoadingId, setStayLoadingId] = useState<string | null>(null);
+  const [stayError, setStayError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setOccupants(null);
+    setOccupantsError(null);
+    void fetch(`/api/reports/apartment-records/occupants?roomId=${encodeURIComponent(unit.roomId)}`)
+      .then(async (response) => {
+        const body = (await response.json()) as {
+          success?: boolean;
+          error?: string;
+          data?: { occupants?: UnitOccupantSummary[] };
+        };
+        if (cancelled) return;
+        if (!response.ok || !body.success || !body.data?.occupants) {
+          setOccupants([]);
+          setOccupantsError(body.error || 'Could not load occupants');
+          return;
+        }
+        setOccupants(body.data.occupants);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setOccupants([]);
+        setOccupantsError('Could not load occupants');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [unit.roomId]);
+
+  function openStay(assignmentId: string) {
+    setStayId(assignmentId);
+    setStayError(null);
+    if (stays[assignmentId]) return;
+    setStayLoadingId(assignmentId);
+    void fetch(`/api/reports/apartment-records/occupants/${assignmentId}`)
+      .then(async (response) => {
+        const body = (await response.json()) as {
+          success?: boolean;
+          error?: string;
+          data?: { stay?: OccupantStay };
+        };
+        if (!response.ok || !body.success || !body.data?.stay) {
+          setStayError(body.error || 'Could not open this stay');
+          return;
+        }
+        const loaded = body.data.stay;
+        setStays((current) => ({ ...current, [assignmentId]: loaded }));
+      })
+      .catch(() => setStayError('Could not open this stay'))
+      .finally(() => setStayLoadingId((current) => (current === assignmentId ? null : current)));
+  }
+
   if (!mounted || typeof document === 'undefined') return null;
+
+  const openStayRecord = stayId ? (stays[stayId] ?? null) : null;
+  const stayLoading = Boolean(stayId && stayLoadingId === stayId && !openStayRecord);
+  const unitLabel = /^(unit\b|store$|admin$)/i.test(unit.unit.trim()) ? unit.unit : `Unit ${unit.unit}`;
 
   // The backdrop with a window cut out where the unit's row is.
   const backdropClip = lit
@@ -4112,22 +4529,75 @@ function UnitTenantPanel({
           role="dialog"
           aria-modal="true"
           aria-label={name}
-          className={`pointer-events-auto flex h-full w-full max-w-md flex-col bg-white shadow-2xl transition-transform duration-300 ease-out ${
-            slidIn ? 'translate-x-0' : 'translate-x-full'
-          }`}
+          className={`pointer-events-auto flex h-full w-full flex-col bg-white shadow-2xl transition-transform duration-300 ease-out ${
+            stayId ? 'max-w-3xl' : 'max-w-md'
+          } ${slidIn ? 'translate-x-0' : 'translate-x-full'}`}
         >
           <div className="flex items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
             <div className="min-w-0">
-              <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
-                {/^(unit\b|store$|admin$)/i.test(unit.unit.trim()) ? unit.unit : `Unit ${unit.unit}`} ·{' '}
-                {buildingName}
-              </p>
-              <h2 className="mt-1 truncate text-lg font-semibold text-gray-900">{name}</h2>
-              <span
-                className={`mt-2 inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${statusPillClass(rentStatusTone(unit.payStatus))}`}
-              >
-                {rentStatusWord(unit)}
-              </span>
+              {stayId ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setStayId(null)}
+                    className="flex items-center gap-1 text-xs font-medium text-gray-600 hover:text-gray-900"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    {unitLabel}
+                  </button>
+                  {openStayRecord ? (
+                    <>
+                      <h2 className="mt-1 truncate text-lg font-semibold text-gray-900">{openStayRecord.name}</h2>
+                      <p className="mt-1 text-sm text-gray-600">
+                        {stayRange(
+                          openStayRecord.startDate,
+                          openStayRecord.endDate,
+                          openStayRecord.badge === 'current'
+                        )}
+                        {openStayRecord.phone ? ` · ${openStayRecord.phone}` : ''}
+                      </p>
+                      <p className="mt-1 text-sm tabular-nums text-gray-900">
+                        Agreed rent{' '}
+                        {openStayRecord.monthlyRent > 0 ? formatCurrency(openStayRecord.monthlyRent) : '—'}
+                      </p>
+                      {openStayRecord.email ? (
+                        <p className="mt-1 truncate text-sm text-gray-600">{openStayRecord.email}</p>
+                      ) : null}
+                      {openStayRecord.leaseNote ? (
+                        <p className="mt-1 text-sm text-gray-600">{openStayRecord.leaseNote}</p>
+                      ) : null}
+                      <div className="mt-3 flex items-center gap-2">
+                        <a
+                          href={`/api/reports/apartment-records/occupants/${openStayRecord.assignmentId}?format=pdf`}
+                          className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                        >
+                          Export
+                        </a>
+                        <a
+                          href={`/api/reports/apartment-records/occupants/${openStayRecord.assignmentId}?format=xlsx`}
+                          className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                        >
+                          Extract
+                        </a>
+                      </div>
+                    </>
+                  ) : (
+                    <h2 className="mt-1 text-lg font-semibold text-gray-900">Stay</h2>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
+                    {unitLabel} · {buildingName}
+                  </p>
+                  <h2 className="mt-1 truncate text-lg font-semibold text-gray-900">{name}</h2>
+                  <span
+                    className={`mt-2 inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${statusPillClass(rentStatusTone(unit.payStatus))}`}
+                  >
+                    {rentStatusWord(unit)}
+                  </span>
+                </>
+              )}
             </div>
             <button
               type="button"
@@ -4140,6 +4610,16 @@ function UnitTenantPanel({
           </div>
 
           <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-5">
+            {stayId ? (
+              stayLoading ? (
+                <p className="text-sm text-gray-500">Opening this stay…</p>
+              ) : openStayRecord ? (
+                <OccupantStayBody stay={openStayRecord} />
+              ) : (
+                <p className="text-sm text-rose-600">{stayError || 'Could not open this stay'}</p>
+              )
+            ) : (
+            <>
             {occupied ? (
               <section className="space-y-3">
                 <div className="flex items-center justify-between gap-3">
@@ -4209,6 +4689,8 @@ function UnitTenantPanel({
                 </Button>
               </section>
             )}
+
+            <OccupantList occupants={occupants} error={occupantsError} onOpen={openStay} />
 
             <section>
               <h3 className="text-sm font-semibold text-gray-900">Note</h3>
@@ -4371,9 +4853,11 @@ function UnitTenantPanel({
                 />
               </div>
             </section>
+            </>
+            )}
           </div>
 
-          {occupied && unit.tenantId ? (
+          {occupied && unit.tenantId && !stayId ? (
             <div className="flex items-center justify-between gap-3 border-t border-gray-200 px-5 py-4">
               <div className="flex items-center gap-4">
                 <Link
