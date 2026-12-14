@@ -4,6 +4,7 @@
 .claude/
 .windsurf/
 .cursor/
+.impeccable/
 public/uploads/documents/
 public/knowledge-base/videos/*.webm
 recordings/*.webm
