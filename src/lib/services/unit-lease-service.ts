@@ -432,6 +432,14 @@ export interface SetOccupantParams {
   utilityDeposit?: number | string | null;
   /** Day that money was received. Defaults to the move-in date. */
   paidOn?: string | null;
+  /** Written onto the tenant when any of these is filled. Blank leaves the current value. */
+  emergencyContactName?: string | null;
+  emergencyContactPhone?: string | null;
+  emergencyContactRelationship?: string | null;
+  /** A person living with the tenant. Written to occupants, not as a second lease. */
+  additionalOccupantName?: string | null;
+  additionalOccupantRelationship?: string | null;
+  additionalOccupantPhone?: string | null;
 }
 
 export interface SetOccupantResult extends UnitLeaseResult {
@@ -441,6 +449,8 @@ export interface SetOccupantResult extends UnitLeaseResult {
   moveInPayments: MoveInAmounts;
   /** The draft lease agreement made for the tenant, or null when none was made. */
   leaseDocumentId: string | null;
+  /** True when a person living with the tenant was saved on the occupants list. */
+  additionalOccupantSaved: boolean;
 }
 
 export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOccupantResult> {
@@ -464,6 +474,7 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
   let buildingId = '';
   let displayName = params.name.trim();
   let moveInPayments: MoveInAmounts = { deposit: 0, advance: 0, utilityDeposit: 0 };
+  let additionalOccupantSaved = false;
   try {
     await client.query('BEGIN');
     const room = await lockRoom(client, params.roomId);
@@ -574,6 +585,18 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
       }
     }
 
+    additionalOccupantSaved = await syncLinkedPeople(client, {
+      tenantId: result.tenantId,
+      roomId: room.id,
+      moveInDate: result.startDate,
+      emergencyContactName: params.emergencyContactName,
+      emergencyContactPhone: params.emergencyContactPhone,
+      emergencyContactRelationship: params.emergencyContactRelationship,
+      additionalOccupantName: params.additionalOccupantName,
+      additionalOccupantRelationship: params.additionalOccupantRelationship,
+      additionalOccupantPhone: params.additionalOccupantPhone,
+    });
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
@@ -615,6 +638,15 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
     }
   }
 
+  if (result.created) {
+    await linkOpenInquiryToLease({
+      tenantId: result.tenantId,
+      assignmentId: result.assignmentId,
+      roomId: params.roomId,
+      startDate: result.startDate,
+    });
+  }
+
   const describe = await describeRoom(params.roomId);
   const period = periodForDate(result.startDate) || periodForDate(manilaToday());
   if (period) {
@@ -636,7 +668,112 @@ export async function setUnitOccupant(params: SetOccupantParams): Promise<SetOcc
     });
   }
 
-  return { ...result, invoicesCreated, updated, moveInPayments, leaseDocumentId };
+  return { ...result, invoicesCreated, updated, moveInPayments, leaseDocumentId, additionalOccupantSaved };
+}
+
+/**
+ * Connects the tenant saved on Apartment records to the rest of the person records.
+ * Emergency contact stays on the tenant. A person living with them is an occupant, not a second lease.
+ */
+async function syncLinkedPeople(
+  client: PoolClient,
+  params: {
+    tenantId: string;
+    roomId: string;
+    moveInDate: string;
+    emergencyContactName?: string | null;
+    emergencyContactPhone?: string | null;
+    emergencyContactRelationship?: string | null;
+    additionalOccupantName?: string | null;
+    additionalOccupantRelationship?: string | null;
+    additionalOccupantPhone?: string | null;
+  }
+): Promise<boolean> {
+  const emergencyName = params.emergencyContactName?.trim() || null;
+  const emergencyPhone = params.emergencyContactPhone?.trim() || null;
+  const emergencyRelationship = params.emergencyContactRelationship?.trim() || null;
+  if (emergencyName || emergencyPhone || emergencyRelationship) {
+    await client.query(
+      `UPDATE tenants
+       SET emergency_contact_name = COALESCE($2, emergency_contact_name),
+           emergency_contact_phone = COALESCE($3, emergency_contact_phone),
+           emergency_contact_relationship = COALESCE($4, emergency_contact_relationship),
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1`,
+      [params.tenantId, emergencyName, emergencyPhone, emergencyRelationship]
+    );
+  }
+
+  const named = splitPersonName(params.additionalOccupantName || '');
+  if (!named.firstName) return false;
+  const relationship = params.additionalOccupantRelationship?.trim() || null;
+  const phone = params.additionalOccupantPhone?.trim() || null;
+  const existing = await client.query<{ id: string }>(
+    `SELECT id
+     FROM occupants
+     WHERE room_id = $1::uuid
+       AND tenant_id = $2::uuid
+       AND is_active = true
+       AND lower(first_name) = lower($3)
+       AND lower(COALESCE(last_name, '')) = lower($4)
+     LIMIT 1`,
+    [params.roomId, params.tenantId, named.firstName, named.lastName]
+  );
+  if (existing.rows[0]) {
+    await client.query(
+      `UPDATE occupants
+       SET relationship_to_tenant = COALESCE($2, relationship_to_tenant),
+           phone = COALESCE($3, phone),
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1`,
+      [existing.rows[0].id, relationship, phone]
+    );
+    return true;
+  }
+  await client.query(
+    `INSERT INTO occupants (
+       room_id, tenant_id, first_name, last_name, relationship_to_tenant,
+       phone, move_in_date, is_active, notes
+     )
+     VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::date, true, 'Added from Apartment records')`,
+    [params.roomId, params.tenantId, named.firstName, named.lastName, relationship, phone, params.moveInDate]
+  );
+  return true;
+}
+
+/**
+ * An open Inquiry card for this unit is the same move-in. Attach the new tenant and lease and
+ * mark the card won. A missing board must not undo the move-in.
+ */
+async function linkOpenInquiryToLease(params: {
+  tenantId: string;
+  assignmentId: string;
+  roomId: string;
+  startDate: string;
+}): Promise<number> {
+  try {
+    const updated = await pool.query(
+      `UPDATE pipeline_cards c
+       SET tenant_id = $1::uuid,
+           assignment_id = $2::uuid,
+           card_status = 'won',
+           move_in_date = COALESCE($3::date, c.move_in_date),
+           lease_start_date = COALESCE($3::date, c.lease_start_date),
+           won_at = COALESCE(c.won_at, CURRENT_TIMESTAMP),
+           updated_at = CURRENT_TIMESTAMP
+       FROM pipeline_boards b
+       WHERE c.board_id = b.id
+         AND b.slug = 'onboarding'
+         AND c.room_id = $4::uuid
+         AND c.card_status = 'open'
+       RETURNING c.id`,
+      [params.tenantId, params.assignmentId, params.startDate, params.roomId]
+    );
+    return updated.rowCount ?? updated.rows.length;
+  } catch (error) {
+    console.error('[unit-lease] could not close the inquiry card', params.roomId, error);
+    return 0;
+  }
 }
 
 /** Opens the rent invoice for the period on screen and the one the move-in date falls in. */
@@ -837,6 +974,17 @@ export async function moveOutUnit(params: MoveOutParams): Promise<MoveOutResult>
       [tenantId, endDate]
     );
     cancelledInvoices = cancelled.rowCount ?? 0;
+    // People living with this tenant leave with them. Their occupant rows stay, marked moved out.
+    await client.query(
+      `UPDATE occupants
+       SET is_active = false,
+           move_out_date = COALESCE(move_out_date, $3::date),
+           updated_at = CURRENT_TIMESTAMP
+       WHERE room_id = $1::uuid
+         AND is_active = true
+         AND (tenant_id = $2::uuid OR tenant_id IS NULL)`,
+      [room.id, tenantId, endDate]
+    );
     // The deposit is settled last, in the same transaction, so what is owed no longer includes the
     // invoices cancelled above and a failure here undoes the whole move-out.
     if (hasSettlementRequest(params.settlement)) {

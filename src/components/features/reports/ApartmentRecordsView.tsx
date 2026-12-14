@@ -3244,7 +3244,16 @@ function unitRowMarker(roomId: string): string {
 /** The dialogs treat any tenant on the unit as the current occupant, so a moved-out unit has none. */
 function currentOccupantUnit(unit: ApartmentUnitBlock): ApartmentUnitBlock {
   return unit.payStatus === 'vacant' && unit.tenantId
-    ? { ...unit, tenantId: null, tenantName: null, phone: null, email: null }
+    ? {
+        ...unit,
+        tenantId: null,
+        tenantName: null,
+        phone: null,
+        email: null,
+        emergencyContactName: null,
+        emergencyContactPhone: null,
+        emergencyContactRelationship: null,
+      }
     : unit;
 }
 
@@ -4249,6 +4258,23 @@ function OccupantStayBody({ stay }: { stay: OccupantStay }) {
               {credit.description ? <span className="block text-xs text-gray-500">{credit.description}</span> : null}
             </span>
             <span className="shrink-0 tabular-nums text-gray-900">{formatCurrency(credit.amount)}</span>
+          </p>
+        ))}
+      </StayBlock>
+      <StayBlock title="Utility bills" empty={stay.utilities.length === 0}>
+        {stay.utilities.map((bill) => (
+          <p key={bill.id} className="flex items-baseline justify-between gap-3">
+            <span>
+              {bill.utilityType || 'Utility'}
+              <span className="text-gray-500">
+                {bill.billingPeriodStart ? ` · ${formatPanelDate(bill.billingPeriodStart)}` : ''}
+                {bill.billStatus ? ` · ${bill.billStatus}` : ''}
+                {bill.currentReading != null
+                  ? ` · reading ${bill.previousReading ?? '—'} → ${bill.currentReading}`
+                  : ''}
+              </span>
+            </span>
+            <span className="shrink-0 tabular-nums text-gray-900">{formatCurrency(bill.amount)}</span>
           </p>
         ))}
       </StayBlock>

@@ -271,6 +271,9 @@ interface RoomRow {
   tenant_name: string | null;
   tenant_phone: string | null;
   tenant_email: string | null;
+  emergency_contact_name?: string | null;
+  emergency_contact_phone?: string | null;
+  emergency_contact_relationship?: string | null;
   due_date: unknown;
   /** Latest lease end on or before the period end. Drives "vacant since" on the status report. */
   last_lease_end?: unknown;
@@ -551,6 +554,9 @@ function buildUnit(params: {
     href: room.tenant_id ? `/admin/tenants/${room.tenant_id}` : `/admin/rooms/${room.room_id}`,
     phone: vacant ? null : room.tenant_phone?.trim() || null,
     email: vacant ? null : room.tenant_email?.trim() || null,
+    emergencyContactName: vacant ? null : room.emergency_contact_name?.trim() || null,
+    emergencyContactPhone: vacant ? null : room.emergency_contact_phone?.trim() || null,
+    emergencyContactRelationship: vacant ? null : room.emergency_contact_relationship?.trim() || null,
     leaseStart: vacant ? null : isoDate(room.start_date),
     leaseEnd: vacant ? null : isoDate(room.end_date),
     payStatus,
@@ -625,6 +631,9 @@ export async function getApartmentRecords(params: {
         NULLIF(TRIM(CONCAT(COALESCE(t.first_name, ''), ' ', COALESCE(t.last_name, ''))), '') AS tenant_name,
         NULLIF(TRIM(t.phone), '') AS tenant_phone,
         NULLIF(TRIM(t.email), '') AS tenant_email,
+        NULLIF(TRIM(t.emergency_contact_name), '') AS emergency_contact_name,
+        NULLIF(TRIM(t.emergency_contact_phone), '') AS emergency_contact_phone,
+        NULLIF(TRIM(t.emergency_contact_relationship), '') AS emergency_contact_relationship,
         inv.due_date,
         (
           SELECT MAX(lx.end_date)

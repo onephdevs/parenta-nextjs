@@ -97,6 +97,7 @@ function routeClient(handlers: Array<[RegExp, unknown[] | (() => unknown[])]>) {
 beforeEach(() => {
   vi.clearAllMocks();
   mockPool.connect.mockImplementation(async () => mockClient);
+  mockPool.query.mockResolvedValue({ rows: [], rowCount: 0 });
   generateLeaseAgreementForTenant.mockImplementation(async () => ({ documentId: 'doc-1', action: 'created' }));
 });
 
@@ -284,8 +285,78 @@ describe('setUnitOccupant', () => {
     expect(generateLeaseAgreementForTenant).toHaveBeenCalledWith('t', { userId: null });
     expect(result.leaseDocumentId).toBe('doc-1');
     expect(result.moveInPayments).toEqual({ deposit: 0, advance: 0, utilityDeposit: 0 });
+    expect(result.additionalOccupantSaved).toBe(false);
     const order = mockClient.query.mock.calls.map(([sql]) => String(sql).trim());
     expect(order.some((s) => /INSERT INTO payments/i.test(s))).toBe(false);
+  });
+
+  it('writes the emergency contact on the tenant and the person living with them as an occupant', async () => {
+    routeClient([
+      [/FROM rooms r\s+JOIN buildings/i, [roomRow()]],
+      [/INSERT INTO tenants/i, [{ id: 't' }]],
+      [/INSERT INTO tenant_room_assignments/i, [{ id: 'l' }]],
+    ]);
+    const result = await setUnitOccupant({
+      roomId: ROOM,
+      name: 'Maria Dela Cruz',
+      moveInDate: '2026-11-20',
+      emergencyContactName: 'Ana Cruz',
+      emergencyContactPhone: '0918',
+      emergencyContactRelationship: 'Sister',
+      additionalOccupantName: 'Pedro Cruz',
+      additionalOccupantRelationship: 'Child',
+      additionalOccupantPhone: '0919',
+    });
+    expect(result.additionalOccupantSaved).toBe(true);
+    const emergency = mockClient.query.mock.calls.find(([sql]) => /emergency_contact_name/i.test(String(sql)));
+    expect(emergency?.[1]).toEqual(['t', 'Ana Cruz', '0918', 'Sister']);
+    const occupant = mockClient.query.mock.calls.find(([sql]) => /INSERT INTO occupants/i.test(String(sql)));
+    expect(occupant?.[1]).toEqual([ROOM, 't', 'Pedro', 'Cruz', 'Child', '0919', '2026-11-20']);
+  });
+
+  it('marks an open inquiry card won and attaches the new lease', async () => {
+    routeClient([
+      [/FROM rooms r\s+JOIN buildings/i, [roomRow()]],
+      [/INSERT INTO tenants/i, [{ id: 't' }]],
+      [/INSERT INTO tenant_room_assignments/i, [{ id: 'l' }]],
+    ]);
+    mockPool.query.mockResolvedValue({ rows: [{ id: 'card-1' }], rowCount: 1 });
+    const result = await setUnitOccupant({
+      roomId: ROOM,
+      name: 'Maria Dela Cruz',
+      moveInDate: '2026-11-20',
+    });
+    expect(result.created).toBe(true);
+    const call = mockPool.query.mock.calls.find(([sql]) => /pipeline_cards/i.test(String(sql)));
+    expect(String(call?.[0])).toMatch(/card_status = 'won'/);
+    expect(String(call?.[0])).toMatch(/slug = 'onboarding'/);
+    expect(call?.[1]).toEqual(['t', 'l', '2026-11-20', ROOM]);
+  });
+
+  it('still moves the person in when the inquiry board is missing', async () => {
+    routeClient([
+      [/FROM rooms r\s+JOIN buildings/i, [roomRow()]],
+      [/INSERT INTO tenants/i, [{ id: 't' }]],
+      [/INSERT INTO tenant_room_assignments/i, [{ id: 'l' }]],
+    ]);
+    mockPool.query.mockRejectedValueOnce(new Error('relation pipeline_cards does not exist'));
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const result = await setUnitOccupant({ roomId: ROOM, name: 'Maria Dela Cruz', moveInDate: '2026-11-20' });
+    spy.mockRestore();
+    expect(result).toMatchObject({ created: true, tenantId: 't', assignmentId: 'l' });
+  });
+
+  it('does not close an inquiry when the unit already has a lease', async () => {
+    routeClient([
+      [/FROM rooms r\s+JOIN buildings/i, [roomRow({ room_status: 'occupied' })]],
+      [
+        /FROM tenant_room_assignments tra/i,
+        [{ assignment_id: 'a1', tenant_id: 't1', start_date: '2026-06-16', monthly_rate: '4800.00' }],
+      ],
+      [/SELECT first_name FROM tenants/i, [{ first_name: 'Maria' }]],
+    ]);
+    await setUnitOccupant({ roomId: ROOM, name: 'Maria Dela Cruz' });
+    expect(mockPool.query.mock.calls.some(([sql]) => /pipeline_cards/i.test(String(sql)))).toBe(false);
   });
 
   it('records the deposit, advance and utility deposit inside the move-in transaction', async () => {

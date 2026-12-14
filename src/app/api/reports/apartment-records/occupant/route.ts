@@ -80,6 +80,12 @@ export async function POST(request: NextRequest) {
       actorUserId: session?.user?.id || null,
       ...amounts,
       paidOn,
+      emergencyContactName: text(body.emergencyContactName),
+      emergencyContactPhone: text(body.emergencyContactPhone, 50),
+      emergencyContactRelationship: text(body.emergencyContactRelationship, 100),
+      additionalOccupantName: text(body.additionalOccupantName),
+      additionalOccupantRelationship: text(body.additionalOccupantRelationship, 100),
+      additionalOccupantPhone: text(body.additionalOccupantPhone, 50),
     });
 
     return NextResponse.json({

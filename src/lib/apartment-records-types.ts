@@ -68,6 +68,9 @@ export interface ApartmentUnitBlock {
   href: string;
   phone: string | null;
   email: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactPhone?: string | null;
+  emergencyContactRelationship?: string | null;
   leaseStart: string | null;
   leaseEnd: string | null;
   payStatus: ApartmentPayStatus;

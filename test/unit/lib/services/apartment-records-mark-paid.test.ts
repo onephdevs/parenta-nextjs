@@ -160,6 +160,8 @@ describe('markApartmentRentPaid', () => {
     );
     expect(mockClient.query).toHaveBeenCalledWith('COMMIT');
     expect(result).toMatchObject({ kind: 'rent', amount: 7500, paymentId: 'pay-1', invoiceId: 'inv-1' });
+    expect(createPayment).toHaveBeenCalledTimes(1);
+    expect(createPayment.mock.calls[0][0].paymentType).toBe('rent');
   });
 
   it('records the date the office picked', async () => {

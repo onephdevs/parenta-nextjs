@@ -14,6 +14,9 @@ export interface OccupantUnit {
   tenantName: string | null;
   phone: string | null;
   email: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactPhone?: string | null;
+  emergencyContactRelationship?: string | null;
   leaseStart: string | null;
   monthlyRate: number;
 }
@@ -104,6 +107,12 @@ export function SetOccupantDialog({
   const [advanceRent, setAdvanceRent] = useState('');
   const [utilityDeposit, setUtilityDeposit] = useState('');
   const [paidOn, setPaidOn] = useState('');
+  const [emergencyName, setEmergencyName] = useState('');
+  const [emergencyPhone, setEmergencyPhone] = useState('');
+  const [emergencyRelationship, setEmergencyRelationship] = useState('');
+  const [extraName, setExtraName] = useState('');
+  const [extraRelationship, setExtraRelationship] = useState('');
+  const [extraPhone, setExtraPhone] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempted, setAttempted] = useState(false);
@@ -135,6 +144,12 @@ export function SetOccupantDialog({
       !hasTenant && (defaults?.utilityDeposit ?? 0) > 0 ? String(defaults?.utilityDeposit) : ''
     );
     setPaidOn('');
+    setEmergencyName(unit.emergencyContactName || '');
+    setEmergencyPhone(unit.emergencyContactPhone || '');
+    setEmergencyRelationship(unit.emergencyContactRelationship || '');
+    setExtraName('');
+    setExtraRelationship('');
+    setExtraPhone('');
     setError(null);
     setAttempted(false);
   }, [isOpen, unit.roomId]);
@@ -179,6 +194,12 @@ export function SetOccupantDialog({
               utilityDeposit: utilityValue ?? 0,
               paidOn: moveInTotal > 0 ? paidOn || moveIn || null : null,
             }),
+        emergencyContactName: emergencyName.trim() || null,
+        emergencyContactPhone: emergencyPhone.trim() || null,
+        emergencyContactRelationship: emergencyRelationship.trim() || null,
+        additionalOccupantName: extraName.trim() || null,
+        additionalOccupantRelationship: extraRelationship.trim() || null,
+        additionalOccupantPhone: extraPhone.trim() || null,
       });
       const recorded = (result.data.moveInPayments || {}) as Record<string, unknown>;
       const recordedParts = [
@@ -200,7 +221,7 @@ export function SetOccupantDialog({
               Number(result.data.monthlyRate) || unit.monthlyRate
             )} a month.${recordedParts.length ? ` Recorded ${recordedParts.join(', ')}.` : ''}${
               result.data.leaseDocumentId ? ' A draft lease agreement was prepared.' : ''
-            }`,
+            }${result.data.additionalOccupantSaved ? ' The person living with them is on the occupant list.' : ''}`,
       });
       onSaved();
       onClose();
@@ -273,6 +294,66 @@ export function SetOccupantDialog({
             />
           </FormField>
         </div>
+        <fieldset className="space-y-4 rounded-md border border-gray-200 p-4">
+          <legend className="px-1 text-sm font-medium text-gray-700">Emergency contact</legend>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <FormField label="Name" htmlFor="occupant-emergency-name">
+              <Input
+                id="occupant-emergency-name"
+                value={emergencyName}
+                onChange={(event) => setEmergencyName(event.target.value)}
+                placeholder="Optional"
+              />
+            </FormField>
+            <FormField label="Phone" htmlFor="occupant-emergency-phone">
+              <Input
+                id="occupant-emergency-phone"
+                type="tel"
+                value={emergencyPhone}
+                onChange={(event) => setEmergencyPhone(event.target.value)}
+                placeholder="Optional"
+              />
+            </FormField>
+            <FormField label="Relationship" htmlFor="occupant-emergency-relationship">
+              <Input
+                id="occupant-emergency-relationship"
+                value={emergencyRelationship}
+                onChange={(event) => setEmergencyRelationship(event.target.value)}
+                placeholder="Optional"
+              />
+            </FormField>
+          </div>
+        </fieldset>
+        <fieldset className="space-y-4 rounded-md border border-gray-200 p-4">
+          <legend className="px-1 text-sm font-medium text-gray-700">Person living with them</legend>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <FormField label="Name" htmlFor="occupant-extra-name">
+              <Input
+                id="occupant-extra-name"
+                value={extraName}
+                onChange={(event) => setExtraName(event.target.value)}
+                placeholder="Optional"
+              />
+            </FormField>
+            <FormField label="Relationship" htmlFor="occupant-extra-relationship">
+              <Input
+                id="occupant-extra-relationship"
+                value={extraRelationship}
+                onChange={(event) => setExtraRelationship(event.target.value)}
+                placeholder="Spouse, child"
+              />
+            </FormField>
+            <FormField label="Phone" htmlFor="occupant-extra-phone">
+              <Input
+                id="occupant-extra-phone"
+                type="tel"
+                value={extraPhone}
+                onChange={(event) => setExtraPhone(event.target.value)}
+                placeholder="Optional"
+              />
+            </FormField>
+          </div>
+        </fieldset>
         <FormField
           label="Move-in date"
           htmlFor="occupant-move-in"
