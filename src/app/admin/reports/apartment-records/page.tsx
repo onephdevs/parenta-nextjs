@@ -2,6 +2,7 @@ import { getServerSession } from 'next-auth/next';
 import { redirect } from 'next/navigation';
 import { authOptions } from '@/lib/auth';
 import { getApartmentRecords } from '@/lib/services/apartment-records-service';
+import { loadUtilityRateBook } from '@/lib/apartment-utility-rates-settings';
 import ApartmentRecordsView from '@/components/features/reports/ApartmentRecordsView';
 
 export const metadata = {
@@ -29,13 +30,19 @@ export default async function ApartmentRecordsPage({
   const initialBuildingId = UUID_RE.test(buildingIdRaw) ? buildingIdRaw : null;
   const month = params.month && /^\d{4}-\d{2}$/.test(params.month) ? params.month : undefined;
 
-  // Always load all active apartments (~35 units) so switching between All apartments,
-  // Balibago, and Villasol on the client is instantaneous (0ms, zero network calls).
-  const data = await getApartmentRecords({ month, buildingId: null });
+  // Ledger and rate book load together. Switching apartments stays on the client.
+  const [data, utilityRateBook] = await Promise.all([
+    getApartmentRecords({ month, buildingId: null }),
+    loadUtilityRateBook(),
+  ]);
 
   return (
     <div className="p-6 print:p-0">
-      <ApartmentRecordsView data={data} initialBuildingId={initialBuildingId} />
+      <ApartmentRecordsView
+        data={data}
+        initialBuildingId={initialBuildingId}
+        utilityRateBook={utilityRateBook}
+      />
     </div>
   );
 }

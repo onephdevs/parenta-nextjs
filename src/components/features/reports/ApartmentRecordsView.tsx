@@ -50,9 +50,9 @@ import {
 import { formatCurrency } from '@/lib/utils/formatCurrency';
 import {
   displayUtilityAmount,
-  parseUtilityRateBook,
   resolvePeriodRateMap,
   type UtilityKindRates,
+  type UtilityRateBook,
 } from '@/lib/apartment-utility-rates';
 import { useNotifications } from '@/hooks/useNotifications';
 import { useAppDialog } from '@/hooks/useAppDialog';
@@ -809,9 +809,11 @@ function applyNoteToRecords(
 export default function ApartmentRecordsView({
   data: serverData,
   initialBuildingId = null,
+  utilityRateBook,
 }: {
   data: ApartmentRecordsData;
   initialBuildingId?: string | null;
+  utilityRateBook: UtilityRateBook;
 }) {
   const router = useRouter();
   const { showNotification } = useNotifications();
@@ -861,39 +863,13 @@ export default function ApartmentRecordsView({
   const [paidNote, setPaidNote] = useState('');
   const [occupantDialog, setOccupantDialog] = useState<'set' | 'moveout' | null>(null);
   const [periodRates, setPeriodRates] = useState<Record<string, UtilityKindRates>>(() =>
-    resolvePeriodRateMap(serverData.buildings, { periods: {}, shared: {} }, serverData.monthKey)
+    resolvePeriodRateMap(serverData.buildings, utilityRateBook, serverData.monthKey)
   );
 
   useEffect(() => {
     setRecords(serverData);
-  }, [serverData]);
-
-  const rateBuildingKey = records.buildings.map((building) => `${building.id}:${building.shortName}`).join('|');
-  useEffect(() => {
-    const monthKey = records.monthKey;
-    const buildings = records.buildings;
-    let cancelled = false;
-    setPeriodRates(resolvePeriodRateMap(buildings, { periods: {}, shared: {} }, monthKey));
-    void (async () => {
-      try {
-        const response = await fetch(
-          `/api/reports/apartment-records/utility-rates?month=${encodeURIComponent(monthKey)}`
-        );
-        const json = await response.json().catch(() => ({}));
-        if (cancelled || !response.ok || json.success === false) return;
-        const book = parseUtilityRateBook({
-          periods: { [monthKey]: json.period ?? {} },
-          shared: json.shared ?? {},
-        });
-        setPeriodRates(resolvePeriodRateMap(buildings, book, monthKey));
-      } catch {
-        // The named defaults stay on screen, so this period does not fall back to 0.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [records.monthKey, rateBuildingKey, records.buildings]);
+    setPeriodRates(resolvePeriodRateMap(serverData.buildings, utilityRateBook, serverData.monthKey));
+  }, [serverData, utilityRateBook]);
 
   // Instant 0ms client-side filter for apartment tabs when all buildings are loaded.
   const data = useMemo<ApartmentRecordsData>(() => {
@@ -4227,7 +4203,12 @@ function OccupantStayBody({ stay }: { stay: OccupantStay }) {
         {stay.invoices.map((invoice) => (
           <p key={invoice.id} className="flex items-baseline justify-between gap-3">
             <span>
-              {invoice.invoiceNumber || 'Invoice'}
+              <a
+                href={`/admin/financial/invoices/${invoice.id}`}
+                className="font-medium text-gray-900 hover:underline"
+              >
+                {invoice.invoiceNumber || 'Invoice'}
+              </a>
               <span className="text-gray-500">
                 {' '}
                 · {invoice.itemType || 'rent'}
@@ -4246,6 +4227,17 @@ function OccupantStayBody({ stay }: { stay: OccupantStay }) {
           </p>
         ))}
       </StayBlock>
+      <StayBlock title="Late fees" empty={stay.lateFees.length === 0}>
+        {stay.lateFees.map((fee) => (
+          <p key={fee.id} className="flex items-baseline justify-between gap-3">
+            <span>
+              {fee.status || 'Open'}
+              {fee.waivedReason ? <span className="block text-xs text-gray-500">{fee.waivedReason}</span> : null}
+            </span>
+            <span className="shrink-0 tabular-nums text-gray-900">{formatCurrency(fee.feeAmount)}</span>
+          </p>
+        ))}
+      </StayBlock>
       <StayBlock title="Credits" empty={stay.credits.length === 0}>
         {stay.credits.map((credit) => (
           <p key={credit.id} className="flex items-baseline justify-between gap-3">
@@ -4258,6 +4250,20 @@ function OccupantStayBody({ stay }: { stay: OccupantStay }) {
               {credit.description ? <span className="block text-xs text-gray-500">{credit.description}</span> : null}
             </span>
             <span className="shrink-0 tabular-nums text-gray-900">{formatCurrency(credit.amount)}</span>
+          </p>
+        ))}
+      </StayBlock>
+      <StayBlock title="Deposits" empty={stay.deposits.length === 0}>
+        {stay.deposits.map((deposit) => (
+          <p key={deposit.id} className="flex items-baseline justify-between gap-3">
+            <span>
+              {deposit.transactionType || 'Deposit'}
+              <span className="text-gray-500">
+                {deposit.transactionDate ? ` · ${formatPanelDate(deposit.transactionDate)}` : ''}
+              </span>
+              {deposit.description ? <span className="block text-xs text-gray-500">{deposit.description}</span> : null}
+            </span>
+            <span className="shrink-0 tabular-nums text-gray-900">{formatCurrency(deposit.amount)}</span>
           </p>
         ))}
       </StayBlock>
@@ -4275,6 +4281,22 @@ function OccupantStayBody({ stay }: { stay: OccupantStay }) {
               </span>
             </span>
             <span className="shrink-0 tabular-nums text-gray-900">{formatCurrency(bill.amount)}</span>
+          </p>
+        ))}
+      </StayBlock>
+      <StayBlock title="Expenses" empty={stay.expenses.length === 0}>
+        {stay.expenses.map((expense) => (
+          <p key={expense.id} className="flex items-baseline justify-between gap-3">
+            <span>
+              <a href={`/admin/financial/expenses/${expense.id}`} className="font-medium text-gray-900 hover:underline">
+                {expense.description || expense.category || 'Expense'}
+              </a>
+              <span className="text-gray-500">
+                {expense.expenseDate ? ` · ${formatPanelDate(expense.expenseDate)}` : ''}
+                {expense.category ? ` · ${expense.category}` : ''}
+              </span>
+            </span>
+            <span className="shrink-0 tabular-nums text-gray-900">{formatCurrency(expense.amount)}</span>
           </p>
         ))}
       </StayBlock>

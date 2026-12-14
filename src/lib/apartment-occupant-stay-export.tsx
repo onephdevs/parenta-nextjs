@@ -13,18 +13,23 @@ import type {
   OccupantStay,
   StayAsset,
   StayChange,
+  StayCredit,
   StayCycle,
   StayDocument,
   StayExpenseInput,
+  StayDepositInput,
   StayInvoiceInput,
+  StayLateFeeInput,
   StayLeaseEvent,
   StayMaintenance,
   StayMoveOut,
   StayNote,
   StayPaymentInput,
   StayPerson,
+  StayReading,
   StayStatementLine,
   StayTask,
+  StayUtilityInput,
 } from '@/lib/services/apartment-occupant-stay';
 
 const styles = StyleSheet.create({
@@ -213,6 +218,84 @@ function StayDocumentView({ stay }: { stay: OccupantStay }) {
           />
         </Section>
 
+        <Section title="Invoices">
+          <Table
+            columns={[
+              { header: 'Number', width: '16%' },
+              { header: 'Due', width: '14%' },
+              { header: 'Type', width: '14%' },
+              { header: 'Charged', width: '14%', align: 'right' },
+              { header: 'Paid', width: '14%', align: 'right' },
+              { header: 'Balance', width: '14%', align: 'right' },
+              { header: 'Status', width: '14%' },
+            ]}
+            rows={stay.invoices.map(invoiceRow)}
+          />
+        </Section>
+
+        <Section title="Late fees">
+          <Table
+            columns={[
+              { header: 'Status', width: '24%' },
+              { header: 'Amount', width: '20%', align: 'right' },
+              { header: 'Note', width: '56%' },
+            ]}
+            rows={stay.lateFees.map(lateFeeRow)}
+          />
+        </Section>
+
+        <Section title="Deposits">
+          <Table
+            columns={[
+              { header: 'Date', width: '18%' },
+              { header: 'Type', width: '22%' },
+              { header: 'Amount', width: '20%', align: 'right' },
+              { header: 'Description', width: '40%' },
+            ]}
+            rows={stay.deposits.map(depositRow)}
+          />
+        </Section>
+
+        <Section title="Credits">
+          <Table
+            columns={[
+              { header: 'Date', width: '16%' },
+              { header: 'Source', width: '20%' },
+              { header: 'Status', width: '16%' },
+              { header: 'Amount', width: '16%', align: 'right' },
+              { header: 'Description', width: '32%' },
+            ]}
+            rows={stay.credits.map(creditRow)}
+          />
+        </Section>
+
+        <Section title="Utility bills">
+          <Table
+            columns={[
+              { header: 'Type', width: '16%' },
+              { header: 'Period', width: '18%' },
+              { header: 'Status', width: '16%' },
+              { header: 'Previous', width: '14%', align: 'right' },
+              { header: 'Reading', width: '14%', align: 'right' },
+              { header: 'Amount', width: '22%', align: 'right' },
+            ]}
+            rows={stay.utilities.map(utilityRow)}
+          />
+        </Section>
+
+        <Section title="Readings">
+          <Table
+            columns={[
+              { header: 'Date', width: '18%' },
+              { header: 'Type', width: '18%' },
+              { header: 'Previous', width: '18%', align: 'right' },
+              { header: 'Reading', width: '18%', align: 'right' },
+              { header: 'Usage', width: '28%', align: 'right' },
+            ]}
+            rows={stay.readings.map(readingRow)}
+          />
+        </Section>
+
         <Section title="Expenses">
           <Table
             columns={[
@@ -359,6 +442,62 @@ function paymentRow(payment: StayPaymentInput): string[] {
   ];
 }
 
+function invoiceRow(invoice: StayInvoiceInput): string[] {
+  return [
+    invoice.invoiceNumber ?? '',
+    invoice.dueDate ?? '',
+    invoice.itemType || 'rent',
+    pdfMoney(invoice.totalAmount),
+    pdfMoney(invoice.amountPaid ?? 0),
+    invoice.balanceDue == null ? '' : pdfMoney(invoice.balanceDue),
+    invoice.status ?? '',
+  ];
+}
+
+function creditRow(credit: StayCredit): string[] {
+  return [
+    credit.date ?? '',
+    credit.source ?? '',
+    credit.status ?? '',
+    pdfMoney(credit.amount),
+    credit.description ?? '',
+  ];
+}
+
+function utilityRow(bill: StayUtilityInput): string[] {
+  return [
+    bill.utilityType,
+    bill.billingPeriodStart ?? bill.dueDate ?? '',
+    bill.billStatus ?? '',
+    bill.previousReading == null ? '' : String(bill.previousReading),
+    bill.currentReading == null ? '' : String(bill.currentReading),
+    pdfMoney(bill.amount),
+  ];
+}
+
+function readingRow(reading: StayReading): string[] {
+  return [
+    reading.date ?? '',
+    reading.utilityType,
+    reading.previous == null ? '' : String(reading.previous),
+    reading.current == null ? '' : String(reading.current),
+    reading.usage == null ? '' : String(reading.usage),
+  ];
+}
+
+function lateFeeRow(fee: StayLateFeeInput): string[] {
+  return [fee.status, pdfMoney(fee.feeAmount), fee.waivedReason ?? ''];
+}
+
+function depositRow(deposit: StayDepositInput): string[] {
+  return [
+    deposit.transactionDate ?? '',
+    deposit.transactionType,
+    pdfMoney(deposit.amount),
+    deposit.description ?? '',
+  ];
+}
+
 function expenseRow(expense: StayExpenseInput): string[] {
   return [expense.expenseDate ?? '', expense.category ?? '', expense.description ?? '', pdfMoney(expense.amount)];
 }
@@ -483,6 +622,21 @@ export async function generateOccupantStayExcel(stay: OccupantStay): Promise<Buf
   );
   paintMoney(readings, [3, 4, 5]);
 
+  const utilityBills = addSheet(
+    workbook,
+    'Utility bills',
+    ['Type', 'Period', 'Status', 'Previous', 'Reading', 'Amount'],
+    stay.utilities.map((bill) => [
+      bill.utilityType,
+      bill.billingPeriodStart ?? bill.dueDate,
+      bill.billStatus,
+      bill.previousReading,
+      bill.currentReading,
+      bill.amount,
+    ])
+  );
+  paintMoney(utilityBills, [6]);
+
   const payments = addSheet(
     workbook,
     'Payments',
@@ -537,6 +691,14 @@ export async function generateOccupantStayExcel(stay: OccupantStay): Promise<Buf
     ])
   );
   paintMoney(invoices, [4, 5, 6]);
+
+  const lateFees = addSheet(
+    workbook,
+    'Late fees',
+    ['Status', 'Amount', 'Note'],
+    stay.lateFees.map((fee) => [fee.status, fee.feeAmount, fee.waivedReason])
+  );
+  paintMoney(lateFees, [2]);
 
   const expenses = addSheet(
     workbook,

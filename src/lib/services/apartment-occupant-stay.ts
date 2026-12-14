@@ -331,6 +331,7 @@ export interface OccupantStay {
   deposits: StayDepositInput[];
   credits: StayCredit[];
   invoices: StayInvoiceInput[];
+  lateFees: StayLateFeeInput[];
   utilities: StayUtilityInput[];
   readings: StayReading[];
   expenses: StayExpenseInput[];
@@ -1032,8 +1033,10 @@ export async function listUnitOccupants(roomId: string): Promise<UnitOccupantSum
 
 /** The stay, or null when the lease does not exist. */
 export async function getOccupantStay(assignmentId: string): Promise<OccupantStay | null> {
-  await loadBillingCycleMode();
-  const found = await pool.query<AssignmentRow>(ASSIGNMENT_SQL, [assignmentId]);
+  const [found] = await Promise.all([
+    pool.query<AssignmentRow>(ASSIGNMENT_SQL, [assignmentId]),
+    loadBillingCycleMode(),
+  ]);
   const lease = found.rows[0];
   if (!lease) return null;
 
@@ -1806,6 +1809,7 @@ export async function getOccupantStay(assignmentId: string): Promise<OccupantSta
         date: isoDay(row.created_at),
       })),
     invoices: stayInvoices,
+    lateFees,
     utilities: stayUtilities,
     readings: [
       ...stayUtilities

@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/api-auth';
-import pool from '@/lib/db';
 import { parseUtilityRate, type UtilityKindRates } from '@/lib/apartment-utility-rates';
 import {
   loadUtilityRateBook,
+  missingBuildingIds,
   savePeriodUtilityRates,
 } from '@/lib/apartment-utility-rates-settings';
 
@@ -123,8 +123,8 @@ export async function PUT(request: NextRequest) {
     }
 
     const ids = Object.keys(updates);
-    const found = await pool.query(`SELECT id FROM buildings WHERE id = ANY($1::uuid[])`, [ids]);
-    if (found.rows.length !== ids.length) {
+    const missing = await missingBuildingIds(ids);
+    if (missing.length > 0) {
       return NextResponse.json(
         { success: false, error: 'One of these apartments is no longer on the books' },
         { status: 400 }

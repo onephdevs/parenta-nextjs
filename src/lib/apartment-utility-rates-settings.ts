@@ -40,3 +40,14 @@ export async function savePeriodUtilityRates(
   );
   return next;
 }
+
+/** Building ids in `ids` that are not on the books. The route uses this instead of querying. */
+export async function missingBuildingIds(ids: string[]): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const found = await pool.query<{ id: string }>(
+    `SELECT id::text FROM buildings WHERE id = ANY($1::uuid[])`,
+    [ids]
+  );
+  const known = new Set(found.rows.map((row) => row.id));
+  return ids.filter((id) => !known.has(id));
+}

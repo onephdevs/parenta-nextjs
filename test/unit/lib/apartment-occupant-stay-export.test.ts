@@ -46,7 +46,8 @@ function fixtureStay(): OccupantStay {
     deposits: [],
     credits: [],
     invoices: [],
-    utilities: [],
+    lateFees: [{ id: 'fee-1', invoiceId: 'inv-1', feeAmount: 200, status: 'applied' }],
+    utilities: [{ id: 'bill-1', utilityType: 'electric', amount: 350, billStatus: 'pending' }],
     readings: [],
     expenses: [],
     documents: [
@@ -85,9 +86,11 @@ describe('occupant stay export', () => {
       'Summary',
       'Cycles',
       'Readings',
+      'Utility bills',
       'Payments',
       'Deposits',
       'Invoices',
+      'Late fees',
       'Expenses',
       'Documents',
       'Lease events',
@@ -110,6 +113,14 @@ describe('occupant stay export', () => {
     expect(cycles?.getRow(1).values).toEqual(
       expect.arrayContaining(['Period', 'Due date', 'Electric', 'Water', 'Rent'])
     );
+
+    const utilityBills = workbook.getWorksheet('Utility bills');
+    expect(utilityBills?.getRow(2).getCell(1).value).toBe('electric');
+    expect(utilityBills?.getRow(2).getCell(6).value).toBe(350);
+
+    const lateFees = workbook.getWorksheet('Late fees');
+    expect(lateFees?.getRow(2).getCell(1).value).toBe('applied');
+    expect(lateFees?.getRow(2).getCell(2).value).toBe(200);
 
     const maintenance = workbook.getWorksheet('Maintenance');
     expect(maintenance?.getRow(1).getCell(1).value).toBe('Requested');
