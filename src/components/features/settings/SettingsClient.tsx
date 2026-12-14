@@ -3,7 +3,13 @@
 import { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Session } from 'next-auth';
-import { Bell, Lock, Globe, Shield, Database, Smartphone, MapPin } from 'lucide-react';
+import { Bell, Lock, Globe, Shield, Database, Smartphone, MapPin, PanelLeft } from 'lucide-react';
+import {
+  OFFICE_MODULES,
+  SHOW_MORE_PAGES_EVENT,
+  SHOW_MORE_PAGES_KEY,
+  parseShowMorePages,
+} from '@/lib/office-nav-pages';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
 import { Input } from '@/components/ui/Input';
@@ -27,6 +33,7 @@ type SettingsTab =
   | 'security'
   | 'preferences'
   | 'payments'
+  | 'pages'
   | 'system';
 
 const PAY_METHODS: Array<{
@@ -49,7 +56,8 @@ export default function SettingsClient({ session: _session }: SettingsClientProp
       tabParam === 'preferences' ||
       tabParam === 'system' ||
       tabParam === 'notifications' ||
-      tabParam === 'payments'
+      tabParam === 'payments' ||
+      tabParam === 'pages'
       ? tabParam
       : 'notifications'
   );
@@ -68,6 +76,7 @@ export default function SettingsClient({ session: _session }: SettingsClientProp
   const [paymentInstructions, setPaymentInstructions] = useState<TenantPaymentInstructions>({
     ...DEFAULT_TENANT_PAYMENT_INSTRUCTIONS,
   });
+  const [showMorePages, setShowMorePages] = useState(false);
   const [tenantPortalEnabled, setTenantPortalEnabled] = useState(false);
   const [lateFeesEnabled, setLateFeesEnabled] = useState(false);
   const [billingCycle, setBillingCycle] = useState<'cycle_16_15' | 'calendar'>('cycle_16_15');
@@ -101,6 +110,7 @@ export default function SettingsClient({ session: _session }: SettingsClientProp
         const portalRaw = String(
           data.settings.tenant_portal_enabled ?? 'false'
         ).toLowerCase();
+        setShowMorePages(parseShowMorePages(data.settings[SHOW_MORE_PAGES_KEY]));
         setTenantPortalEnabled(
           portalRaw === 'true' || portalRaw === '1' || portalRaw === 'on'
         );
@@ -182,6 +192,29 @@ export default function SettingsClient({ session: _session }: SettingsClientProp
           type: 'success',
           title: 'Payment details saved',
           message: 'Tenants can now see where to send GCash / transfers.',
+        });
+      } else if (activeTab === 'pages') {
+        const response = await fetch('/api/settings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            key: SHOW_MORE_PAGES_KEY,
+            value: showMorePages ? 'true' : 'false',
+          }),
+        });
+        const data = await response.json();
+        if (!data.success) {
+          throw new Error(data.error || 'Failed to save pages');
+        }
+        window.dispatchEvent(new CustomEvent(SHOW_MORE_PAGES_EVENT, { detail: showMorePages }));
+        setSaveMessage(showMorePages ? 'More pages are on the sidebar.' : 'The daily sidebar is restored.');
+        setSaveMessageVariant('success');
+        showNotification({
+          type: 'success',
+          title: 'Pages saved',
+          message: showMorePages
+            ? 'The other office pages are on the sidebar.'
+            : 'The sidebar is back to the daily set.',
         });
       } else if (activeTab === 'system') {
         const response = await fetch('/api/settings/bulk', {
@@ -347,6 +380,7 @@ export default function SettingsClient({ session: _session }: SettingsClientProp
     { id: 'security', name: 'Security', icon: Shield },
     { id: 'preferences', name: 'Preferences', icon: Globe },
     { id: 'payments', name: 'Tenant payments', icon: Smartphone },
+    { id: 'pages', name: 'Pages', icon: PanelLeft },
     { id: 'system', name: 'System', icon: Database },
   ];
 
@@ -660,6 +694,55 @@ export default function SettingsClient({ session: _session }: SettingsClientProp
               </div>
             )}
 
+            {activeTab === 'pages' && (
+              <div className="space-y-6">
+                <div>
+                  <h3 className="mb-2 text-lg font-medium text-gray-900">Pages</h3>
+                  <p className="mb-4 text-sm text-gray-600">
+                    The daily sidebar stays as it is. More pages adds every other module, and the
+                    subpages under each module.
+                  </p>
+                  <label className="flex items-start gap-3 rounded-lg border border-gray-200 bg-white px-4 py-3">
+                    <input
+                      type="checkbox"
+                      className="mt-1"
+                      checked={showMorePages}
+                      onChange={(e) => setShowMorePages(e.target.checked)}
+                    />
+                    <PanelLeft className="mt-0.5 h-5 w-5 shrink-0 text-gray-700" aria-hidden="true" />
+                    <span className="text-sm text-gray-800">
+                      <span className="font-medium text-gray-900">More pages</span>
+                      <span className="mt-1 block text-gray-600">
+                        Show the modules below, with their subpages, on the sidebar.
+                      </span>
+                    </span>
+                  </label>
+                  <ul className="mt-4 space-y-3">
+                    {OFFICE_MODULES.filter((module) => !module.daily).map((module) => (
+                      <li key={module.href} className="text-sm text-gray-800">
+                        <span className="font-medium text-gray-900">{module.name}</span>
+                        {module.children && module.children.length > 0 ? (
+                          <span className="mt-0.5 block text-gray-600">
+                            {module.children.map((child) => child.name).join(', ')}
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-4 text-sm text-gray-600">
+                    Subpages of the daily modules also open with More pages:{' '}
+                    {OFFICE_MODULES.filter((module) => module.daily && module.children?.length)
+                      .map(
+                        (module) =>
+                          `${module.name} (${module.children?.map((child) => child.name).join(', ')})`
+                      )
+                      .join('; ')}
+                    .
+                  </p>
+                </div>
+              </div>
+            )}
+
             {activeTab === 'system' && (
               <div className="space-y-6">
                 <div>
@@ -829,7 +912,9 @@ export default function SettingsClient({ session: _session }: SettingsClientProp
                 ? 'Saving...'
                 : activeTab === 'payments'
                   ? 'Save payment details'
-                  : 'Save Settings'}
+                  : activeTab === 'pages'
+                    ? 'Save pages'
+                    : 'Save Settings'}
             </Button>
           </div>
         </Card>

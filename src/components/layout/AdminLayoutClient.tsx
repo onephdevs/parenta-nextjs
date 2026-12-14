@@ -267,9 +267,12 @@ export default function AdminLayoutClient({ children, session }: AdminLayoutClie
 
               <Link
                 href="/admin/settings"
-                className="hidden md:flex p-2 text-gray-900 hover:bg-gray-100 rounded-md"
+                className="flex items-center gap-1.5 rounded-md p-2 text-gray-900 hover:bg-gray-100"
+                title="Settings"
+                aria-label="Settings"
               >
-                <Settings className="w-5 h-5" />
+                <Settings className="h-5 w-5" aria-hidden="true" />
+                <span className="hidden text-sm font-medium lg:inline">Settings</span>
               </Link>
 
               <div className="flex items-center space-x-3 border-l border-gray-200 pl-3">

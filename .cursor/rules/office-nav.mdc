@@ -20,10 +20,10 @@ The admin sidebar is the office’s working set. Do not put hidden items back in
 9. Users (`/admin/users`)
 10. Activity (`/admin/activity`)
 
-## Hidden from the sidebar
+## More pages
 
-Pages stay reachable by URL. They are not deleted.
+These stay off the sidebar until Settings → Pages → More pages is on. Turning it on also shows each module’s subpages, and the subpages of the daily modules. The pages are not deleted. Default is off.
 
-Leasing, Documents, Payments, Bills & Expenses, Utilities, Assets, Reports, Tasks (`/admin/tasks`), Feedback (`/admin/survey`), Knowledge base (`/admin/knowledge-base`).
+Leasing, Documents, Financial (payments, invoices, expenses, late fees, dashboard, reports, analytics, gateways), Bills & Expenses, Utilities, Assets, Reports, Tasks (`/admin/tasks`), Feedback (`/admin/survey`), Knowledge base, Notifications, Analytics, History import, Bulk operations, Export.
 
-When a guide says how to open a hidden page, give the URL. Do not tell the office to click a sidebar item that is hidden.
+When a guide says how to open one of these and More pages is off, give the URL. Do not tell the office to click a sidebar item that is not on the daily set.
