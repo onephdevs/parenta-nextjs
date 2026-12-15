@@ -5,8 +5,6 @@ import { useSession } from 'next-auth/react';
 import { redirect } from 'next/navigation';
 import {
   Plus,
-  Search,
-  Users,
   UserCheck,
   UserX,
   Pencil,
@@ -21,7 +19,6 @@ import {
   EmptyState,
   FilterBar,
   Input,
-  ListSummaryCard,
   PageHeader,
   Pagination,
   SearchInput,
@@ -45,12 +42,6 @@ interface AdminUser {
   emailVerified: boolean;
   createdAt: string;
   updatedAt: string;
-}
-
-interface UsersStats {
-  total: number;
-  active: number;
-  inactive: number;
 }
 
 const emptyCreateForm = {
@@ -77,7 +68,6 @@ export default function AdminUsersPage() {
   const { showNotification } = useNotifications();
 
   const [users, setUsers] = useState<AdminUser[]>([]);
-  const [stats, setStats] = useState<UsersStats>({ total: 0, active: 0, inactive: 0 });
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -97,7 +87,6 @@ export default function AdminUsersPage() {
 
       if (data.success) {
         setUsers(data.data.users || []);
-        setStats(data.data.stats || { total: 0, active: 0, inactive: 0 });
       } else {
         showNotification({
           type: 'error',
@@ -357,33 +346,6 @@ export default function AdminUsersPage() {
           </Button>
         }
       />
-
-      <div className="mb-8 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        <ListSummaryCard
-          title="Total Admins"
-          value={stats.total}
-          footer="all admin accounts"
-          icon={<Users className="h-8 w-8 text-blue-600" />}
-        />
-        <ListSummaryCard
-          title="Active"
-          value={stats.active}
-          footer="can sign in"
-          icon={<UserCheck className="h-8 w-8 text-green-600" />}
-        />
-        <ListSummaryCard
-          title="Inactive"
-          value={stats.inactive}
-          footer="deactivated accounts"
-          icon={<UserX className="h-8 w-8 text-yellow-600" />}
-        />
-        <ListSummaryCard
-          title="Showing"
-          value={filteredUsers.length}
-          footer="matching filters"
-          icon={<Search className="h-8 w-8 text-slate-600" />}
-        />
-      </div>
 
       <FilterBar
         columns={4}

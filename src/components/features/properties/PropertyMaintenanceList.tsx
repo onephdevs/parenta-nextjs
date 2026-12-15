@@ -3,11 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
-  AlertCircle,
-  CheckCircle2,
-  Clock,
   Plus,
-  Wrench,
 } from 'lucide-react';
 import {
   formatMaintenanceTicketNumber,
@@ -19,7 +15,7 @@ import {
   EmptyState,
   FilterBar,
   FormField,
-  ListSummaryCard,
+  ListStatusLine,
   Pagination,
   SearchInput,
   Select,
@@ -183,32 +179,13 @@ export default function PropertyMaintenanceList({
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        <ListSummaryCard
-          title="Total Requests"
-          value={stats.total}
-          footer="all requests"
-          icon={<Wrench className="h-8 w-8 text-blue-600" />}
-        />
-        <ListSummaryCard
-          title="Open"
-          value={stats.open}
-          footer="awaiting action"
-          icon={<AlertCircle className="h-8 w-8 text-yellow-600" />}
-        />
-        <ListSummaryCard
-          title="In Progress"
-          value={stats.inProgress}
-          footer="currently working"
-          icon={<Clock className="h-8 w-8 text-slate-600" />}
-        />
-        <ListSummaryCard
-          title="Resolved"
-          value={stats.completed}
-          footer="completed requests"
-          icon={<CheckCircle2 className="h-8 w-8 text-green-600" />}
-        />
-      </div>
+      <ListStatusLine
+        items={[
+          { key: 'open', label: `${stats.open} open`, dot: 'bg-rose-500', emphasis: stats.open > 0 },
+          { key: 'progress', label: `${stats.inProgress} in progress`, dot: 'bg-amber-500' },
+          { key: 'resolved', label: `${stats.completed} resolved`, dot: 'bg-emerald-600' },
+        ]}
+      />
 
       <FilterBar
         columns={3}

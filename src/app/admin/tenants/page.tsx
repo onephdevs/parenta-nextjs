@@ -3,12 +3,11 @@ import { getAllBuildings } from '@/lib/api/buildings';
 import { getTenantListInsights } from '@/lib/services/tenant-list-insights';
 import TenantsList from '@/components/features/TenantsList';
 import { PageHeader } from '@/components/ui/PageHeader';
-import { ListSummaryCard } from '@/components/ui/ListSummaryCard';
+import { ListStatusLine } from '@/components/ui/ListSummaryCard';
 import { Tenant } from '@/types/database';
 import AddTenantButton from '@/components/features/tenants/AddTenantButton';
 import Link from 'next/link';
 import { Button } from '@/components/ui/Button';
-import { CheckCircle2, Clock, PhilippinePeso, Users } from 'lucide-react';
 
 export const revalidate = 60;
 
@@ -60,34 +59,25 @@ export default async function TenantsPage() {
         }
       />
 
-      {stats && (
-        <div className="mb-8 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          <ListSummaryCard
-            title="Total Tenants"
-            value={stats.total || 0}
-            footer="all tenants"
-            icon={<Users className="h-8 w-8 text-blue-600" />}
-          />
-          <ListSummaryCard
-            title="Active Tenants"
-            value={stats.active || 0}
-            footer="currently active"
-            icon={<CheckCircle2 className="h-8 w-8 text-green-600" />}
-          />
-          <ListSummaryCard
-            title="Pending Tenants"
-            value={stats.pending || 0}
-            footer="awaiting activation"
-            icon={<Clock className="h-8 w-8 text-yellow-600" />}
-          />
-          <ListSummaryCard
-            title="Avg. Income"
-            value={`₱${stats.averageIncome ? Math.round(stats.averageIncome).toLocaleString() : '0'}`}
-            footer="monthly average"
-            icon={<PhilippinePeso className="h-8 w-8 text-blue-600" />}
-          />
-        </div>
-      )}
+      {stats ? (
+        <ListStatusLine
+          items={[
+            {
+              key: 'active',
+              label: `${stats.active || 0} active`,
+              dot: 'bg-emerald-600',
+              emphasis: true,
+            },
+            {
+              key: 'pending',
+              label: `${stats.pending || 0} pending`,
+              dot: 'bg-amber-500',
+              emphasis: (stats.pending || 0) > 0,
+            },
+            { key: 'total', label: `${stats.total || 0} tenants`, dot: 'bg-gray-400' },
+          ]}
+        />
+      ) : null}
 
       <TenantsList tenants={tenants as Tenant[]} buildings={buildings} />
     </div>

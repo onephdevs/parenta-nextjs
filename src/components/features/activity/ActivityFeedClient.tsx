@@ -9,12 +9,10 @@ import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { FilterBar } from '@/components/ui/FilterBar';
-import { ListSummaryCard } from '@/components/ui/ListSummaryCard';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { FormField } from '@/components/forms/FormField';
 import { WorkItemRow } from '@/components/ui/WorkItemRow';
-import { Activity, Filter, Hash, List } from 'lucide-react';
 import { formatShortDate } from '@/lib/utils';
 import {
   ACTIVITY_CATEGORIES,
@@ -201,33 +199,6 @@ export default function ActivityFeedClient() {
           </Link>
         </div>
       )}
-
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        <ListSummaryCard
-          title="Total events"
-          value={total}
-          footer="matching current filters"
-          icon={<Activity className="h-8 w-8 text-blue-600" />}
-        />
-        <ListSummaryCard
-          title="This page"
-          value={items.length}
-          footer={`page ${page} of ${totalPages}`}
-          icon={<List className="h-8 w-8 text-slate-600" />}
-        />
-        <ListSummaryCard
-          title="Category"
-          value={category ? CATEGORY_DEFAULTS[category as keyof typeof CATEGORY_DEFAULTS]?.label || category : 'All'}
-          footer="activity category"
-          icon={<Filter className="h-8 w-8 text-amber-600" />}
-        />
-        <ListSummaryCard
-          title="Selected"
-          value={selectedId ? 1 : 0}
-          footer={selectedId ? 'viewing event details' : 'none selected'}
-          icon={<Hash className="h-8 w-8 text-green-600" />}
-        />
-      </div>
 
       <FilterBar
         columns={4}

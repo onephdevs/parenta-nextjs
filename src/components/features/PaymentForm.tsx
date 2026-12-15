@@ -135,8 +135,8 @@ const SECTIONS: SectionedFormSection<SectionId>[] = [
     id: 'payment',
     label: 'Payment Details',
     icon: <CreditCard className="h-4 w-4" />,
-    title: 'Process Payment',
-    subtitle: 'Select an invoice and confirm payment details',
+    title: 'Enter a receipt',
+    subtitle: 'Select an invoice and confirm the amount received',
   },
 ];
 

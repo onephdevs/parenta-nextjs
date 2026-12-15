@@ -14,7 +14,7 @@ import {
 async function openPicker(page: Page) {
   await page.goto('/admin/financial/payments/new');
   await pause(page, 600);
-  await expect(page.getByRole('heading', { name: 'Process Payment' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Enter a receipt' })).toBeVisible();
   await selectFirstRealOption(page.locator('#property-pick'), {
     prefer: /BALIBAGO|Balibago|VILLASOL|Villasol/i,
   });
@@ -48,10 +48,10 @@ test('collect-rent training recording', async ({ page }, testInfo) => {
     // --- Login: office admin ---
     await loginAsAdmin(page);
 
-    // --- Main flow: Payments → Process Payment ---
+    // --- Main flow: Payments → Enter a receipt ---
     await page.goto('/admin/financial/payments');
     await pause(page, 600);
-    await page.getByRole('link', { name: 'Process Payment' }).click();
+    await page.getByRole('link', { name: 'Enter a receipt' }).click();
     await pause(page, 600);
 
     await selectFirstRealOption(page.locator('#property-pick'), {

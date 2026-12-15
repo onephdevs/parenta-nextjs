@@ -510,9 +510,9 @@ export default function ProcessPaymentClient({
           <ArrowLeft className="h-4 w-4" />
           Back
         </Link>
-        <h1 className="text-2xl font-bold text-gray-900">Process Payment</h1>
+        <h1 className="text-2xl font-bold text-gray-900">Enter a receipt</h1>
         <p className="text-sm text-gray-500">
-          Pick a property (and room) to narrow the tenant list quickly.
+          Pick a property (and room) to narrow the tenant list quickly. A full line on the sheet is Mark paid.
         </p>
 
         <FormField label="Property" htmlFor="property-pick" required>
@@ -629,7 +629,7 @@ export default function ProcessPaymentClient({
               <ArrowLeft className="h-4 w-4" />
               Back
             </Link>
-            <h1 className="text-2xl font-bold text-gray-900">Process Payment</h1>
+            <h1 className="text-2xl font-bold text-gray-900">Enter a receipt</h1>
           </div>
         </div>
       )}

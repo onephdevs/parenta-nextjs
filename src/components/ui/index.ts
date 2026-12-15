@@ -53,7 +53,9 @@ export { Input, type FieldSize, type InputProps } from './Input';
 export { Label, type LabelProps } from './Label';
 export {
   ListSummaryCard,
+  ListStatusLine,
   type ListSummaryCardProps,
+  type ListStatusItem,
 } from './ListSummaryCard';
 export {
   MetricTile,

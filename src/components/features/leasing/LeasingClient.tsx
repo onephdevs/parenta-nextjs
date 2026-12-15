@@ -5,9 +5,6 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
-  Building2,
-  FileText,
-  Home,
   MoreVertical,
   Plus,
   X,
@@ -16,7 +13,7 @@ import {
   Button,
   EmptyState,
   FilterBar,
-  ListSummaryCard,
+  ListStatusLine,
   PageHeader,
   SearchInput,
   Select,
@@ -103,8 +100,7 @@ export default function LeasingClient({ initialTemplates }: LeasingClientProps) 
 
   const stats = useMemo(() => {
     const units = templates.reduce((sum, t) => sum + (t.appliedUnitCount || 0), 0);
-    const buildings = templates.reduce((sum, t) => sum + (t.appliedBuildingCount || 0), 0);
-    return { templates: templates.length, units, buildings };
+    return { templates: templates.length, units };
   }, [templates]);
 
   const refresh = async () => {
@@ -161,32 +157,18 @@ export default function LeasingClient({ initialTemplates }: LeasingClientProps) 
         }
       />
 
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        <ListSummaryCard
-          title="Templates"
-          value={stats.templates}
-          footer="active lease packages"
-          icon={<FileText className="h-8 w-8 text-gray-700" />}
-        />
-        <ListSummaryCard
-          title="Units applied"
-          value={stats.units}
-          footer="current leases using a template"
-          icon={<Home className="h-8 w-8 text-gray-700" />}
-        />
-        <ListSummaryCard
-          title="Buildings"
-          value={stats.buildings}
-          footer="properties with these packages"
-          icon={<Building2 className="h-8 w-8 text-gray-700" />}
-        />
-        <ListSummaryCard
-          title="Unused"
-          value={unused}
-          footer="not assigned to a unit"
-          icon={<AlertTriangle className="h-8 w-8 text-amber-600" />}
-        />
-      </div>
+      <ListStatusLine
+        items={[
+          { key: 'templates', label: `${stats.templates} templates`, dot: 'bg-gray-400' },
+          {
+            key: 'unused',
+            label: `${unused} unused`,
+            dot: 'bg-amber-500',
+            emphasis: unused > 0,
+          },
+          { key: 'units', label: `${stats.units} units`, dot: 'bg-emerald-600' },
+        ]}
+      />
 
       <FilterBar
         columns={4}

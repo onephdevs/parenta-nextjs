@@ -145,11 +145,11 @@ export default async function InvoiceDetailPage({ params }: InvoiceDetailPagePro
               <Link
                 href={`/admin/financial/payments/new?tenantId=${encodeURIComponent(invoice.tenant_id)}&invoiceId=${encodeURIComponent(invoice.id)}&amount=${encodeURIComponent(String(balanceDue))}`}
               >
-                <Button leftIcon={<Plus className="h-4 w-4" />}>Record Payment</Button>
+                <Button leftIcon={<Plus className="h-4 w-4" />}>Enter a receipt</Button>
               </Link>
             ) : (
               <Button isDisabled>
-                {status === 'paid' || balanceDue <= 0 ? 'Fully paid' : 'Record Payment'}
+                {status === 'paid' || balanceDue <= 0 ? 'Fully paid' : 'Enter a receipt'}
               </Button>
             )}
             <Link href={`/admin/tenants/${invoice.tenant_id}`}>

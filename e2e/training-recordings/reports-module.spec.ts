@@ -25,16 +25,13 @@ test.describe('Reports module recordings', () => {
         timeout: 20_000,
       });
       await pause(page, 1000);
-      for (const label of ['Record Payment', 'Add note', 'Add Tenant', 'Add Room', 'Maintenance']) {
+      for (const label of ['Mark paid', 'Add note', 'Add Tenant', 'Add Room', 'Maintenance']) {
         const rail = page.getByRole('button', { name: label }).first();
         if (await rail.isVisible().catch(() => false)) {
           await rail.hover();
           await pause(page, 600);
         }
       }
-      await clickIfVisible(page.getByRole('button', { name: /Record Payment/i }));
-      await pause(page, 1000);
-      await clickIfVisible(page.getByRole('button', { name: /Cancel|Close/i }));
       await pause(page, 700);
       await page.getByText(/Needs attention|Portfolio ledger|Recents|Your stickies/i).first().hover().catch(
         () => undefined,

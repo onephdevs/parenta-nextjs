@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { authOptions } from '@/lib/auth';
 import { getInvoices, getInvoiceSummary } from '@/lib/api/invoices';
 import { getAllTenants } from '@/lib/api/tenants';
-import { PageHeader, ListSummaryCard, Button, EmptyState, Pagination, TableCard, WorkItemRow } from '@/components/ui';
-import { AlertTriangle, CheckCircle2, Clock, FileText, Plus } from 'lucide-react';
+import { PageHeader, ListStatusLine, Button, EmptyState, Pagination, TableCard, WorkItemRow } from '@/components/ui';
+import { Plus } from 'lucide-react';
 import { InvoicesFilterBar } from '@/components/features/InvoicesFilterBar';
 import { formatShortDate } from '@/lib/utils';
 import type { WorkItemTone } from '@/components/ui/WorkItemRow';
@@ -129,32 +129,23 @@ export default async function InvoicesPage({ searchParams }: InvoicesPageProps) 
         }
       />
 
-      <div className="mb-8 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        <ListSummaryCard
-          title="Paid Invoices"
-          value={formatCurrency(summary.paidAmount)}
-          footer={`${summary.paidInvoices} invoices`}
-          icon={<CheckCircle2 className="h-8 w-8 text-green-600" />}
-        />
-        <ListSummaryCard
-          title="Unpaid Invoices"
-          value={formatCurrency(summary.unpaidAmount)}
-          footer={`${summary.unpaidInvoices} invoices`}
-          icon={<Clock className="h-8 w-8 text-yellow-600" />}
-        />
-        <ListSummaryCard
-          title="Overdue"
-          value={formatCurrency(summary.overdueAmount)}
-          footer={`${summary.overdueInvoices} invoices`}
-          icon={<AlertTriangle className="h-8 w-8 text-red-600" />}
-        />
-        <ListSummaryCard
-          title="Total Invoices"
-          value={summary.totalInvoices}
-          footer={`${formatCurrency(summary.totalAmount)} total value`}
-          icon={<FileText className="h-8 w-8 text-blue-600" />}
-        />
-      </div>
+      <ListStatusLine
+        items={[
+          {
+            key: 'unpaid',
+            label: `${formatCurrency(summary.unpaidAmount)} unpaid`,
+            dot: 'bg-amber-500',
+            emphasis: summary.unpaidInvoices > 0,
+          },
+          {
+            key: 'overdue',
+            label: `${formatCurrency(summary.overdueAmount)} overdue`,
+            dot: 'bg-rose-500',
+            emphasis: summary.overdueInvoices > 0,
+          },
+          { key: 'paid', label: `${summary.paidInvoices} paid`, dot: 'bg-emerald-600' },
+        ]}
+      />
 
       <InvoicesFilterBar
         search={search}

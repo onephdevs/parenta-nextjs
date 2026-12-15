@@ -51,7 +51,7 @@ test.describe('Payments module recordings', () => {
     await runRecording(page, testInfo, 'confirm-receipt', async () => {
       await loginAsAdmin(page);
       await openNav(page, 'Payments');
-      await expect(page.getByText(/Pending verification|Process Payment|Collections/i).first()).toBeVisible({
+      await expect(page.getByText(/Pending verification|Enter a receipt|Collections/i).first()).toBeVisible({
         timeout: 20_000,
       });
       const pending = page.getByText(/Pending verification/i).first();

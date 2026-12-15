@@ -1,8 +1,8 @@
 import { Metadata } from 'next';
 import Link from 'next/link';
-import { FileText, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { listLeaseTemplates } from '@/lib/api/lease-templates';
-import { Button, ListSummaryCard, PageHeader } from '@/components/ui';
+import { Button, ListStatusLine, PageHeader } from '@/components/ui';
 import DocumentTemplatesList from '@/components/features/DocumentTemplatesList';
 
 export const metadata: Metadata = {
@@ -20,7 +20,6 @@ export default async function DocumentTemplatesPage() {
 
   const published = templates.filter((t) => t.status === 'published').length;
   const drafts = templates.filter((t) => t.status === 'draft').length;
-  const systemCount = templates.filter((t) => t.isSystem).length;
 
   return (
     <div className="space-y-6 p-6">
@@ -34,32 +33,18 @@ export default async function DocumentTemplatesPage() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        <ListSummaryCard
-          title="Total templates"
-          value={templates.length}
-          footer="all templates"
-          icon={<FileText className="h-8 w-8 text-gray-700" />}
-        />
-        <ListSummaryCard
-          title="Published"
-          value={published}
-          footer="published templates"
-          icon={<FileText className="h-8 w-8 text-gray-700" />}
-        />
-        <ListSummaryCard
-          title="Drafts"
-          value={drafts}
-          footer="draft templates"
-          icon={<FileText className="h-8 w-8 text-gray-700" />}
-        />
-        <ListSummaryCard
-          title="System templates"
-          value={systemCount}
-          footer="built-in templates"
-          icon={<FileText className="h-8 w-8 text-gray-700" />}
-        />
-      </div>
+      <ListStatusLine
+        items={[
+          { key: 'total', label: `${templates.length} templates`, dot: 'bg-gray-400' },
+          { key: 'published', label: `${published} published`, dot: 'bg-emerald-600' },
+          {
+            key: 'drafts',
+            label: `${drafts} drafts`,
+            dot: 'bg-amber-500',
+            emphasis: drafts > 0,
+          },
+        ]}
+      />
 
       <DocumentTemplatesList
         templates={templates.map((t) => ({

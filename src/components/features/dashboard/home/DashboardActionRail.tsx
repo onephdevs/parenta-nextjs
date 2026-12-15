@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Plus,
   StickyNote,
@@ -13,7 +14,6 @@ import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { Select } from '@/components/ui/Select';
 import { FormField } from '@/components/forms/FormField';
-import PaymentForm from '@/components/features/PaymentForm';
 import TenantForm from '@/components/features/TenantForm';
 import AddRoomModal from '@/components/features/AddRoomModal';
 import CreateMaintenanceRequestModal from '@/components/features/CreateMaintenanceRequestModal';
@@ -39,9 +39,9 @@ function parseBuildings(json: unknown): Building[] {
 }
 
 export default function DashboardActionRail() {
+  const router = useRouter();
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [vacantCount, setVacantCount] = useState(0);
-  const [paymentOpen, setPaymentOpen] = useState(false);
   const [tenantOpen, setTenantOpen] = useState(false);
   const [roomOpen, setRoomOpen] = useState(false);
   const [maintenanceOpen, setMaintenanceOpen] = useState(false);
@@ -153,9 +153,9 @@ export default function DashboardActionRail() {
   const actions = [
     {
       id: 'payment',
-      label: 'Record Payment',
+      label: 'Mark paid',
       icon: Wallet,
-      onClick: () => setPaymentOpen(true),
+      onClick: () => router.push('/admin/reports/apartment-records'),
       tile: 'bg-[#252A45] text-white hover:bg-[#1c2040]',
       badge: null as string | null,
     },
@@ -197,12 +197,6 @@ export default function DashboardActionRail() {
     <>
       <QuickActionRail actions={actions} ariaLabel="Dashboard actions" />
 
-      <PaymentForm
-        mode="modal"
-        isOpen={paymentOpen}
-        onCancel={() => setPaymentOpen(false)}
-        onSuccess={() => setPaymentOpen(false)}
-      />
       <TenantForm
         mode="modal"
         isOpen={tenantOpen}

@@ -6,7 +6,6 @@ import {
   AlertTriangle,
   ArrowRight,
   BarChart3,
-  Clock,
   CreditCard,
   FileText,
   LayoutDashboard,
@@ -20,7 +19,7 @@ import { getPaymentSummary } from '@/lib/api/payments';
 import { getInvoiceSummary } from '@/lib/api/invoices';
 import { formatCurrency } from '@/lib/utils/formatCurrency';
 import { PageHeader } from '@/components/ui/PageHeader';
-import { ListSummaryCard } from '@/components/ui/ListSummaryCard';
+import { ListStatusLine } from '@/components/ui/ListSummaryCard';
 import { Button } from '@/components/ui/Button';
 
 export const metadata = {
@@ -167,7 +166,7 @@ export default async function FinancialHubPage() {
         actions={
           <>
             <Link href="/admin/financial/payments/new">
-              <Button leftIcon={<Plus className="h-4 w-4" />}>Record Payment</Button>
+              <Button leftIcon={<Plus className="h-4 w-4" />}>Enter a receipt</Button>
             </Link>
             <Link href="/admin/financial/dashboard">
               <Button variant="outline" leftIcon={<LayoutDashboard className="h-4 w-4" />}>
@@ -178,40 +177,37 @@ export default async function FinancialHubPage() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        <Link href="/admin/financial/payments" className="block">
-          <ListSummaryCard
-            title="Collected"
-            value={formatCurrency(payments.completedAmount)}
-            footer={`${payments.completedPayments} completed payments`}
-            icon={<Wallet className="h-8 w-8 text-green-600" />}
-          />
-        </Link>
-        <Link href="/admin/financial/payments" className="block">
-          <ListSummaryCard
-            title="Pending payments"
-            value={formatCurrency(payments.pendingAmount)}
-            footer={`${payments.pendingPayments} awaiting confirmation`}
-            icon={<Clock className="h-8 w-8 text-amber-600" />}
-          />
-        </Link>
-        <Link href="/admin/financial/invoices" className="block">
-          <ListSummaryCard
-            title="Unpaid invoices"
-            value={formatCurrency(invoices.unpaidAmount)}
-            footer={`${invoices.unpaidInvoices} open invoices`}
-            icon={<FileText className="h-8 w-8 text-blue-600" />}
-          />
-        </Link>
-        <Link href="/admin/financial/invoices?status=overdue" className="block">
-          <ListSummaryCard
-            title="Overdue invoices"
-            value={formatCurrency(invoices.overdueAmount)}
-            footer={`${invoices.overdueInvoices} past due`}
-            icon={<AlertTriangle className="h-8 w-8 text-red-600" />}
-          />
-        </Link>
-      </div>
+      <ListStatusLine
+        items={[
+          {
+            key: 'collected',
+            label: `${formatCurrency(payments.completedAmount)} collected`,
+            dot: 'bg-emerald-600',
+            href: '/admin/financial/payments',
+          },
+          {
+            key: 'pending',
+            label: `${payments.pendingPayments} pending`,
+            dot: 'bg-amber-500',
+            emphasis: payments.pendingPayments > 0,
+            href: '/admin/financial/payments',
+          },
+          {
+            key: 'unpaid',
+            label: `${formatCurrency(invoices.unpaidAmount)} unpaid`,
+            dot: 'bg-amber-500',
+            emphasis: invoices.unpaidInvoices > 0,
+            href: '/admin/financial/invoices',
+          },
+          {
+            key: 'overdue',
+            label: `${invoices.overdueInvoices} overdue`,
+            dot: 'bg-rose-500',
+            emphasis: invoices.overdueInvoices > 0,
+            href: '/admin/financial/invoices?status=overdue',
+          },
+        ]}
+      />
 
       <section>
         <div className="mb-3 flex items-center gap-2">

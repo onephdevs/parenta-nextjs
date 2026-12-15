@@ -1,13 +1,7 @@
 import { getServerSession } from 'next-auth/next';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Clock,
-  Plus,
-  ShieldAlert,
-} from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { authOptions } from '@/lib/auth';
 import { getPendingPaymentClaims } from '@/lib/api/payments';
 import {
@@ -18,7 +12,7 @@ import {
 import { getAllBuildings } from '@/lib/api/buildings';
 import PaymentsHub from '@/components/features/PaymentsHub';
 import { PageHeader } from '@/components/ui/PageHeader';
-import { ListSummaryCard } from '@/components/ui/ListSummaryCard';
+import { ListStatusLine } from '@/components/ui/ListSummaryCard';
 import { Button } from '@/components/ui/Button';
 import { Alert } from '@/components/ui/Alert';
 import { getTenantPaymentInstructions } from '@/lib/tenant-payment-instructions';
@@ -187,7 +181,7 @@ export default async function PaymentsPage({ searchParams }: PaymentsPageProps) 
         description="Review tenant receipts, confirm collections, and follow up on open invoices."
         actions={
           <Link href="/admin/financial/payments/new">
-            <Button leftIcon={<Plus className="h-4 w-4" />}>Process Payment</Button>
+            <Button leftIcon={<Plus className="h-4 w-4" />}>Enter a receipt</Button>
           </Link>
         }
       />
@@ -207,32 +201,28 @@ export default async function PaymentsPage({ searchParams }: PaymentsPageProps) 
         </Alert>
       )}
 
-      <div className="mb-8 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        <ListSummaryCard
-          title="Outstanding"
-          value={formatCurrency(stats.totalBalance)}
-          footer={`${stats.unpaidCount + stats.partiallyPaidCount} open invoices`}
-          icon={<Clock className="h-8 w-8 text-amber-600" />}
-        />
-        <ListSummaryCard
-          title="Collected"
-          value={formatCurrency(stats.totalAmountPaid)}
-          footer={`${formatCurrency(stats.totalAmountDue)} billed`}
-          icon={<CheckCircle2 className="h-8 w-8 text-emerald-600" />}
-        />
-        <ListSummaryCard
-          title="Overdue"
-          value={stats.overdueCount}
-          footer="Past due date with a remaining balance"
-          icon={<AlertTriangle className="h-8 w-8 text-red-600" />}
-        />
-        <ListSummaryCard
-          title="Pending verification"
-          value={pendingCount}
-          footer="Receipts waiting for office confirmation"
-          icon={<ShieldAlert className="h-8 w-8 text-amber-600" />}
-        />
-      </div>
+      <ListStatusLine
+        items={[
+          {
+            key: 'outstanding',
+            label: `${formatCurrency(stats.totalBalance)} outstanding`,
+            dot: 'bg-amber-500',
+            emphasis: stats.totalBalance > 0,
+          },
+          {
+            key: 'overdue',
+            label: `${stats.overdueCount} overdue`,
+            dot: 'bg-rose-500',
+            emphasis: stats.overdueCount > 0,
+          },
+          {
+            key: 'pending',
+            label: `${pendingCount} pending verification`,
+            dot: 'bg-amber-500',
+            emphasis: pendingCount > 0,
+          },
+        ]}
+      />
 
       <PaymentsHub
         rows={list.rows}

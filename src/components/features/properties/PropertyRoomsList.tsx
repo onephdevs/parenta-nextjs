@@ -4,10 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
-  DoorOpen,
-  Home,
   Plus,
-  Users,
   Wallet,
 } from 'lucide-react';
 import type { PropertyRoomDetail } from '@/lib/api/properties';
@@ -19,7 +16,7 @@ import {
   EmptyState,
   FilterBar,
   FormField,
-  ListSummaryCard,
+  ListStatusLine,
   Pagination,
   SearchInput,
   Select,
@@ -137,38 +134,27 @@ export default function PropertyRoomsList({
       leftIcon={<Wallet className="h-4 w-4" />}
       onClick={() => onRecordPayment()}
     >
-      Record Payment
+      Mark paid
     </Button>
   ) : null;
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        <ListSummaryCard
-          title="Total units"
-          value={summary.total}
-          footer="rooms in this property"
-          icon={<Home className="h-8 w-8 text-blue-600" />}
-        />
-        <ListSummaryCard
-          title="Occupied"
-          value={summary.occupied}
-          footer="units with a tenant"
-          icon={<Users className="h-8 w-8 text-emerald-600" />}
-        />
-        <ListSummaryCard
-          title="Vacant"
-          value={summary.vacant}
-          footer="units ready to rent"
-          icon={<DoorOpen className="h-8 w-8 text-sky-600" />}
-        />
-        <ListSummaryCard
-          title="Unassigned"
-          value={summary.pending}
-          footer="pending or unassigned"
-          icon={<AlertTriangle className="h-8 w-8 text-amber-600" />}
-        />
-      </div>
+      <ListStatusLine
+        items={[
+          { key: 'occupied', label: `${summary.occupied} occupied`, dot: 'bg-emerald-600', emphasis: true },
+          {
+            key: 'vacant',
+            label: `${summary.vacant} vacant`,
+            dot: 'bg-sky-500',
+            emphasis: summary.vacant > 0,
+          },
+          ...(summary.pending > 0
+            ? [{ key: 'pending', label: `${summary.pending} unassigned`, dot: 'bg-amber-500', emphasis: true }]
+            : []),
+          { key: 'total', label: `${summary.total} units`, dot: 'bg-gray-400' },
+        ]}
+      />
 
       <FilterBar
         columns={2}
@@ -299,8 +285,8 @@ export default function PropertyRoomsList({
                           type="button"
                           onClick={() => onRecordPayment(room)}
                           className="text-gray-500 hover:text-gray-900"
-                          title="Record Payment"
-                          aria-label={`Record payment for ${unitTitle(room.roomNumber)}`}
+                          title="Mark paid"
+                          aria-label={`Mark paid for ${unitTitle(room.roomNumber)}`}
                         >
                           <Wallet className="h-5 w-5" />
                         </button>

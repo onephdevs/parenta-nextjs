@@ -3,15 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
-  AlertCircle,
   ArrowLeft,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  Clock,
   LayoutGrid,
-  MessageSquare,
   Plus,
   X,
 } from 'lucide-react';
@@ -32,7 +28,7 @@ import {
   Button,
   EmptyState,
   FilterBar,
-  ListSummaryCard,
+  ListStatusLine,
   PageHeader,
   Pagination,
   SearchInput,
@@ -258,7 +254,7 @@ export default function InquiriesClient({ initialCards, board }: InquiriesClient
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Inquiry Tickets"
+        title="Inquiry"
         description="Synced with the Onboarding pipeline — website leads, walk-ins, and every stage through lease signed"
         actions={
           <div className="flex flex-wrap gap-2">
@@ -274,32 +270,14 @@ export default function InquiriesClient({ initialCards, board }: InquiriesClient
         }
       />
 
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        <ListSummaryCard
-          title="Total tickets"
-          value={cards.length}
-          footer="all onboarding cards"
-          icon={<MessageSquare className="h-8 w-8 text-blue-600" />}
-        />
-        <ListSummaryCard
-          title="New inquiry"
-          value={newCount}
-          footer="awaiting action"
-          icon={<AlertCircle className="h-8 w-8 text-yellow-600" />}
-        />
-        <ListSummaryCard
-          title="In progress"
-          value={inProgressCount}
-          footer="viewing through signature"
-          icon={<Clock className="h-8 w-8 text-slate-600" />}
-        />
-        <ListSummaryCard
-          title="Lease signed"
-          value={signedCount}
-          footer="closed won"
-          icon={<CheckCircle2 className="h-8 w-8 text-green-600" />}
-        />
-      </div>
+      <ListStatusLine
+        items={[
+          { key: 'new', label: `${newCount} new`, dot: 'bg-rose-500', emphasis: newCount > 0 },
+          { key: 'progress', label: `${inProgressCount} in progress`, dot: 'bg-amber-500' },
+          { key: 'signed', label: `${signedCount} lease signed`, dot: 'bg-emerald-600' },
+          { key: 'total', label: `${cards.length} inquiries`, dot: 'bg-gray-400' },
+        ]}
+      />
 
       <FilterBar
         columns={2}

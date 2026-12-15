@@ -8,9 +8,9 @@ import { getAllTenants } from '@/lib/api/tenants';
 import DocumentsList from '@/components/features/DocumentsList';
 import AdminDocumentUpload from '@/components/features/AdminDocumentUpload';
 import { PageHeader } from '@/components/ui/PageHeader';
-import { ListSummaryCard } from '@/components/ui/ListSummaryCard';
+import { ListStatusLine } from '@/components/ui/ListSummaryCard';
 import { Button } from '@/components/ui/Button';
-import { AlertTriangle, FileSignature, FileText, Link2Off, Tags } from 'lucide-react';
+import { Tags } from 'lucide-react';
 
 export const revalidate = 60;
 
@@ -147,32 +147,29 @@ export default async function DocumentsPage({ searchParams }: DocumentsPageProps
         }
       />
 
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        <ListSummaryCard
-          title="Total documents"
-          value={stats.totalDocuments}
-          footer="all documents"
-          icon={<FileText className="h-8 w-8 text-gray-700" />}
-        />
-        <ListSummaryCard
-          title="Pending signature"
-          value={stats.pendingSignature}
-          footer="awaiting signature"
-          icon={<FileSignature className="h-8 w-8 text-gray-700" />}
-        />
-        <ListSummaryCard
-          title="Expiring soon"
-          value={stats.expiringDocuments}
-          footer="documents expiring"
-          icon={<AlertTriangle className="h-8 w-8 text-gray-700" />}
-        />
-        <ListSummaryCard
-          title="Unlinked"
-          value={stats.unlinkedDocuments}
-          footer="not linked to a record"
-          icon={<Link2Off className="h-8 w-8 text-gray-700" />}
-        />
-      </div>
+      <ListStatusLine
+        items={[
+          {
+            key: 'signature',
+            label: `${stats.pendingSignature} pending signature`,
+            dot: 'bg-amber-500',
+            emphasis: stats.pendingSignature > 0,
+          },
+          {
+            key: 'expiring',
+            label: `${stats.expiringDocuments} expiring soon`,
+            dot: 'bg-rose-500',
+            emphasis: stats.expiringDocuments > 0,
+          },
+          {
+            key: 'unlinked',
+            label: `${stats.unlinkedDocuments} unlinked`,
+            dot: 'bg-gray-400',
+            emphasis: stats.unlinkedDocuments > 0,
+          },
+          { key: 'total', label: `${stats.totalDocuments} documents`, dot: 'bg-gray-400' },
+        ]}
+      />
 
       <DocumentsList
         documents={documents}

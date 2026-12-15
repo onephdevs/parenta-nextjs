@@ -7,7 +7,6 @@ import type { RoomPageDetail } from '@/lib/api/properties';
 import AppLoader from '@/components/ui/AppLoader';
 import { Button } from '@/components/ui/Button';
 import TenantForm from '@/components/features/TenantForm';
-import PaymentForm from '@/components/features/PaymentForm';
 import CreateMaintenanceRequestModal from '@/components/features/CreateMaintenanceRequestModal';
 import { AddNotesButton } from '@/components/features/notes/EntityNotesModal';
 import RoomHeroCard from './RoomHeroCard';
@@ -29,13 +28,11 @@ export default function RoomDetailPane({
   onDocumentsChanged,
 }: RoomDetailPaneProps) {
   const [addTenantOpen, setAddTenantOpen] = useState(false);
-  const [recordPaymentOpen, setRecordPaymentOpen] = useState(false);
   const [maintenanceOpen, setMaintenanceOpen] = useState(false);
   const [notesRefreshKey, setNotesRefreshKey] = useState(0);
 
   useEffect(() => {
     setAddTenantOpen(false);
-    setRecordPaymentOpen(false);
     setMaintenanceOpen(false);
     setNotesRefreshKey(0);
   }, [detail?.room.id]);
@@ -77,18 +74,12 @@ export default function RoomDetailPane({
 
             <div className="flex flex-wrap items-center gap-2">
               {detail.room.tenant ? (
-                <Button
-                  type="button"
-                  leftIcon={<Wallet className="h-4 w-4" />}
-                  onClick={() => setRecordPaymentOpen(true)}
+                <Link
+                  href={`/admin/reports/apartment-records?buildingId=${encodeURIComponent(detail.building.id)}`}
                 >
-                  Record Payment
-                </Button>
-              ) : (
-                <Link href="/admin/financial/payments/new">
-                  <Button leftIcon={<Wallet className="h-4 w-4" />}>Record Payment</Button>
+                  <Button leftIcon={<Wallet className="h-4 w-4" />}>Mark paid</Button>
                 </Link>
-              )}
+              ) : null}
               <AddNotesButton
                 entityType="room"
                 entityId={detail.room.id}
@@ -137,21 +128,6 @@ export default function RoomDetailPane({
               onClose={() => setAddTenantOpen(false)}
               onCreated={() => {
                 setAddTenantOpen(false);
-                refresh();
-              }}
-            />
-
-            <PaymentForm
-              mode="modal"
-              isOpen={recordPaymentOpen}
-              buildingId={detail.building.id}
-              roomId={detail.room.id}
-              initialData={
-                detail.room.tenant ? { tenantId: detail.room.tenant.tenantId } : undefined
-              }
-              onCancel={() => setRecordPaymentOpen(false)}
-              onSuccess={() => {
-                setRecordPaymentOpen(false);
                 refresh();
               }}
             />

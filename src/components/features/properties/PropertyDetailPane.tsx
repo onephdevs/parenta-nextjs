@@ -1,11 +1,11 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Plus, StickyNote, UserPlus, Wallet, Wrench } from 'lucide-react';
 import type { PropertyBuildingDetail } from '@/lib/api/properties';
 import AddRoomModal from '@/components/features/AddRoomModal';
 import TenantForm from '@/components/features/TenantForm';
-import PaymentForm from '@/components/features/PaymentForm';
 import CreateMaintenanceRequestModal from '@/components/features/CreateMaintenanceRequestModal';
 import EntityNotesModal, {
   EntityNotesPanel,
@@ -46,11 +46,9 @@ export default function PropertyDetailPane({
   onBuildingDeleted,
   onViewRoomDetails,
 }: PropertyDetailPaneProps) {
+  const router = useRouter();
   const [addRoomOpen, setAddRoomOpen] = useState(false);
   const [addTenantOpen, setAddTenantOpen] = useState(false);
-  const [recordPaymentOpen, setRecordPaymentOpen] = useState(false);
-  const [paymentRoomId, setPaymentRoomId] = useState<string | undefined>();
-  const [paymentTenantId, setPaymentTenantId] = useState<string | undefined>();
   const [maintenanceOpen, setMaintenanceOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [maintenanceRefreshKey, setMaintenanceRefreshKey] = useState(0);
@@ -61,9 +59,6 @@ export default function PropertyDetailPane({
   useEffect(() => {
     setAddRoomOpen(false);
     setAddTenantOpen(false);
-    setRecordPaymentOpen(false);
-    setPaymentRoomId(undefined);
-    setPaymentTenantId(undefined);
     setMaintenanceOpen(false);
     setNoteOpen(false);
     setMaintenanceRefreshKey(0);
@@ -88,10 +83,11 @@ export default function PropertyDetailPane({
     return () => window.clearTimeout(timer);
   }, [scrollToRoomId, scrollNonce, loading, detail, tab]);
 
-  const openRecordPayment = (room?: { id: string; tenant?: { tenantId: string } | null }) => {
-    setPaymentRoomId(room?.id);
-    setPaymentTenantId(room?.tenant?.tenantId);
-    setRecordPaymentOpen(true);
+  const openSheet = () => {
+    if (!detail) return;
+    router.push(
+      `/admin/reports/apartment-records?buildingId=${encodeURIComponent(detail.building.id)}`
+    );
   };
 
   const vacantCount = detail
@@ -104,9 +100,9 @@ export default function PropertyDetailPane({
         ? [
             {
               id: 'payment',
-              label: 'Record Payment',
+              label: 'Mark paid',
               icon: Wallet,
-              onClick: () => openRecordPayment(),
+              onClick: openSheet,
               tile: 'bg-[#252A45] text-white hover:bg-[#1c2040]',
               badge: null as string | null,
             },
@@ -220,7 +216,7 @@ export default function PropertyDetailPane({
                   activeRoomId={activeRoomId}
                   onAddRoom={() => setAddRoomOpen(true)}
                   onViewDetails={onViewRoomDetails}
-                  onRecordPayment={openRecordPayment}
+                  onRecordPayment={openSheet}
                 />
               </TabPanel>
 
@@ -254,26 +250,6 @@ export default function PropertyDetailPane({
               onClose={() => setAddTenantOpen(false)}
               onCreated={() => {
                 setAddTenantOpen(false);
-                onBuildingUpdated();
-              }}
-            />
-
-            <PaymentForm
-              key={`${recordPaymentOpen}-${paymentRoomId || 'any'}-${paymentTenantId || 'any'}`}
-              mode="modal"
-              isOpen={recordPaymentOpen}
-              buildingId={detail.building.id}
-              roomId={paymentRoomId}
-              initialData={paymentTenantId ? { tenantId: paymentTenantId } : undefined}
-              onCancel={() => {
-                setRecordPaymentOpen(false);
-                setPaymentRoomId(undefined);
-                setPaymentTenantId(undefined);
-              }}
-              onSuccess={() => {
-                setRecordPaymentOpen(false);
-                setPaymentRoomId(undefined);
-                setPaymentTenantId(undefined);
                 onBuildingUpdated();
               }}
             />

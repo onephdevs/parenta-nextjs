@@ -15,7 +15,6 @@ import {
   Plus,
   Printer,
   Trash2,
-  Upload,
   Wallet,
   X,
   Zap,
@@ -29,7 +28,7 @@ import type {
 } from '@/lib/services/apartment-occupant-stay';
 import { Button } from '@/components/ui/Button';
 import { ApartmentHistoryAllLink, ApartmentHistoryList } from './ApartmentHistory';
-import { ApartmentRecordsExportMenu } from './ApartmentRecordsExportMenu';
+import { SheetToolsMenu } from './ApartmentRecordsExportMenu';
 import { ApartmentRecordsPrintSheet } from './ApartmentRecordsPrintSheet';
 import { UtilityConfigButton } from './UtilityRatesButton';
 import { MoveOutDialog, SetOccupantDialog } from './UnitOccupantDialogs';
@@ -1143,6 +1142,19 @@ export default function ApartmentRecordsView({
   const markLineUnpaid = async (unit: ApartmentUnitBlock, kind: MarkPaidKind) => {
     if (markingKey) return;
     const label = kind === 'rent' ? 'Rent' : kind === 'electric' ? 'Electric' : 'Water';
+    const amount = kind === 'rent' ? unitRentAmount(unit) : unitUtilityAmount(unit, kind);
+    const where = `${unit.unit}${unit.tenantName ? ` · ${unit.tenantName}` : ''}`;
+    const confirmed = await confirm({
+      title: `Mark ${label.toLowerCase()} unpaid?`,
+      message:
+        amount != null
+          ? `${formatCurrency(amount)} for ${where} will be voided for this cycle. The ${label.toLowerCase()} line opens again.`
+          : `${where} ${label.toLowerCase()} for this cycle will be voided, and the line opens again.`,
+      confirmText: 'Mark unpaid',
+      cancelText: 'Back',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
     setMarkingKey(`${unit.roomId}:${kind}:unpaid`);
     try {
       const response = await fetch('/api/reports/apartment-records/mark-unpaid', {
@@ -1973,33 +1985,22 @@ export default function ApartmentRecordsView({
         description="Who paid in each building this cycle. Open the next period, then add electric, water, and expenses."
         actions={
           <div className="flex flex-wrap gap-2 print:hidden">
-            <Link href="/admin/reports">
-              <Button variant="outline" size="sm">
-                <ArrowLeft className="mr-2 h-4 w-4" />
-                All reports
-              </Button>
-            </Link>
-            <ApartmentRecordsExportMenu
+            <SheetToolsMenu
               monthKey={data.monthKey}
               periodLabel={data.periodShortLabel}
               buildingId={selectedBuilding === 'ALL' ? null : selectedBuilding}
+              onImport={() => setImportOpen(true)}
+              rates={
+                <UtilityConfigButton
+                  appearance="item"
+                  buildings={data.buildings}
+                  monthKey={data.monthKey}
+                  periodLabel={data.periodShortLabel}
+                  rates={periodRates}
+                  onRates={setPeriodRates}
+                />
+              }
             />
-            <UtilityConfigButton
-              buildings={data.buildings}
-              monthKey={data.monthKey}
-              periodLabel={data.periodShortLabel}
-              rates={periodRates}
-              onRates={setPeriodRates}
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setImportOpen(true)}
-            >
-              <Upload className="mr-2 h-4 w-4" />
-              Import CSV
-            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -2097,7 +2098,7 @@ export default function ApartmentRecordsView({
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 print:hidden">
           <p className="font-medium">No collection, utilities, or expenses in {data.periodShortLabel} yet.</p>
           <p className="mt-1 text-amber-800">
-            Add electric and water with <span className="font-medium">Import CSV</span> or{' '}
+            Add electric and water from <span className="font-medium">Sheet</span>, then Import CSV, or{' '}
             <span className="font-medium">Edit bulk</span>. Add expenses on the right. Rent invoices
             for occupied units are created when you open the next billing period.
           </p>
@@ -2394,9 +2395,9 @@ export default function ApartmentRecordsView({
             </p>
             <ul className="list-disc space-y-1 pl-5 text-gray-600">
               <li>Rent: one invoice per occupied unit for this month, skipped if it already exists</li>
-              <li>Electric and water: Import CSV or Edit bulk after the period opens</li>
+              <li>Electric and water: Sheet → Import CSV, or Edit bulk, after the period opens</li>
               <li>Expenses: Add expense on the right-hand list</li>
-              <li>Rent payments: open the unit panel, then Payment, or use Payments</li>
+              <li>Collection: Mark paid on the unit line. A part payment uses Payment on the unit panel.</li>
             </ul>
           </div>
         ) : (

@@ -268,7 +268,7 @@ test('add-unit training recording', async ({ page }, testInfo) => {
     }
 
     // --- Also on this page: property action rail (hover labels) ---
-    for (const label of ['Record Payment', 'Add note', 'Add Tenant', 'Add Room', 'Maintenance']) {
+    for (const label of ['Mark paid', 'Add note', 'Add Tenant', 'Add Room', 'Maintenance']) {
       const rail = page.getByRole('button', { name: label }).first();
       if (await rail.isVisible().catch(() => false)) {
         await rail.hover();

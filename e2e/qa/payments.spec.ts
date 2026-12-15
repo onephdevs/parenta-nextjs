@@ -91,7 +91,7 @@ test.describe('Payments', () => {
     expect(`${json.error} ${json.details}`).toMatch(/greater than 0/i);
     await page.goto('/admin/financial/payments/new');
     await pause(page, 500);
-    await expect(page.getByRole('heading', { name: 'Process Payment' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Enter a receipt' })).toBeVisible();
   });
 
   test('Invalid input: missing payment type or date on the API', async ({ page }) => {
@@ -265,7 +265,7 @@ test.describe('Payments', () => {
     await expect(page.locator('#payments-status')).toBeVisible();
     await page.locator('#payments-status').selectOption({ label: /Paid/i });
     await pause(page, 500);
-    await expect(page.getByRole('link', { name: 'Process Payment' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Enter a receipt' })).toBeVisible();
     await page.locator('#payments-status').selectOption({ label: /Unpaid/i });
     await pause(page, 500);
     await expect(page.locator('#payments-status')).toBeVisible();
@@ -291,14 +291,14 @@ test.describe('Payments', () => {
       prefer: /BALIBAGO|Balibago/i,
     });
     await pause(page, 500);
-    await expect(page.getByRole('link', { name: 'Process Payment' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Enter a receipt' })).toBeVisible();
   });
 
   test('Export on Payments', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/admin/financial/payments');
     await pause(page, 500);
-    await expect(page.getByRole('link', { name: 'Process Payment' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Enter a receipt' })).toBeVisible();
     await expect(page.getByRole('button', { name: /Export|Clear filters/i })).toHaveCount(0);
   });
 });

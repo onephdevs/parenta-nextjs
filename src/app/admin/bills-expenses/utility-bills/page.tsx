@@ -10,7 +10,7 @@ import {
   EmptyState,
   FilterBar,
   Input,
-  ListSummaryCard,
+  ListStatusLine,
   PageHeader,
   Pagination,
   SearchInput,
@@ -23,9 +23,7 @@ import {
   Plus, 
   Trash2, 
   CheckCircle2, 
-  AlertCircle,
   AlertTriangle,
-  DollarSign,
 } from 'lucide-react';
 import { formatShortDate } from '@/lib/utils';
 import type { WorkItemTone } from '@/components/ui/WorkItemRow';
@@ -294,8 +292,6 @@ export default function RoomUtilityBillsPage() {
   };
 
   const summary = {
-    total: filteredBills.length,
-    totalAmount: filteredBills.reduce((sum, bill) => sum + bill.amount, 0),
     pending: filteredBills.filter((b) => b.billStatus === 'pending').length,
     paid: filteredBills.filter((b) => b.billStatus === 'paid').length,
     overdue: filteredBills.filter((b) => b.billStatus === 'overdue').length,
@@ -314,32 +310,23 @@ export default function RoomUtilityBillsPage() {
         }
       />
 
-        <div className="mb-8 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          <ListSummaryCard
-            title="Total Amount"
-            value={formatCurrency(summary.totalAmount)}
-            footer={`${summary.total} bills`}
-            icon={<DollarSign className="h-8 w-8 text-blue-600" />}
-          />
-          <ListSummaryCard
-            title="Pending"
-            value={summary.pending}
-            footer="bills pending payment"
-            icon={<AlertCircle className="h-8 w-8 text-yellow-600" />}
-          />
-          <ListSummaryCard
-            title="Paid"
-            value={summary.paid}
-            footer="bills paid"
-            icon={<CheckCircle2 className="h-8 w-8 text-green-600" />}
-          />
-          <ListSummaryCard
-            title="Overdue"
-            value={summary.overdue}
-            footer="bills overdue"
-            icon={<AlertCircle className="h-8 w-8 text-red-600" />}
-          />
-        </div>
+        <ListStatusLine
+          items={[
+            {
+              key: 'pending',
+              label: `${summary.pending} pending`,
+              dot: 'bg-amber-500',
+              emphasis: summary.pending > 0,
+            },
+            {
+              key: 'overdue',
+              label: `${summary.overdue} overdue`,
+              dot: 'bg-rose-500',
+              emphasis: summary.overdue > 0,
+            },
+            { key: 'paid', label: `${summary.paid} paid`, dot: 'bg-emerald-600' },
+          ]}
+        />
 
         <FilterBar
         columns={5}

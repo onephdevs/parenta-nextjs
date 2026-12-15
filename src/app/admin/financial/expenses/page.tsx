@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useNotifications } from '@/hooks/useNotifications';
 import {
@@ -8,7 +8,6 @@ import {
   EmptyState,
   FilterBar,
   Input,
-  ListSummaryCard,
   PageHeader,
   Pagination,
   SearchInput,
@@ -26,7 +25,6 @@ import { ExpenseCategoryBadge } from '@/components/domain/StatusBadges';
 import {
   EXPENSE_CATEGORIES,
   EXPENSE_CATEGORY_LABELS,
-  formatReportCategoryLabel,
   type ExpenseCategory,
 } from '@/lib/constants/bills-expenses';
 import {
@@ -34,11 +32,7 @@ import {
   formatPaymentNotesLabel,
 } from '@/lib/format-payment-notes';
 import {
-  AlertCircle,
-  Calendar,
-  DollarSign,
   Eye,
-  PhilippinePeso,
   Plus,
   Receipt,
 } from 'lucide-react';
@@ -202,33 +196,6 @@ export default function ExpensesPage() {
     return () => window.clearTimeout(timer);
   }, [fetchExpenses, searchTerm]);
 
-  const summary = useMemo(() => {
-    const totalAmount = expenses.reduce((sum, e) => sum + e.amount, 0);
-    const now = new Date();
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    const thisMonth = expenses.filter((e) => new Date(e.expenseDate) >= monthStart);
-    const byCategory = new Map<string, number>();
-    for (const e of expenses) {
-      byCategory.set(e.category, (byCategory.get(e.category) || 0) + e.amount);
-    }
-    let topCategory = 'N/A';
-    let topAmount = 0;
-    for (const [cat, amount] of byCategory) {
-      if (amount > topAmount) {
-        topAmount = amount;
-        topCategory = formatReportCategoryLabel(cat);
-      }
-    }
-    return {
-      total: totalItems,
-      totalAmount,
-      monthCount: thisMonth.length,
-      monthAmount: thisMonth.reduce((sum, e) => sum + e.amount, 0),
-      topCategory,
-      average: expenses.length > 0 ? totalAmount / expenses.length : 0,
-    };
-  }, [expenses, totalItems]);
-
   return (
     <div className="space-y-6 p-6">
       <PageHeader
@@ -240,33 +207,6 @@ export default function ExpensesPage() {
           </Link>
         }
       />
-
-      <div className="mb-8 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        <ListSummaryCard
-          title="Total Amount"
-          value={formatCurrency(summary.totalAmount)}
-          footer={`${summary.total} expenses`}
-          icon={<DollarSign className="h-8 w-8 text-red-600" />}
-        />
-        <ListSummaryCard
-          title="This Month"
-          value={formatCurrency(summary.monthAmount)}
-          footer={`${summary.monthCount} on this page`}
-          icon={<Calendar className="h-8 w-8 text-blue-600" />}
-        />
-        <ListSummaryCard
-          title="Top Category"
-          value={summary.topCategory}
-          footer="on this page"
-          icon={<AlertCircle className="h-8 w-8 text-amber-600" />}
-        />
-        <ListSummaryCard
-          title="Average"
-          value={formatCurrency(summary.average)}
-          footer="per expense on this page"
-          icon={<PhilippinePeso className="h-8 w-8 text-green-600" />}
-        />
-      </div>
 
       <FilterBar columns={6}>
         <FormField label="Search" htmlFor="search">

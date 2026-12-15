@@ -238,11 +238,11 @@ export default function PortfolioLedger() {
             Apartment records
           </Link>
           <Link
-            href="/admin/financial/payments/new"
+            href="/admin/reports/apartment-records"
             className="rounded-lg px-4 py-2 text-sm font-medium text-white shadow-sm"
             style={{ background: NAVY }}
           >
-            Record Payment
+            Mark paid
           </Link>
         </div>
       </div>

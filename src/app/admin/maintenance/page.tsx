@@ -5,10 +5,6 @@ import Link from 'next/link';
 import { useSession } from 'next-auth/react';
 import { redirect } from 'next/navigation';
 import {
-  Wrench,
-  AlertCircle,
-  CheckCircle2,
-  Clock,
   Save,
   ArrowLeft,
   X,
@@ -28,7 +24,7 @@ import {
   EmptyState,
   FilterBar,
   Input,
-  ListSummaryCard,
+  ListStatusLine,
   PageHeader,
   Pagination,
   SearchInput,
@@ -431,32 +427,13 @@ export default function AdminMaintenancePage() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        <ListSummaryCard
-          title="Total Requests"
-          value={stats.total}
-          footer="all requests"
-          icon={<Wrench className="h-8 w-8 text-blue-600" />}
-        />
-        <ListSummaryCard
-          title="Open"
-          value={stats.open}
-          footer="awaiting action"
-          icon={<AlertCircle className="h-8 w-8 text-yellow-600" />}
-        />
-        <ListSummaryCard
-          title="In Progress"
-          value={stats.inProgress}
-          footer="currently working"
-          icon={<Clock className="h-8 w-8 text-slate-600" />}
-        />
-        <ListSummaryCard
-          title="Resolved"
-          value={stats.completed}
-          footer="completed requests"
-          icon={<CheckCircle2 className="h-8 w-8 text-green-600" />}
-        />
-      </div>
+      <ListStatusLine
+        items={[
+          { key: 'open', label: `${stats.open} open`, dot: 'bg-rose-500', emphasis: stats.open > 0 },
+          { key: 'progress', label: `${stats.inProgress} in progress`, dot: 'bg-amber-500' },
+          { key: 'resolved', label: `${stats.completed} resolved`, dot: 'bg-emerald-600' },
+        ]}
+      />
 
       <FilterBar
         columns={3}

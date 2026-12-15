@@ -366,10 +366,10 @@ export default function PaymentsHub({
         {rows.length === 0 ? (
           <EmptyState
             title="No payments found"
-            description="Try adjusting filters, or process a payment for an open invoice."
+            description="A full rent, electric, or water line is marked paid on Apartment records. Enter a receipt here for anything else."
             action={
               <Link href="/admin/financial/payments/new">
-                <Button size="sm">Process Payment</Button>
+                <Button size="sm">Enter a receipt</Button>
               </Link>
             }
           />

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Pencil, SlidersHorizontal, X } from 'lucide-react';
+import { sheetMenuItemClass } from './ApartmentRecordsExportMenu';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui';
 import { useNotifications } from '@/hooks/useNotifications';
@@ -72,12 +73,15 @@ export function UtilityConfigButton({
   periodLabel,
   rates,
   onRates,
+  appearance = 'button',
 }: {
   buildings: UtilityRateBuilding[];
   monthKey: string;
   periodLabel: string;
   rates: Record<string, UtilityKindRates>;
   onRates: (rates: Record<string, UtilityKindRates>) => void;
+  /** `item` sits inside the Sheet menu. `button` is the standalone header control. */
+  appearance?: 'button' | 'item';
 }) {
   const { showNotification } = useNotifications();
   const [open, setOpen] = useState(false);
@@ -290,16 +294,29 @@ export function UtilityConfigButton({
 
   return (
     <>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        leftIcon={<SlidersHorizontal className="h-4 w-4" />}
-        onClick={openPanel}
-        aria-haspopup="dialog"
-      >
-        Config
-      </Button>
+      {appearance === 'item' ? (
+        <button
+          type="button"
+          role="menuitem"
+          className={sheetMenuItemClass}
+          onClick={openPanel}
+          aria-haspopup="dialog"
+        >
+          <SlidersHorizontal className="h-4 w-4 shrink-0 text-gray-500" aria-hidden />
+          Utility rates
+        </button>
+      ) : (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          leftIcon={<SlidersHorizontal className="h-4 w-4" />}
+          onClick={openPanel}
+          aria-haspopup="dialog"
+        >
+          Utility rates
+        </Button>
+      )}
       {open && mounted
         ? createPortal(
             <div className="fixed inset-0 z-[110] overflow-hidden">
