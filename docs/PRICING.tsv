@@ -1,150 +1,63 @@
-Item #	Milestone	Cost	Remarks
-	How to read this		
-	Numbered row		Add only these rows.
-	Row under a number		Already inside the charge above.
-	Already priced		The price is on that module's own line.
-	Included		No separate price.
-			
-	Signed sheet		
-	Downpayment	15,039.75	Previously paid
-	Phase 1	86,053.75	
-	Phase 2	115,000.00	
-	Grand total	216,093.50	
-	Payments made	79,093.50	
-	Balance	137,000.00	
-			
-	Version 1		
-	Original modules	201,053.75	Phase 1 + Phase 2
-	New work	95,000.00	Not on the signed sheet
-	Version 1 charges	296,053.75	
-	Paid in 2025	39,093.50	Downpayment, Login, Properties, Tenants
-	31 August 2026	40,000.00	Not tied to one module
-	Card checkout	15,000.00	Only if turned on
-			
-	App modules		
-1	Dashboard	16,000.00	
-	· Active tenants, notices, and the first reports	8,000.00	Part
-	· Inquiry status, billing-cycle money, deposits, net income, and the unit filter	8,000.00	New
-2	Inquiry	20,000.00	
-	· Boards for onboarding, payments, expenses, maintenance, and custom boards		Part
-	· Create, edit, and move cards across stages		Part
-	· Contact, unit, screening, documents, payment, and lease on each card		Part
-	· Onboarding: prospect documents, screening, deposit, and generate lease		Part
-	· Owners, tags, schedule, call, and message		Part
-	· Stages, search, filter, and bulk move or delete		Part
-	· Kanban board, same board as Inquiry		Part
-3	Apartment records	51,000.00	New
-	· Ledger	25,000.00	Part
-	· Collection print, CSV, and PDF	10,000.00	Part
-	· Status report	8,000.00	Part
-	· Occupant stay, PDF or Excel	8,000.00	Part
-	· Payments		Already priced
-	· Invoices		Already priced
-	· Late fees		Included
-	· Bills and expenses		Already priced
-	· Utilities		Already priced
-	· Lease		Already priced
-	· Properties		Already priced
-	· Tenants		Already priced
-4	Properties	9,025.00	Previously paid
-	· Buildings and units		Part
-	· Assets		Included
-5	Tenants	8,000.00	Previously paid
-	· Tenant details		Part
-	· Occupants		Part
-	· Emergency contact		Part
-6	Maintenance	10,000.00	
-	· Tenant submits a repair request		Part
-	· Tenant sees status and office notes		Part
-	· Office searches and filters by status, priority, and category		Part
-	· Office updates status, priority, assignee, dates, and notes		Part
-	· Counts for open, in progress, completed, and urgent		Part
-7	Users		Included
-	· List of admin users and active or inactive status		Part
-	· Create an admin account		Part
-	· Edit the admin profile		Part
-	· Reset password		Part
-	· Activate or deactivate an account		Part
-8	Activity	10,000.00	
-	· Filter the activity feed		Part
-	· See who changed a record, and which fields changed		Part
-	· Audit trail of office and system actions		Part
-	App modules total	124,025.00	Total
-			
-	In the system		
-9	Payments	18,000.00	
-	· Record a payment and confirm a receipt, including penalties	8,000.00	Part
-	· Online payment option		Part
-	· Invoices: create, record a payment, and print	10,000.00	Part
-	· Invoice totals for paid, unpaid, and overdue		Part
-	· Late fees: rules, grace period, cap, and apply fee		Included
-10	Bills and expenses	13,000.00	
-	· Electric, water, and other costs	8,000.00	Part
-	· Expense list and totals by month, quarter, six months, and year		Part
-	· Download or print the expense report		Part
-	· Unit groups and bulk edit	5,000.00	New
-11	Utilities	10,000.00	
-	· Record meter readings		Part
-	· Recent readings and reading totals		Part
-	· Allocation rules: equal, usage, room size, custom, and landlord share		Part
-	· Split one bill across rooms and review the tenant bills		Part
-12	Lease	8,000.00	
-	· Start a lease		Part
-	· Give notice		Part
-	· Move a tenant out		Part
-13	Documents	23,000.00	
-	· Files uploaded by tenants and the office	8,000.00	Part
-	· Lease designer	15,000.00	Part
-	· Templates for lease, invoice, notice, agreement, receipt, and report		Part
-	· Generate a document from a template		Part
-14	Reports	20,000.00	
-	· Tenant list, collections, deposits, and vacancies	10,000.00	Part
-	· Download or print those reports		Part
-	· Month-close	10,000.00	New
-15	Knowledge base	8,000.00	New
-	· Short lessons for the office		Part
-16	Feedback	5,000.00	New
-	· Office survey		Part
-	In the system total	105,000.00	Total
-			
-	Sign-in, site, and tools		
-17	Login and registration	7,028.75	Previously paid
-	· Admin opens the office		Part
-	· Tenant opens the portal		Part
-18	Settings	10,000.00	
-	· Notification preferences		Part
-	· Security and profile		Part
-	· GCash, Maya, bank, and payment instructions		Part
-	· Payment methods shown to tenants		Part
-	· Billing period, 16th to 15th		Part
-19	Financial dashboard	10,000.00	
-	· Revenue, receivables, and occupancy		Part
-	· Revenue chart and recent payments		Part
-	· Profit and loss by date range		Part
-	· Charts by building and by month, quarter, or year		Part
-20	Notifications	10,000.00	
-	· Due and overdue reminders		Part
-	· Payment, invoice, and lease-expiry reminders		Part
-	· Send the pending queue		Part
-21	Property listing website	8,000.00	
-	· Public search for vacant units		Part
-22	Tenant portal	14,000.00	
-	· Payment schedule and history, including a receipt upload		Part
-	· Documents and profile, including occupant and emergency contact		Part
-	· Online payment		Part
-	· Balance, due date, and late fee after the due date		Part
-	· Printable receipt		Part
-	· Download or print Excel or PDF		Part
-23	History import	8,000.00	New
-	· Bring in past tenants and leases. Uses Tenants and Lease.		Part
-	Sign-in, site, and tools total	67,028.75	Total
-			
-	New work		
-	· Dashboard update	8,000.00	Already included
-	· Apartment records	51,000.00	Already included
-	· Unit groups	5,000.00	Already included
-	· Month-close	10,000.00	Already included
-	· Knowledge base	8,000.00	Already included
-	· Feedback	5,000.00	Already included
-	· History import	8,000.00	Already included
-	New work total	95,000.00	Already in the numbered lines
+Module	Submodule	Status	Price
+Dashboard		
+	Active tenants, notices, and the first reports	Not paid	8,000.00
+	Inquiry status, billing-cycle money, deposits, net income, and the unit filter	New	8,000.00
+Inquiry		Not paid	12,000.00
+	Inquiry list, search, stage, and source		
+	Add an inquiry		
+	Property, schedule, documents, screening, payment, and lease on the ticket		
+	Move the stage and generate a lease from a template		
+Apartment records		New	
+	Ledger	New	25,000.00
+	Collection print, CSV, and PDF	New	10,000.00
+	Status report	New	8,000.00
+	Occupant stay, PDF or Excel	New	8,000.00
+	Utilities	Not paid	10,000.00
+	Invoice	Not paid	10,000.00
+	Lease	Not paid	8,000.00
+	Report	Not paid	10,000.00
+Properties		Paid	9,025.00
+	Buildings		
+	Units		
+	Assets	Included	
+Tenants		Paid	8,000.00
+	Tenant details		
+	Occupants		
+	Emergency contact		
+Maintenance		Not paid	10,000.00
+	Tenant submits a repair request		
+	Tenant sees status and office notes		
+	Office updates status, priority, assignee, dates, and notes		
+Users		Included	
+	List of admin users		
+	Create an admin account		
+	Edit the admin profile		
+	Reset password		
+	Activate or deactivate an account		
+Activity		Not paid	10,000.00
+	Filter the activity feed		
+	See who changed a record		
+Settings		Not paid	10,000.00
+	Security and profile		
+	Payment instructions		
+	Billing period, 16th to 15th		
+Login and registration		Paid	7,028.75
+	Admin opens the office		
+	Tenant opens the portal		
+
+Finance			
+Total	Paid 24,053.75 + Not paid 88,000.00 + New 59,000.00		171,053.75
+Signed	Downpayment 15,039.75 + modules 86,053.75		101,093.50
+Received	2025 39,093.50 + 31 August 2026 40,000.00		79,093.50
+Balance	Not paid 88,000.00 + New 59,000.00		147,000.00
+
+Monthly, USD			
+Vercel	Pro. Private GitHub organization repository.		20.00
+Supabase	Pro. Database for the app.		25.00
+Monthly total	Vercel 20.00 + Supabase 25.00		45.00
+
+Yearly, USD			
+Domain	parenta.com.mx. Registrar renewal. Vercel does not charge to connect it.		33.00
+
+Meeting			
+Meeting	Each meeting		700.00

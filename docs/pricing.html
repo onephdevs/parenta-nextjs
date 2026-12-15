@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Parenta — Version 1 statement of account</title>
+  <title>Parenta — Version 1</title>
   <style>
     :root {
       --ink: #1c1917;
@@ -66,7 +66,7 @@
     }
     .head, .line, .sub, .close {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 8.5rem 8.75rem;
+      grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.35fr) 6.25rem 7.25rem;
       column-gap: 16px;
       align-items: baseline;
     }
@@ -77,15 +77,22 @@
       font-size: 13px;
       font-weight: 600;
     }
-    .num, .amt { text-align: right; font-variant-numeric: tabular-nums; }
+    .num, .amt { text-align: left; font-variant-numeric: tabular-nums; }
+    .money { text-align: right; font-variant-numeric: tabular-nums; }
     .note { color: var(--muted); font-size: 13px; text-align: right; }
     h2 {
       margin: 28px 0 0;
       font-size: 18px;
       font-weight: 600;
     }
+    h3 {
+      margin: 18px 0 0;
+      font-size: 15px;
+      font-weight: 600;
+    }
     .section-note {
       margin: 4px 0 8px;
+      max-width: 62ch;
       color: var(--muted);
       font-size: 14px;
     }
@@ -118,6 +125,32 @@
       font-weight: 600;
     }
     .close .amt { font-size: 18px; }
+    .finance { margin-top: 28px; }
+    .finance h2 {
+      margin: 0;
+      padding: 8px 10px;
+      background: #e7e5e4;
+      font-size: 15px;
+    }
+    .finance .line,
+    .finance .close {
+      padding-left: 10px;
+      padding-right: 10px;
+    }
+    .finance .formula {
+      color: var(--ink);
+      font-size: 14px;
+      font-weight: 400;
+    }
+    .finance .key { font-weight: 600; }
+    .finance .key .money { font-size: 16px; }
+    .finance .record { font-weight: 400; }
+    .finance .due {
+      margin-top: 0;
+      border-top: 3px solid var(--rule);
+      font-weight: 600;
+    }
+    .finance .due .money { font-size: 18px; }
     .group { margin-top: 8px; }
     .foot {
       margin: 20px 0 0;
@@ -131,7 +164,7 @@
       header { display: block; }
       .meta { margin-top: 12px; text-align: left; }
       .head, .line, .sub, .close {
-        grid-template-columns: minmax(0, 1fr) 5.75rem 6.25rem;
+        grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr) 4.5rem 5.5rem;
         column-gap: 8px;
       }
       h1 { font-size: 28px; }
@@ -148,357 +181,101 @@
     <header>
       <div>
         <h1>Parenta</h1>
-        <p class="doc">Statement of account · Version 1</p>
+        <p class="doc">Version 1</p>
       </div>
-      <p class="meta"><strong>14 December 2026</strong>Charges for the office system</p>
+      <p class="meta"><strong>15 December 2026</strong>Client report</p>
     </header>
-    <p class="lead">The amount on a numbered line is the charge. Each row under it is one part of that charge. A part is not added again. Already priced means the price is on that module’s own numbered line.</p>
-
-    <section>
-      <h2>How to read this</h2>
-      <div class="group">
-        <div class="line"><span>Numbered row</span><span class="note">Add only these rows.</span><span class="amt"></span></div>
-        <div class="line"><span>Row under a number</span><span class="note">Already inside the charge above.</span><span class="amt"></span></div>
-        <div class="line"><span>Already priced</span><span class="note">The price is on that module’s own line.</span><span class="amt"></span></div>
-        <div class="line"><span>Included</span><span class="note">No separate price.</span><span class="amt"></span></div>
-      </div>
-    </section>
+    <p class="lead">Total is Paid plus Not paid plus New. Balance is Not paid plus New.</p>
 
     <div class="head" aria-hidden="true">
-      <span>Description</span>
-      <span class="note">Note</span>
-      <span class="num">Amount</span>
+      <span>Module</span>
+      <span>Submodule</span>
+      <span class="note">Status</span>
+      <span class="num" style="text-align: right">Price</span>
     </div>
 
     <section>
-      <h2>App modules</h2>
-      <p class="section-note">What the office opens. Properties and Tenants were paid in 2025, ₱17,025.00. The other ₱107,000.00 in this group is not paid.</p>
-
+      <h2>Modules</h2>
       <div class="group">
-        <div class="line">
-          <span class="name">1 · Dashboard</span>
-          <span class="note"></span>
-          <span class="amt">₱16,000.00</span>
-        </div>
-        <div class="line part">
-          <span class="name">Active tenants, notices, and the first reports</span>
-          <span class="note">Part</span>
-          <span class="amt">₱8,000.00</span>
-        </div>
-        <div class="line part">
-          <span class="name">Inquiry status, billing-cycle money, deposits, net income, and the unit filter</span>
-          <span class="note">New</span>
-          <span class="amt">₱8,000.00</span>
-        </div>
-        <div class="line">
-          <span class="name">2 · Inquiry</span>
-          <span class="note"></span>
-          <span class="amt">₱20,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Boards for onboarding, payments, expenses, maintenance, and custom boards</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Create, edit, and move cards across stages</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Contact, unit, screening, documents, payment, and lease on each card</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Onboarding: prospect documents, screening, deposit, and generate lease</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Owners, tags, schedule, call, and message</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Stages, search, filter, and bulk move or delete</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Kanban board, same board as Inquiry</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line">
-          <span class="name">3 · Apartment records</span>
-          <span class="note">New</span>
-          <span class="amt">₱51,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Ledger</span><span class="note">Part</span><span class="amt">₱25,000.00</span></div>
-        <div class="line part"><span class="name">Collection print, CSV, and PDF</span><span class="note">Part</span><span class="amt">₱10,000.00</span></div>
-        <div class="line part"><span class="name">Status report</span><span class="note">Part</span><span class="amt">₱8,000.00</span></div>
-        <div class="line part"><span class="name">Occupant stay, PDF or Excel</span><span class="note">Part</span><span class="amt">₱8,000.00</span></div>
-        <div class="line part"><span class="name">Payments</span><span class="note">Already priced</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Invoices</span><span class="note">Already priced</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Late fees</span><span class="note">Included</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Bills and expenses</span><span class="note">Already priced</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Utilities</span><span class="note">Already priced</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Lease</span><span class="note">Already priced</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Properties</span><span class="note">Already priced</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Tenants</span><span class="note">Already priced</span><span class="amt"></span></div>
-        <div class="line">
-          <span class="name">4 · Properties</span>
-          <span class="note">Paid 2025</span>
-          <span class="amt">₱9,025.00</span>
-        </div>
-        <div class="line part"><span class="name">Buildings and units</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Assets</span><span class="note">Included</span><span class="amt"></span></div>
-        <div class="line">
-          <span class="name">5 · Tenants</span>
-          <span class="note">Paid 2025</span>
-          <span class="amt">₱8,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Tenant details</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Occupants</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Emergency contact</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line">
-          <span class="name">6 · Maintenance</span>
-          <span class="note"></span>
-          <span class="amt">₱10,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Tenant submits a repair request</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Tenant sees status and office notes</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Office searches and filters by status, priority, and category</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Office updates status, priority, assignee, dates, and notes</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Counts for open, in progress, completed, and urgent</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line">
-          <span class="name">7 · Users</span>
-          <span class="note"></span>
-          <span class="amt">Included</span>
-        </div>
-        <div class="line part"><span class="name">List of admin users and active or inactive status</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Create an admin account</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Edit the admin profile</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Reset password</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Activate or deactivate an account</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line">
-          <span class="name">8 · Activity</span>
-          <span class="note"></span>
-          <span class="amt">₱10,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Filter the activity feed</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">See who changed a record, and which fields changed</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Audit trail of office and system actions</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="sub">
-          <span>App modules</span>
-          <span class="note"></span>
-          <span class="amt">₱124,025.00</span>
-        </div>
+        <div class="line"><span class="name">Dashboard</span><span></span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Active tenants, notices, and the first reports</span><span class="note">Not paid</span><span class="money">₱8,000.00</span></div>
+        <div class="line part"><span></span><span class="name">Inquiry status, billing-cycle money, deposits, net income, and the unit filter</span><span class="note">New</span><span class="money">₱8,000.00</span></div>
+        <div class="line"><span class="name">Inquiry</span><span></span><span class="note">Not paid</span><span class="money">₱12,000.00</span></div>
+        <div class="line part"><span></span><span class="name">Inquiry list, search, stage, and source</span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Add an inquiry</span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Property, schedule, documents, screening, payment, and lease on the ticket</span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Move the stage and generate a lease from a template</span><span class="note"></span><span class="money"></span></div>
+        <div class="line"><span class="name">Apartment records</span><span></span><span class="note">New</span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Ledger</span><span class="note">New</span><span class="money">₱25,000.00</span></div>
+        <div class="line part"><span></span><span class="name">Collection print, CSV, and PDF</span><span class="note">New</span><span class="money">₱10,000.00</span></div>
+        <div class="line part"><span></span><span class="name">Status report</span><span class="note">New</span><span class="money">₱8,000.00</span></div>
+        <div class="line part"><span></span><span class="name">Occupant stay, PDF or Excel</span><span class="note">New</span><span class="money">₱8,000.00</span></div>
+        <div class="line part"><span></span><span class="name">Utilities</span><span class="note">Not paid</span><span class="money">₱10,000.00</span></div>
+        <div class="line part"><span></span><span class="name">Invoice</span><span class="note">Not paid</span><span class="money">₱10,000.00</span></div>
+        <div class="line part"><span></span><span class="name">Lease</span><span class="note">Not paid</span><span class="money">₱8,000.00</span></div>
+        <div class="line part"><span></span><span class="name">Report</span><span class="note">Not paid</span><span class="money">₱10,000.00</span></div>
+        <div class="line"><span class="name">Properties</span><span></span><span class="note">Paid</span><span class="money">₱9,025.00</span></div>
+        <div class="line part"><span></span><span class="name">Buildings</span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Units</span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Assets</span><span class="note">Included</span><span class="money"></span></div>
+        <div class="line"><span class="name">Tenants</span><span></span><span class="note">Paid</span><span class="money">₱8,000.00</span></div>
+        <div class="line part"><span></span><span class="name">Tenant details</span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Occupants</span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Emergency contact</span><span class="note"></span><span class="money"></span></div>
+        <div class="line"><span class="name">Maintenance</span><span></span><span class="note">Not paid</span><span class="money">₱10,000.00</span></div>
+        <div class="line part"><span></span><span class="name">Tenant submits a repair request</span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Tenant sees status and office notes</span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Office updates status, priority, assignee, dates, and notes</span><span class="note"></span><span class="money"></span></div>
+        <div class="line"><span class="name">Users</span><span></span><span class="note">Included</span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">List of admin users</span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Create an admin account</span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Edit the admin profile</span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Reset password</span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Activate or deactivate an account</span><span class="note"></span><span class="money"></span></div>
+        <div class="line"><span class="name">Activity</span><span></span><span class="note">Not paid</span><span class="money">₱10,000.00</span></div>
+        <div class="line part"><span></span><span class="name">Filter the activity feed</span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">See who changed a record</span><span class="note"></span><span class="money"></span></div>
+        <div class="line"><span class="name">Settings</span><span></span><span class="note">Not paid</span><span class="money">₱10,000.00</span></div>
+        <div class="line part"><span></span><span class="name">Security and profile</span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Payment instructions</span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Billing period, 16th to 15th</span><span class="note"></span><span class="money"></span></div>
+        <div class="line"><span class="name">Login and registration</span><span></span><span class="note">Paid</span><span class="money">₱7,028.75</span></div>
+        <div class="line part"><span></span><span class="name">Admin opens the office</span><span class="note"></span><span class="money"></span></div>
+        <div class="line part"><span></span><span class="name">Tenant opens the portal</span><span class="note"></span><span class="money"></span></div>
       </div>
     </section>
 
-    <section>
-      <h2>In the system</h2>
-      <p class="section-note">Still charged. Not on the daily sidebar. Payments, Bills and expenses, Utilities, and Lease are still used by Apartment records.</p>
-
+    <section class="finance">
+      <h2>Finance</h2>
       <div class="group">
-        <div class="line">
-          <span class="name">9 · Payments</span>
-          <span class="note"></span>
-          <span class="amt">₱18,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Record a payment and confirm a receipt, including penalties</span><span class="note">Part</span><span class="amt">₱8,000.00</span></div>
-        <div class="line part"><span class="name">Online payment option</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Invoices: create, record a payment, and print</span><span class="note">Part</span><span class="amt">₱10,000.00</span></div>
-        <div class="line part"><span class="name">Invoice totals for paid, unpaid, and overdue</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Late fees: rules, grace period, cap, and apply fee</span><span class="note">Included</span><span class="amt"></span></div>
-        <div class="line">
-          <span class="name">10 · Bills and expenses</span>
-          <span class="note"></span>
-          <span class="amt">₱13,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Electric, water, and other costs</span><span class="note">Part</span><span class="amt">₱8,000.00</span></div>
-        <div class="line part"><span class="name">Expense list and totals by month, quarter, six months, and year</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Download or print the expense report</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Unit groups and bulk edit</span><span class="note">New</span><span class="amt">₱5,000.00</span></div>
-        <div class="line">
-          <span class="name">11 · Utilities</span>
-          <span class="note"></span>
-          <span class="amt">₱10,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Record meter readings</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Recent readings and reading totals</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Allocation rules: equal, usage, room size, custom, and landlord share</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Split one bill across rooms and review the tenant bills</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line">
-          <span class="name">12 · Lease</span>
-          <span class="note"></span>
-          <span class="amt">₱8,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Start a lease</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Give notice</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Move a tenant out</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line">
-          <span class="name">13 · Documents</span>
-          <span class="note"></span>
-          <span class="amt">₱23,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Files uploaded by tenants and the office</span><span class="note">Part</span><span class="amt">₱8,000.00</span></div>
-        <div class="line part"><span class="name">Lease designer</span><span class="note">Part</span><span class="amt">₱15,000.00</span></div>
-        <div class="line part"><span class="name">Templates for lease, invoice, notice, agreement, receipt, and report</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Generate a document from a template</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line">
-          <span class="name">14 · Reports</span>
-          <span class="note"></span>
-          <span class="amt">₱20,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Tenant list, collections, deposits, and vacancies</span><span class="note">Part</span><span class="amt">₱10,000.00</span></div>
-        <div class="line part"><span class="name">Download or print those reports</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Month-close</span><span class="note">New</span><span class="amt">₱10,000.00</span></div>
-        <div class="line">
-          <span class="name">15 · Knowledge base</span>
-          <span class="note">New</span>
-          <span class="amt">₱8,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Short lessons for the office</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line">
-          <span class="name">16 · Feedback</span>
-          <span class="note">New</span>
-          <span class="amt">₱5,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Office survey</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="sub">
-          <span>In the system</span>
-          <span class="note"></span>
-          <span class="amt">₱105,000.00</span>
-        </div>
+        <div class="line key"><span>Total</span><span class="formula">Paid 24,053.75 + Not paid 88,000.00 + New 59,000.00</span><span class="note"></span><span class="money">₱171,053.75</span></div>
+        <div class="line record"><span>Signed</span><span class="formula">Downpayment 15,039.75 + modules 86,053.75</span><span class="note"></span><span class="money">₱101,093.50</span></div>
+        <div class="line record"><span>Received</span><span class="formula">2025 39,093.50 + 31 August 2026 40,000.00</span><span class="note"></span><span class="money">₱79,093.50</span></div>
+        <div class="close due"><span>Balance</span><span class="formula">Not paid 88,000.00 + New 59,000.00</span><span class="note"></span><span class="money">₱147,000.00</span></div>
       </div>
     </section>
 
-    <section>
-      <h2>Sign-in, site, and tools</h2>
-      <p class="section-note">These were never daily sidebar items.</p>
-
+    <section class="finance">
+      <h2>Monthly, USD</h2>
       <div class="group">
-        <div class="line">
-          <span class="name">17 · Login and registration</span>
-          <span class="note">Paid 2025</span>
-          <span class="amt">₱7,028.75</span>
-        </div>
-        <div class="line part"><span class="name">Admin opens the office</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Tenant opens the portal</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line">
-          <span class="name">18 · Settings</span>
-          <span class="note"></span>
-          <span class="amt">₱10,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Notification preferences</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Security and profile</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">GCash, Maya, bank, and payment instructions</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Payment methods shown to tenants</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Billing period, 16th to 15th</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line">
-          <span class="name">19 · Financial dashboard</span>
-          <span class="note"></span>
-          <span class="amt">₱10,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Revenue, receivables, and occupancy</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Revenue chart and recent payments</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Profit and loss by date range</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Charts by building and by month, quarter, or year</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line">
-          <span class="name">20 · Notifications</span>
-          <span class="note"></span>
-          <span class="amt">₱10,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Due and overdue reminders</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Payment, invoice, and lease-expiry reminders</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Send the pending queue</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line">
-          <span class="name">21 · Property listing website</span>
-          <span class="note"></span>
-          <span class="amt">₱8,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Public search for vacant units</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line">
-          <span class="name">22 · Tenant portal</span>
-          <span class="note"></span>
-          <span class="amt">₱14,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Payment schedule and history, including a receipt upload</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Documents and profile, including occupant and emergency contact</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Online payment</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Balance, due date, and late fee after the due date</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Printable receipt</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line part"><span class="name">Download or print Excel or PDF</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="line">
-          <span class="name">23 · History import</span>
-          <span class="note">New</span>
-          <span class="amt">₱8,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Bring in past tenants and leases. Uses Tenants and Lease.</span><span class="note">Part</span><span class="amt"></span></div>
-        <div class="sub">
-          <span>Sign-in, site, and tools</span>
-          <span class="note"></span>
-          <span class="amt">₱67,028.75</span>
-        </div>
+        <div class="line record"><span>Vercel</span><span class="formula">Pro. Private GitHub organization repository.</span><span class="note"></span><span class="money">$20.00</span></div>
+        <div class="line record"><span>Supabase</span><span class="formula">Pro. Database for the app.</span><span class="note"></span><span class="money">$25.00</span></div>
+        <div class="close"><span>Monthly total</span><span class="formula">Vercel 20.00 + Supabase 25.00</span><span class="note"></span><span class="money">$45.00</span></div>
       </div>
     </section>
 
-    <section>
-      <h2>Charges</h2>
+    <section class="finance">
+      <h2>Yearly, USD</h2>
       <div class="group">
-        <div class="line">
-          <span>Original modules</span>
-          <span class="note">Phase 1 + Phase 2</span>
-          <span class="amt">₱201,053.75</span>
-        </div>
-        <div class="line">
-          <span>New work</span>
-          <span class="note">Not on the signed sheet</span>
-          <span class="amt">₱95,000.00</span>
-        </div>
-        <div class="line part"><span class="name">Dashboard update</span><span class="note">Part</span><span class="amt">₱8,000.00</span></div>
-        <div class="line part"><span class="name">Apartment records</span><span class="note">Part</span><span class="amt">₱51,000.00</span></div>
-        <div class="line part"><span class="name">Unit groups</span><span class="note">Part</span><span class="amt">₱5,000.00</span></div>
-        <div class="line part"><span class="name">Month-close</span><span class="note">Part</span><span class="amt">₱10,000.00</span></div>
-        <div class="line part"><span class="name">Knowledge base</span><span class="note">Part</span><span class="amt">₱8,000.00</span></div>
-        <div class="line part"><span class="name">Feedback</span><span class="note">Part</span><span class="amt">₱5,000.00</span></div>
-        <div class="line part"><span class="name">History import</span><span class="note">Part</span><span class="amt">₱8,000.00</span></div>
-        <div class="close">
-          <span>Version 1 charges</span>
-          <span class="note"></span>
-          <span class="amt">₱296,053.75</span>
-        </div>
-      </div>
-      <p class="foot">These parts are already in the numbered lines above. The downpayment is not in this total.</p>
-    </section>
-
-    <section>
-      <h2>Signed contract</h2>
-      <p class="section-note">These figures stay as signed. They are not a second bill.</p>
-      <div class="group">
-        <div class="line">
-          <div><span>Phase 1</span><span class="detail">Original signed modules.</span></div>
-          <span class="note"></span>
-          <span class="amt">₱86,053.75</span>
-        </div>
-        <div class="line">
-          <div><span>Phase 2</span><span class="detail">Original signed modules.</span></div>
-          <span class="note"></span>
-          <span class="amt">₱115,000.00</span>
-        </div>
-        <div class="line">
-          <div><span>Downpayment</span><span class="detail">Not a module. The signed total is this amount above Phase 1 plus Phase 2.</span></div>
-          <span class="note">Paid</span>
-          <span class="amt">₱15,039.75</span>
-        </div>
-        <div class="sub">
-          <span>Signed total</span>
-          <span class="note"></span>
-          <span class="amt">₱216,093.50</span>
-        </div>
+        <div class="line record"><span>Domain</span><span class="formula">parenta.com.mx. Registrar renewal. Vercel does not charge to connect it.</span><span class="note"></span><span class="money">$33.00</span></div>
       </div>
     </section>
 
-    <section>
-      <h2>Receipts</h2>
+    <section class="finance">
+      <h2>Meeting</h2>
       <div class="group">
-        <div class="line">
-          <div><span>2025, including the downpayment</span><span class="detail">Downpayment, Login, Properties, and Tenants.</span></div>
-          <span class="note"></span>
-          <span class="amt">₱39,093.50</span>
-        </div>
-        <div class="line">
-          <div><span>31 August 2026</span><span class="detail">Paid toward the contract. Not tied to one module.</span></div>
-          <span class="note"></span>
-          <span class="amt">₱40,000.00</span>
-        </div>
-        <div class="sub">
-          <span>Receipts to date</span>
-          <span class="note"></span>
-          <span class="amt">₱79,093.50</span>
-        </div>
-        <div class="close">
-          <span>Balance on the signed sheet</span>
-          <span class="note"></span>
-          <span class="amt">₱137,000.00</span>
-        </div>
+        <div class="line record"><span>Meeting</span><span class="formula">Each meeting</span><span class="note"></span><span class="money">₱700.00</span></div>
       </div>
-      <p class="foot">Card checkout (PayMongo) is ₱15,000.00 only if it is turned on. It is not in the charges or the signed total.</p>
     </section>
   </main>
 </body>
